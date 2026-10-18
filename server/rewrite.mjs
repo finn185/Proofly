@@ -134,7 +134,7 @@ export async function rewriteHtml(source, documentUrl, session) {
   });
   for (const child of scripts) child.value = await rewriteJs(child.value, base, session);
   const config = JSON.stringify({
-    sessionId: session.id, nonce: session.nonce, appOrigin: session.appOrigin, remote: session.remote === true,
+    sessionId: session.id, nonce: session.nonce, appOrigin: session.appOrigin,
     previewBase: session.previewOrigin, upstreamOrigin: session.origin,
     documentUrl, resources: Object.fromEntries(session.resources),
   }).replace(/</g, '\\u003c');

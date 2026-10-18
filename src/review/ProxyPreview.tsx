@@ -4,6 +4,7 @@ import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
 import type { AppMode } from "./types";
+import { PREVIEW_API as API, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -19,26 +20,7 @@ interface Props {
   selectedIssueId: string | null;
   focusRequest: number;
 }
-interface Session {
-  id: string;
-  nonce: string;
-  previewUrl: string;
-  expiresAt: number;
-  remote: boolean;
-}
 type Phase = "connecting" | "loading" | "live" | "error";
-const API = "/api/preview-sessions";
-
-async function readResponse(response: Response) {
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.includes("application/json")) {
-    if (response.status === 404) throw new Error("Không tìm thấy gateway API (404). Vui lòng kiểm tra máy chủ.");
-    throw new Error("Không nhận được phản hồi từ gateway. Hãy bấm Thử lại; nếu vẫn lỗi, hãy mở ứng dụng qua địa chỉ 127.0.0.1 được in ra khi khởi động.");
-  }
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.message === "string" ? data.message : "Không kết nối được gateway.");
-  return data;
-}
 
 export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -53,7 +35,6 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
   const scrollbarDragStart = useRef<{ startY: number; startScrollY: number } | null>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const currentPath = useRef<string | null>(null);
-  const probeNote = useRef("");
   const isBrowsing = mode === "browse";
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
@@ -143,50 +124,22 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     currentPath.current = null;
     async function connect() {
       try {
+        const ancestorOrigins = previewAncestors();
         const created = await readResponse(await fetch(API, {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ projectId, websiteUrl, appOrigin: window.location.origin }), signal: controller.signal,
+          body: JSON.stringify({ projectId, websiteUrl, appOrigin: window.location.origin, ancestorOrigins }), signal: controller.signal,
         }));
+        if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Gateway trả về mã phiên không hợp lệ.");
         id = created.id;
+        if (disposed) {
+          void fetch(`${API}/${created.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+          return;
+        }
         while (!controller.signal.aborted) {
           const data = await readResponse(await fetch(`${API}/${id}`, { signal: controller.signal, cache: "no-store" }));
           if (data.status === "PREVIEW_AVAILABLE") {
-            const preview = new URL(data.previewUrl);
-            const remote = preview.pathname.startsWith("/__proofly__/s/");
-            const hostSession = !remote && /^[a-f0-9]{40}\.localhost$/.test(preview.hostname) && preview.protocol === "http:";
-            if ((!hostSession && !remote) || preview.username || preview.password
-              || typeof data.nonce !== "string" || !Number.isFinite(data.expiresAt)) throw new Error("Gateway trả về địa chỉ xem trước không hợp lệ.");
-            // The gateway can only infer the public origin from proxy headers, and
-            // hosted sandboxes (Bolt.new, StackBlitz) often report `http` or an
-            // internal host. Mixed content, `frame-ancestors` and postMessage target
-            // origins all compare against the real page origin, so a path-scoped
-            // preview must always be requested through the origin serving this page.
-            if (remote) { preview.protocol = window.location.protocol; preview.host = window.location.host; }
-            // A remote preview is same-origin with this page, so the response can be
-            // inspected before mounting the iframe. Without this the only signal is a
-            // silent 25 s "no response" timeout that hides the real cause (proxy 404,
-            // upstream error page, a CSP that forbids framing, ...).
-            if (remote) {
-              let probe: Response;
-              try {
-                probe = await fetch(preview.href, { cache: "no-store", headers: { "x-proofly-probe": "1" }, signal: controller.signal });
-              } catch {
-                throw new Error(`Không gọi được ${preview.href} từ chính origin này. Proxy của môi trường chạy đang chặn đường dẫn xem trước.`);
-              }
-              const html = await probe.text();
-              const csp = probe.headers.get("content-security-policy") ?? "";
-              const ancestors = (/frame-ancestors\s+([^;]+)/i.exec(csp)?.[1] ?? "").trim();
-              const frameOptions = probe.headers.get("x-frame-options");
-              const problems: string[] = [];
-              if (!probe.ok) problems.push(`HTTP ${probe.status}`);
-              if (!html.includes("proofly-preview-v1")) problems.push("phản hồi không phải HTML của gateway");
-              if (ancestors && !ancestors.split(/\s+/).includes(window.location.origin)) problems.push(`CSP frame-ancestors="${ancestors}" không khớp ${window.location.origin}`);
-              if (frameOptions) problems.push(`X-Frame-Options: ${frameOptions}`);
-              console.info("[proofly] preview probe", { url: preview.href, status: probe.status, contentType: probe.headers.get("content-type"), ancestors, frameOptions, bridge: html.includes("proofly-preview-v1"), length: html.length });
-              probeNote.current = ` Chẩn đoán: gateway trả HTTP ${probe.status} ${probe.headers.get("content-type") ?? "?"}, bridge=${html.includes("proofly-preview-v1") ? "có" : "không"}, frame-ancestors=${ancestors || "không đặt"}, X-Frame-Options=${frameOptions ?? "không đặt"}.`;
-              if (problems.length) throw new Error(`Bản xem trước không dùng được: ${problems.join("; ")}.`);
-            }
-            if (!disposed) { setSession({ id: data.id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote }); setPhase("loading"); }
+            const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal);
+            if (!disposed) { setSession(next); setPhase("loading"); }
             return;
           }
           if (data.status !== "PROBING") throw new Error(data.error?.message ?? "Website này chưa tương thích với bản xem trước.");
@@ -213,61 +166,58 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     let lastSequence = 0;
     let pending = false;
     let heardFromFrame = false;
+    let connected = false;
+    let stopped = false;
     let timer: number;
-    const fail = (message: string) => { setPhase("error"); setError(message); };
-    // A silent iframe is the hardest failure to explain, so ask the gateway whether
-    // the frame ever reached it: "never arrived" points at the hosting proxy, while
-    // "arrived with 200" points at the document itself.
+    const diagnostics = new AbortController();
+    const fail = (message: string) => { stopped = true; clearTimeout(timer); setPhase("error"); setError(message); };
     const diagnose = async () => {
-      let detail = probeNote.current;
+      let message = "Bản xem trước chưa tải xong. Hãy thử lại hoặc mở ứng dụng trong tab riêng của Bolt.";
       try {
-        const info = await (await fetch(`${API}/${session.id}?debug=1`, { cache: "no-store" })).json();
+        const info = await readResponse(await fetch(`${API}/${session.id}?debug=1`, { cache: "no-store", signal: AbortSignal.any([diagnostics.signal, AbortSignal.timeout(5_000)]) }));
         const hits = Array.isArray(info.diagnostics) ? info.diagnostics as Array<{ status: number }> : [];
-        detail += hits.length
-          ? ` Gateway đã nhận ${hits.length} request tải document từ iframe (HTTP ${hits[hits.length - 1].status || "?"}) nhưng iframe không gửi được tín hiệu về app.`
-          : " Gateway không ghi nhận request tải document nào từ iframe — proxy của môi trường chạy đang chặn đường dẫn xem trước.";
+        console.warn("[proofly] preview handshake timed out", { sessionId: session.id, connected, diagnostics: hits });
+        if (!connected) message = hits.length
+          ? "Gateway đã trả trang nhưng trình duyệt chưa chạy được bản xem trước. Hãy mở ứng dụng trong tab riêng của Bolt và thử lại."
+          : "Iframe chưa kết nối được tới gateway. Hãy khởi động lại máy chủ và thử lại.";
       } catch { /* Diagnostics are best effort. */ }
-      fail(`Trang không phản hồi qua gateway. Website có thể yêu cầu đăng nhập, chống bot hoặc dùng tính năng chưa hỗ trợ.${detail}`);
+      if (!stopped && pending) fail(message);
     };
-    const waitForPage = () => {
+    const waitForPage = (timeout = 25_000) => {
       pending = true;
       clearTimeout(timer);
-      timer = window.setTimeout(() => { void diagnose(); }, 25_000);
+      timer = window.setTimeout(() => { void diagnose(); }, timeout);
     };
     waitForPage();
-    const isRemote = session.remote;
     const previewOrigin = new URL(session.previewUrl).origin;
-    const origin = isRemote ? "null" : previewOrigin;
-    const target = isRemote ? "*" : previewOrigin;
+    const origin = session.remote ? "null" : previewOrigin;
+    const target = session.remote ? "*" : previewOrigin;
     const pingFrame = () => {
       frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" }, target);
     };
     function receive(event: MessageEvent) {
       const message = event.data;
-      const isValidOrigin = event.origin === origin || (isRemote && (event.origin === "null" || event.origin === previewOrigin || event.origin === window.location.origin));
-      if (event.source !== frame.current?.contentWindow || !isValidOrigin || !message || typeof message !== "object"
+      if (stopped || event.source !== frame.current?.contentWindow || event.origin !== origin || !message || typeof message !== "object"
           || message.protocol !== "proofly-preview-v1" || message.sessionId !== session!.id || message.nonce !== session!.nonce
           || !Number.isSafeInteger(message.seq) || message.seq < 1 || typeof message.detail !== "string" || message.detail.length > 300) return;
       // A full page navigation restarts the bridge's per-document counter.
       if (message.type === "HELLO") {
         lastSequence = 0;
-        waitForPage();
+        // The bridge is reachable; allow slow blocking scripts to finish parsing
+        // instead of treating resource loading as a failed iframe handshake.
+        waitForPage(60_000);
         pingFrame();
       }
       if (message.seq <= lastSequence) return;
       lastSequence = message.seq;
       heardFromFrame = true;
+      connected = true;
       if (message.type === "NAVIGATING") { setPhase("loading"); waitForPage(); }
       if (message.type === "GEOMETRY") {
         const g = message.geometry;
         if (g && [g.x, g.y, g.width, g.height, g.viewportWidth, g.viewportHeight].every(n => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 10_000_000)
           && g.width > 0 && g.height > 0 && g.viewportWidth > 0 && g.viewportHeight > 0) {
           setGeometry(previous => Object.keys(previous).every(key => previous[key as keyof typeof previous] === g[key]) ? previous : g);
-          if (g.height > 50) {
-            clearTimeout(timer);
-            pending = false;
-            setPhase("live");
-          }
         }
       }
       if (["LOADED", "NAVIGATED"].includes(message.type)) {
@@ -278,7 +228,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
         } catch { /* Ignore malformed navigation metadata. */ }
       }
       if (message.type === "CANVAS_POINTER_DOWN") frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
-      if (message.type === "LOADED" || message.type === "ALIVE") {
+      if (message.type === "LOADED") {
         clearTimeout(timer);
         pending = false;
         setPhase("live");
@@ -287,21 +237,18 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     }
     window.addEventListener("message", receive);
 
-    const early1 = window.setTimeout(pingFrame, 150);
-    const early2 = window.setTimeout(pingFrame, 500);
-    const early3 = window.setTimeout(pingFrame, 1200);
-
+    pingFrame();
     const heartbeat = window.setInterval(() => {
+      if (stopped) return;
       if (Date.now() >= session.expiresAt) { fail("Phiên xem trước đã hết hạn. Bấm Thử lại để tiếp tục."); return; }
       if (!pending && !heardFromFrame) waitForPage();
       heardFromFrame = false;
       pingFrame();
     }, 4_000);
     return () => {
+      stopped = true;
+      diagnostics.abort();
       clearTimeout(timer);
-      clearTimeout(early1);
-      clearTimeout(early2);
-      clearTimeout(early3);
       clearInterval(heartbeat);
       window.removeEventListener("message", receive);
     };

@@ -11,6 +11,8 @@ Xem [REVIEW_UI_CURRENT](docs/REVIEW_UI_CURRENT.md) để biết toolbar, luồng
 
 Website ngoài demo đã mở các công cụ/panel ở mức UI/UX, với lớp ghim/vùng góp ý/hình vẽ và phản hồi lưu local theo dự án. Thanh trạng thái preview đã được bỏ. Chỉnh DOM văn bản trực tiếp vẫn chỉ có trên demo.
 
+**Chạy trên Bolt:** sau khi cập nhật source, chạy `npm install`, dừng tiến trình Vite cũ rồi chạy lại `npm run dev`. Gateway cần khởi động lại để nhận thay đổi trong `server/`; hot reload giao diện không đủ. Bản xem trước khai báo cả origin ứng dụng lẫn các iframe cha của Bolt để trình duyệt cho phép nhúng. `dist/` là đầu ra build, không lưu trong source; chạy `npm run build` để tạo lại. Bolt Publish chỉ phục vụ file tĩnh vẫn cần một backend gateway riêng.
+
 ## Một luồng trải nghiệm duy nhất
 
 1. Owner đã đăng nhập bấm **New Project** và nhập một URL `https://...`; tên project có thể tự gợi ý từ hostname và được sửa.

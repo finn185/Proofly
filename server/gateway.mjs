@@ -95,7 +95,7 @@ export async function createGateway() {
     // drop it), so the session-scoped entry path is compared instead.
     const basePath = remote ? new URL(session.previewOrigin).pathname : '';
     const requestTarget = (request.url ?? '').split('#')[0];
-    if (requestTarget === basePath + session.entry.split('#')[0]) {
+    if (request.method === 'GET' && requestTarget === basePath + session.entry.split('#')[0] && request.headers['x-proofly-probe'] !== '1') {
       const started = Date.now();
       const entry = { at: Date.now(), method: request.method, url: request.url, host: rawHost, status: 0 };
       session.diagnostics.push(entry);
@@ -125,12 +125,17 @@ export async function createGateway() {
       if (/(?:^|\/)(?:logout|signout|checkout|payment|delete|remove|add_to_cart|delete_cart)(?:\/|$)/i.test(new URL(target).pathname)) {
         throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Thao tác tài khoản, giỏ hàng và thanh toán chưa được hỗ trợ.');
       }
+      // A sandboxed remote frame has an opaque origin. Explicit session URLs and
+      // credential-free CORS let modules/fonts/fetch load without granting it access
+      // to the application's origin, storage or APIs.
+      const source = remote ? `${session.previewOrigin}/` : "'self'";
       const securityHeaders = {
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
         'x-content-type-options': 'nosniff',
         'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()',
-        'content-security-policy': `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors ${session.appOrigin}; sandbox allow-scripts${remote ? '' : ' allow-same-origin'}`,
+        'content-security-policy': `default-src 'none'; script-src ${source} 'unsafe-inline' 'unsafe-eval'; style-src ${source} 'unsafe-inline'; img-src ${source} data: blob:; font-src ${source} data:; media-src ${source} blob:; connect-src ${source}; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri ${source}; form-action 'none'; frame-ancestors ${session.frameAncestors.join(' ')}; sandbox allow-scripts${remote ? '' : ' allow-same-origin'}`,
+        ...(remote ? { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' } : {}),
       };
       if (!resource && path + url.search === session.entry.split('#')[0] && session.initialHtml) {
         const initialHtml = session.initialHtml;
@@ -197,20 +202,13 @@ export async function createGateway() {
     const appOrigin = `${forwardedProto}://${host}`;
     const path = new URL(request.url, appOrigin).pathname;
 
-    // Hosted sandboxes (Bolt.new, StackBlitz) terminate TLS in front of the app and
-    // do not always forward `x-forwarded-proto`, so the header-derived scheme can be
-    // `http` while the page really runs on `https`. Worse, a WebContainer service
-    // worker proxies requests into the container with `Host`/`Origin` rewritten to
-    // `http://localhost:<port>`, so no request header carries the public origin.
-    // That mismatch breaks both the `frame-ancestors` CSP and every `postMessage`
-    // target origin, which is indistinguishable from "the website never answered".
-    // The page therefore declares its own origin; it only ever widens who may frame
-    // a session that is already keyed by an unguessable 40-hex id.
+    // WebContainers can rewrite every request header to localhost. The browser
+    // declares the public origin used for framing and bridge messages instead.
     const parseOrigin = (value) => {
-      if (typeof value !== 'string' || !value || value === 'null' || value.length > 200) return null;
+      if (typeof value !== 'string' || !value || value === 'null' || value.length > 512) return null;
       let url;
       try { url = new URL(value); } catch { return null; }
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.origin !== value) return null;
       return url.origin;
     };
     const browserOrigin = parseOrigin(request.headers.origin);
@@ -244,12 +242,19 @@ export async function createGateway() {
       }
       let input;
       try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
-      if (typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
+      if (!input || typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
       const websiteUrl = publicUrl(input.websiteUrl);
       // The page's own declaration wins: inside a WebContainer every request header
       // says `localhost`, so the browser is the only source of the public origin.
       const declaredOrigin = parseOrigin(input.appOrigin);
       const sessionOrigin = declaredOrigin ?? browserOrigin ?? appOrigin;
+      // frame-ancestors checks EVERY ancestor, including Bolt's editor and its
+      // intermediate preview frames. Only exact, validated origins are accepted.
+      const ancestors = input.ancestorOrigins ?? [];
+      if (!Array.isArray(ancestors) || ancestors.length > 16 || ancestors.some((origin) => !parseOrigin(origin))) {
+        throw new ProxyError('INVALID_REQUEST', 'Danh sách trang cha của bản xem trước không hợp lệ.', 400);
+      }
+      const frameAncestors = [...new Set([sessionOrigin, ...ancestors])];
       // Replacing a target revokes previous sessions for this project.
       for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === sessionOrigin) sessions.delete(id);
       const id = randomBytes(20).toString('hex');
@@ -261,7 +266,7 @@ export async function createGateway() {
       const remote = !port || isContainer || proxied || !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
       const session = {
         id, nonce: randomBytes(20).toString('hex'), projectId: input.projectId,
-        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin: sessionOrigin, remote,
+        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin: sessionOrigin, frameAncestors, remote,
         previewOrigin: remote ? `${sessionOrigin}/__proofly__/s/${id}` : `http://${id}.localhost:${port}`,
         resources: new Map(),
         status: 'PROBING', expiresAt: Date.now() + SESSION_TTL,

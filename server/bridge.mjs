@@ -2,15 +2,14 @@
 export function previewBridge(config) {
   const NativeURL = window.URL;
   const previewBase = config.previewBase;
+  const previewUrl = new NativeURL(previewBase);
+  const previewPath = previewUrl.pathname.replace(/\/$/, '');
   const resourcePrefix = '/__proofly__/resource/';
   let sequence = 0;
   let currentUrl = config.documentUrl;
-  // The gateway may only know the app origin through proxy headers, and sandbox
-  // proxies (Bolt.new, StackBlitz) can disagree about the scheme. In remote mode
-  // the session id + nonce authenticate the message, so a narrow target origin
-  // would only risk silently dropping every report.
-  const messageTarget = config.remote ? '*' : config.appOrigin;
+  let navigating = false;
   const report = (type, detail = '', payload = {}) => {
+    if (type === 'NAVIGATING') navigating = true;
     if (type === 'NAVIGATED' || type === 'LOADED') {
       const url = new NativeURL(detail);
       payload.pagePath = url.pathname + url.search + (/^#(?:\/|!)/.test(url.hash) ? url.hash : '');
@@ -18,18 +17,21 @@ export function previewBridge(config) {
     parent.postMessage({
       protocol: 'proofly-preview-v1', sessionId: config.sessionId, nonce: config.nonce,
       seq: ++sequence, type, detail: String(detail).slice(0, 300), ...payload,
-    }, messageTarget);
+    }, config.appOrigin);
   };
+  const sessionPath = (url) => url.origin === previewUrl.origin && url.pathname.startsWith(previewPath + '/')
+    ? url.pathname.slice(previewPath.length) : null;
   const upstreamUrl = () => {
     const actual = new NativeURL(location.href);
-    if (!actual.pathname.startsWith(resourcePrefix)) return new NativeURL(actual.pathname + actual.search + actual.hash, config.upstreamOrigin).href;
+    const path = sessionPath(actual);
+    if (path !== null && !path.startsWith(resourcePrefix)) return new NativeURL(path + actual.search + actual.hash, config.upstreamOrigin).href;
     return currentUrl;
   };
   function rewrite(value) {
     const text = String(value);
     if (/^(?:data:|blob:|#)/i.test(text)) return text;
     const url = new NativeURL(text, upstreamUrl());
-    if (url.href.startsWith(previewBase)) return url.href;
+    if (sessionPath(url) !== null) return url.href;
     // Upgrade public HTTP asset references; the gateway itself only fetches HTTPS.
     if (url.protocol === 'http:') url.protocol = 'https:';
     if (url.origin === config.upstreamOrigin) return previewBase + url.pathname + url.search + url.hash;
@@ -122,7 +124,8 @@ export function previewBridge(config) {
     try {
       if (anchor.hasAttribute('data-proofly-blocked')) throw new Error('blocked');
       const url = new NativeURL(rewrite(anchor.getAttribute('href') ?? '#'), location.href);
-      if (url.pathname.startsWith(resourcePrefix) || !['http:', 'https:'].includes(url.protocol)) throw new Error('blocked');
+      const path = sessionPath(url);
+      if (path === null || path.startsWith(resourcePrefix)) throw new Error('blocked');
       anchor.removeAttribute('target'); anchor.removeAttribute('download');
       originalAttribute.call(anchor, 'href', url.href);
       if (url.pathname !== location.pathname || url.search !== location.search) queueMicrotask(() => {
@@ -134,14 +137,13 @@ export function previewBridge(config) {
   try { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new TypeError('Service workers are unavailable in preview')); } catch { /* worker-src none also enforces this. */ }
   window.addEventListener('message', (event) => {
     const message = event.data;
-    // In remote mode the host posts with target '*', so the received origin is the
-    // app origin exactly as the browser sees it and can differ from the origin the
-    // gateway inferred from proxy headers. Source + session id + nonce still pin
-    // the message to this preview.
-    const trustedOrigin = config.remote || event.origin === config.appOrigin;
-    if (event.source !== parent || !trustedOrigin || message?.protocol !== 'proofly-preview-v1'
+    if (event.source !== parent || event.origin !== config.appOrigin || message?.protocol !== 'proofly-preview-v1'
       || message.sessionId !== config.sessionId || message.nonce !== config.nonce) return;
-    if (message.type === 'PING') { report('ALIVE'); scheduleGeometry(); }
+    if (message.type === 'PING') {
+      report('ALIVE');
+      if (reportedLoaded && !navigating) report('LOADED', upstreamUrl());
+      scheduleGeometry();
+    }
     if (message.type === 'SCROLL' && Number.isFinite(message.x) && Number.isFinite(message.y)) {
       const prevY = window.scrollY || document.documentElement?.scrollTop || document.body?.scrollTop || 0;
       const prevX = window.scrollX || document.documentElement?.scrollLeft || document.body?.scrollLeft || 0;
@@ -168,49 +170,26 @@ export function previewBridge(config) {
       reportGeometry();
     }
     if (message.type === 'NAVIGATE' && typeof message.path === 'string' && message.path.startsWith('/') && !message.path.startsWith('//')) {
-      const destination = new NativeURL(message.path, previewBase);
-      if (destination.href.startsWith(previewBase) && !destination.pathname.startsWith(resourcePrefix)) location.href = destination.href;
+      const destination = new NativeURL(message.path, config.upstreamOrigin);
+      if (destination.origin === config.upstreamOrigin && !destination.pathname.startsWith('/__proofly__/')) {
+        report('NAVIGATING');
+        location.href = rewrite(destination.href);
+      }
     }
   });
   let reportedLoaded = false;
   const markLoaded = () => {
     if (reportedLoaded) return;
     reportedLoaded = true;
-    try {
-      report('LOADED', upstreamUrl());
-    } catch {
-      report('LOADED', location.href);
-    }
+    report('LOADED', upstreamUrl());
     reportGeometry();
   };
-  const checkReady = () => {
-    if (reportedLoaded) return;
-    const body = document.body;
-    if (body && (body.children.length > 0 || body.scrollHeight > 50)) {
-      markLoaded();
-    }
-  };
+  report('HELLO');
   if (document.readyState === 'interactive' || document.readyState === 'complete') {
     markLoaded();
   } else {
     document.addEventListener('DOMContentLoaded', markLoaded, { once: true });
-    document.addEventListener('readystatechange', () => {
-      if (document.readyState === 'interactive' || document.readyState === 'complete') {
-        markLoaded();
-      } else {
-        checkReady();
-      }
-    });
   }
   window.addEventListener('load', markLoaded, { once: true });
-  const fastReadiness = setInterval(() => {
-    if (reportedLoaded || document.readyState === 'complete') {
-      clearInterval(fastReadiness);
-      return;
-    }
-    checkReady();
-  }, 100);
-  setTimeout(() => clearInterval(fastReadiness), 8_000);
-  report('HELLO');
   reportGeometry();
 }

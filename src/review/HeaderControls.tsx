@@ -1,7 +1,6 @@
 import { Monitor, Tablet, Smartphone, Undo2, Redo2, GitCompareArrows, ChevronDown, Eye, History, Plus } from "lucide-react";
 import { useRef } from "react";
 import { cn } from "@/lib/utils";
-import logoImg from "@/assets/logo.png";
 import type { CompareSelection, ReviewVersion, ViewportPresetId } from "@/review/types";
 import type { ReviewHeaderProps } from "./ReviewHeader";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
@@ -38,7 +37,7 @@ export function ProjectControls({
           className="header-brand cursor-pointer"
         >
           <img
-            src={logoImg}
+            src="/logo.png"
             alt="Proofly"
             className="h-7 w-auto object-contain cursor-pointer transition-opacity hover:opacity-90"
             title="Proofly — Bấm để quay về trang chủ demo"
