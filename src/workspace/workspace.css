@@ -583,6 +583,11 @@
   flex-wrap: wrap;
 }
 
+.ws-filter-popover {
+  position: relative;
+  display: inline-flex;
+}
+
 .ws-toolbar-right-chips {
   margin-left: auto;
 }
@@ -637,6 +642,134 @@
 .ws-filter-chip:hover svg:first-child,
 .ws-filter-chip:hover svg:last-child {
   color: #2875D4;
+}
+
+.ws-filter-chip.is-active {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #1D4ED8;
+}
+
+.ws-filter-chip.is-active svg:first-child,
+.ws-filter-chip.is-active svg:last-child {
+  color: #2875D4;
+}
+
+.ws-filter-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #087BFF;
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ws-filter-chevron {
+  transition: transform 0.15s ease;
+}
+
+.ws-filter-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.ws-filter-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  min-width: 172px;
+  padding: 5px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  animation: ws-filter-menu-enter 0.15s ease both;
+}
+
+.ws-toolbar-right-chips .ws-filter-menu {
+  left: auto;
+  right: 0;
+}
+
+.ws-filter-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ws-filter-menu-item:hover,
+.ws-filter-menu-item:focus-visible {
+  background: #F1F5F9;
+  color: #0F172A;
+  outline: none;
+}
+
+.ws-filter-menu-item.is-selected {
+  color: #0F172A;
+  font-weight: 700;
+}
+
+.ws-filter-check {
+  margin-left: auto;
+  color: #087BFF;
+}
+
+.ws-filter-option-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.ws-clear-filters {
+  height: 34px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: #64748B;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.ws-clear-filters:hover {
+  color: #087BFF;
+}
+
+.ws-clear-filters:focus-visible {
+  outline: 2px solid #087BFF;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@keyframes ws-filter-menu-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .ws-view-toggle {

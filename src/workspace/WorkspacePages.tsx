@@ -509,6 +509,114 @@ function LiveStatus({
   );
 }
 
+type FilterPopoverId = "timeRange" | "frequency" | "priority" | "type" | "raisedDate";
+type TimeRange = "all" | "today" | "7d" | "30d";
+type Frequency = "hourly" | "daily" | "weekly" | "monthly";
+type PriorityFilter = "all" | Issue["priority"];
+type TypeFilter = "all" | Issue["category"];
+type RaisedDateSort = "newest" | "oldest";
+
+type FilterOption = {
+  value: string;
+  label: string;
+  dotColor?: string;
+};
+
+const timeRangeOptions: FilterOption[] = [
+  { value: "all", label: "All time" },
+  { value: "today", label: "Today" },
+  { value: "7d", label: "Last 7 Days" },
+  { value: "30d", label: "Last 30 Days" },
+];
+
+const frequencyOptions: FilterOption[] = [
+  { value: "hourly", label: "Hourly" },
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+];
+
+const priorityOptions: FilterOption[] = [
+  { value: "all", label: "All Priorities" },
+  { value: "high", label: "High", dotColor: "#EF4444" },
+  { value: "medium", label: "Medium", dotColor: "#F59E0B" },
+  { value: "low", label: "Low", dotColor: "#64748B" },
+];
+
+const typeOptions: FilterOption[] = [
+  { value: "all", label: "All Types" },
+  { value: "text", label: "Text" },
+  { value: "style", label: "Style" },
+  { value: "layout", label: "Layout" },
+  { value: "content", label: "Content" },
+];
+
+const raisedDateOptions: FilterOption[] = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+];
+
+function FilterPopover({
+  id,
+  label,
+  icon,
+  selectedValue,
+  options,
+  open,
+  active,
+  onToggle,
+  onSelect,
+}: {
+  id: FilterPopoverId;
+  label: string;
+  icon: ReactNode;
+  selectedValue: string;
+  options: FilterOption[];
+  open: boolean;
+  active?: boolean;
+  onToggle: (id: FilterPopoverId) => void;
+  onSelect: (value: string) => void;
+}) {
+  return (
+    <div className="ws-filter-popover">
+      <button
+        type="button"
+        className={`ws-filter-chip ${active ? "is-active" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => onToggle(id)}
+      >
+        {icon}
+        <span>{label}</span>
+        {active && <span className="ws-filter-badge">1</span>}
+        <ChevronDown size={13} className={`ws-filter-chevron ${open ? "is-open" : ""}`} />
+      </button>
+
+      {open && (
+        <div className="ws-filter-menu" role="menu" aria-label={label}>
+          {options.map((option) => {
+            const selected = option.value === selectedValue;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                className={`ws-filter-menu-item ${selected ? "is-selected" : ""}`}
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => onSelect(option.value)}
+              >
+                {option.dotColor && <span className="ws-filter-option-dot" style={{ backgroundColor: option.dotColor }} />}
+                <span>{option.label}</span>
+                {selected && <Check size={14} className="ws-filter-check" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* Screen 1: Dashboard / Ticket View matching user reference */
 export function WorkspaceDashboard({ newProject = false }: { newProject?: boolean }) {
   const data = useWorkspace();
@@ -517,26 +625,93 @@ export function WorkspaceDashboard({ newProject = false }: { newProject?: boolea
 
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("ALL");
+  const [timeRange, setTimeRange] = useState<TimeRange>("all");
+  const [frequency, setFrequency] = useState<Frequency>("daily");
+  const [filterPriority, setFilterPriority] = useState<PriorityFilter>("all");
+  const [filterType, setFilterType] = useState<TypeFilter>("all");
+  const [raisedDateSort, setRaisedDateSort] = useState<RaisedDateSort>("newest");
+  const [openPopover, setOpenPopover] = useState<FilterPopoverId | null>(null);
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
   const [showBanner, setShowBanner] = useState(true);
   const [error, setError] = useState("");
+  const toolbarRef = useRef<HTMLDivElement>(null);
 
   const activeProjects = data.projects.filter((p) => !p.archived);
   const ids = new Set(activeProjects.map((p) => p.id));
   const activeIssues = data.issues.filter((i) => ids.has(i.projectId ?? "proj_demo"));
 
-  const filteredIssues = activeIssues.filter((i) => {
-    const matchStatus =
-      filterStatus === "ALL" ||
-      (filterStatus === "new" && (i.status === "new" || i.status === "reopened")) ||
-      i.status === filterStatus;
-    const matchSearch =
-      search === "" ||
-      `${i.title} ${i.code} ${i.author} ${i.pagePath}`
-        .toLowerCase()
-        .includes(search.toLowerCase());
-    return matchStatus && matchSearch;
-  });
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (toolbarRef.current && !toolbarRef.current.contains(event.target as Node)) {
+        setOpenPopover(null);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpenPopover(null);
+    }
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, []);
+
+  const filteredIssues = activeIssues
+    .filter((i) => {
+      const matchStatus =
+        filterStatus === "ALL" ||
+        (filterStatus === "new" && (i.status === "new" || i.status === "reopened")) ||
+        i.status === filterStatus;
+      const matchSearch =
+        search.trim() === "" ||
+        `${i.title} ${i.code} ${i.author} ${i.pagePath}`
+          .toLowerCase()
+          .includes(search.trim().toLowerCase());
+      const matchPriority = filterPriority === "all" || i.priority === filterPriority;
+      const matchType = filterType === "all" || i.category === filterType;
+      const rangeMs = timeRange === "today"
+        ? 24 * 60 * 60 * 1000
+        : timeRange === "7d"
+        ? 7 * 24 * 60 * 60 * 1000
+        : timeRange === "30d"
+        ? 30 * 24 * 60 * 60 * 1000
+        : null;
+      const matchTime = rangeMs === null || i.createdAtTimestamp >= Date.now() - rangeMs;
+      return matchStatus && matchSearch && matchPriority && matchType && matchTime;
+    })
+    .sort((a, b) => raisedDateSort === "newest"
+      ? b.createdAtTimestamp - a.createdAtTimestamp
+      : a.createdAtTimestamp - b.createdAtTimestamp);
+
+  const hasActiveToolbarFilter = timeRange !== "all" || filterPriority !== "all" || filterType !== "all" || raisedDateSort !== "newest";
+  const togglePopover = (id: FilterPopoverId) => setOpenPopover((current) => current === id ? null : id);
+  const selectPopoverValue = (id: FilterPopoverId, value: string) => {
+    if (id === "timeRange") setTimeRange(value as TimeRange);
+    if (id === "frequency") setFrequency(value as Frequency);
+    if (id === "priority") setFilterPriority(value as PriorityFilter);
+    if (id === "type") setFilterType(value as TypeFilter);
+    if (id === "raisedDate") setRaisedDateSort(value as RaisedDateSort);
+    setOpenPopover(null);
+  };
+  const clearAllFilters = () => {
+    setFilterStatus("ALL");
+    setSearch("");
+    setTimeRange("all");
+    setFrequency("daily");
+    setFilterPriority("all");
+    setFilterType("all");
+    setRaisedDateSort("newest");
+    setOpenPopover(null);
+  };
+
+  const selectedTimeLabel = timeRangeOptions.find((option) => option.value === timeRange)?.label ?? "All time";
+  const selectedFrequencyLabel = frequencyOptions.find((option) => option.value === frequency)?.label ?? "Daily";
+  const selectedPriorityLabel = priorityOptions.find((option) => option.value === filterPriority)?.label ?? "All Priorities";
+  const selectedTypeLabel = typeOptions.find((option) => option.value === filterType)?.label ?? "All Types";
+  const selectedRaisedDateLabel = raisedDateOptions.find((option) => option.value === raisedDateSort)?.label ?? "Newest first";
 
   return (
     <Shell
@@ -560,36 +735,72 @@ export function WorkspaceDashboard({ newProject = false }: { newProject?: boolea
       />
 
       {/* Filter and Date Bar */}
-      <div className="ws-toolbar-clean">
+      <div ref={toolbarRef} className="ws-toolbar-clean">
         <div className="ws-toolbar-left-chips">
-          <button type="button" className="ws-filter-chip">
-            <span>Last 6 Days</span>
-            <ChevronDown size={13} />
-          </button>
-          <button type="button" className="ws-filter-chip">
-            <span>Daily</span>
-            <ChevronDown size={13} />
-          </button>
+          <FilterPopover
+            id="timeRange"
+            label={selectedTimeLabel}
+            icon={<Clock size={13} />}
+            selectedValue={timeRange}
+            options={timeRangeOptions}
+            open={openPopover === "timeRange"}
+            onToggle={togglePopover}
+            onSelect={(value) => selectPopoverValue("timeRange", value)}
+          />
+          <FilterPopover
+            id="frequency"
+            label={selectedFrequencyLabel}
+            icon={<Calendar size={13} />}
+            selectedValue={frequency}
+            options={frequencyOptions}
+            open={openPopover === "frequency"}
+            onToggle={togglePopover}
+            onSelect={(value) => selectPopoverValue("frequency", value)}
+          />
         </div>
 
         <div className="ws-toolbar-right-chips">
-          <button type="button" className="ws-filter-chip">
-            <ListFilter size={13} />
-            <span>Priority</span>
-            <ChevronDown size={13} />
-          </button>
+          <FilterPopover
+            id="priority"
+            label={filterPriority === "all" ? "Priority" : `Priority: ${selectedPriorityLabel}`}
+            icon={<ListFilter size={13} />}
+            selectedValue={filterPriority}
+            options={priorityOptions}
+            open={openPopover === "priority"}
+            active={filterPriority !== "all"}
+            onToggle={togglePopover}
+            onSelect={(value) => selectPopoverValue("priority", value)}
+          />
 
-          <button type="button" className="ws-filter-chip">
-            <HelpCircle size={13} />
-            <span>Type</span>
-            <ChevronDown size={13} />
-          </button>
+          <FilterPopover
+            id="type"
+            label={filterType === "all" ? "Type" : `Type: ${selectedTypeLabel}`}
+            icon={<HelpCircle size={13} />}
+            selectedValue={filterType}
+            options={typeOptions}
+            open={openPopover === "type"}
+            active={filterType !== "all"}
+            onToggle={togglePopover}
+            onSelect={(value) => selectPopoverValue("type", value)}
+          />
 
-          <button type="button" className="ws-filter-chip">
-            <Calendar size={13} />
-            <span>Raised Date</span>
-            <ChevronDown size={13} />
-          </button>
+          <FilterPopover
+            id="raisedDate"
+            label={raisedDateSort === "newest" ? "Raised Date" : selectedRaisedDateLabel}
+            icon={<Calendar size={13} />}
+            selectedValue={raisedDateSort}
+            options={raisedDateOptions}
+            open={openPopover === "raisedDate"}
+            active={raisedDateSort !== "newest"}
+            onToggle={togglePopover}
+            onSelect={(value) => selectPopoverValue("raisedDate", value)}
+          />
+
+          {hasActiveToolbarFilter && (
+            <button type="button" className="ws-clear-filters" onClick={clearAllFilters}>
+              Clear all
+            </button>
+          )}
 
           {/* View Mode Toggle: Table vs Grid */}
           <div className="ws-view-toggle">
