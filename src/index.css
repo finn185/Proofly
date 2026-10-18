@@ -1281,8 +1281,10 @@ body.is-review-gesturing iframe {
 .figma-composer-floating {
   position: absolute;
   z-index: 45;
-  width: 340px;
-  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  min-width: 0;
   padding: 13px 15px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
@@ -1290,6 +1292,46 @@ body.is-review-gesturing iframe {
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.2), 0 4px 12px rgba(15, 23, 42, 0.08);
   animation: review-overlay-enter 120ms ease-out;
   pointer-events: auto;
+  overflow-x: hidden;
+}
+
+.figma-composer-floating > header,
+.figma-composer-floating > textarea,
+.figma-composer-floating > footer {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.figma-composer-floating > header > div,
+.figma-composer-floating > footer > span,
+.figma-composer-floating > footer > div {
+  min-width: 0;
+}
+
+.figma-composer-floating > textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+
+.figma-composer-floating > footer {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.figma-composer-floating > footer > span {
+  overflow-wrap: anywhere;
+}
+
+.figma-composer-floating > footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 /* Callout connector arrow pointing to the Pin */
