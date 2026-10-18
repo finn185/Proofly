@@ -2,6 +2,10 @@
 
 [← README](../README.md) · [Architecture](ARCHITECTURE.md) · [Test Plan](TEST_PLAN.md)
 
+## Current prototype runtime
+
+The app includes `server/index.mjs`, `railway.json`, and a Dockerfile for serving the preview gateway on Railway, with the frontend deployable to Cloudflare Pages. Follow [HOST_NODE](HOST_NODE.md) for deployment steps. This transport/runtime implementation does not complete the account, durable data or production isolation contracts below.
+
 ## 1. What must be proven
 
 Building a Node/TypeScript project in Bolt doesn't establish its **Publish runtime** supports long-lived proxy routes, streaming/rewrite, outbound egress restrictions, isolated preview subdomains, TLS and app/preview origin isolation. Must run **published** proof-of-concept, not only Bolt editor preview.

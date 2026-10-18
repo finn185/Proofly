@@ -1,6 +1,12 @@
 node_modules/
 dist/
 .env
+.env.*
+!.env.example
+.workbuddy-ai/
+.railway/
+.cloudflare/
+.wrangler/
 vite.config.js.timestamp-*.mjs
 vite.config.mjs.timestamp-*.mjs
 vite.config.cjs.timestamp-*.mjs
@@ -13,3 +19,4 @@ vitest.config.cjs.timestamp-*.mjs
 vitest.config.ts.timestamp-*.mjs
 vitest.config.mts.timestamp-*.mjs
 vitest.config.cts.timestamp-*.mjs
+

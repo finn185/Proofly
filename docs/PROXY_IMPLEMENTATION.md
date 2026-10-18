@@ -1,6 +1,6 @@
 # Reverse proxy preview — current implementation
 
-Updated 18/10/2026. This describes the implemented local preview gateway. The complete hosted product contract in PROXY_ENGINE and ARCHITECTURE is still a roadmap.
+Updated 18/10/2026. This describes the implemented prototype preview gateway, including a single-process Node runtime. The complete hosted product contract in PROXY_ENGINE and ARCHITECTURE is still a roadmap.
 
 ## Run
 
@@ -9,6 +9,10 @@ Use Node.js 22 or newer, then `npm install` and `npm run dev`. Open the printed 
 Browser storage is scoped to the application origin. Existing demo feedback saved under `localhost` or a different port is not automatically migrated to `127.0.0.1`; the old storage is not deleted.
 
 For a built preview, run `npm run build` followed by `npm run preview`. Both Vite commands start the Node gateway automatically. The gateway listens only on loopback, chooses an available port and serves each short-lived session at `http://<random-session>.localhost:<gateway-port>`; Chromium browsers resolve these localhost subdomains to loopback.
+
+For deployment, run `npm run build` then `npm start`. `server/index.mjs` serves `dist/`, the session API and preview paths on one HTTP listener, without Vite. It binds `PORT` (default 3000), exposes `/healthz`, prevents missing API/assets from falling through to HTML, and confines static files to `dist/`. Set `PROOFLY_PUBLIC_ORIGIN` to the actual public HTTPS origin; Render can supply it automatically through `RENDER_EXTERNAL_URL`. Production startup fails if neither is set. The configured origin is enforced when creating sessions. Run one process/instance while sessions remain in memory. See [HOST_NODE](HOST_NODE.md) for Render and Docker setup.
+
+The reported `finn185-proofly-impo-ava2.bolt.host` deployment was checked directly: both `/` and `/api/preview-sessions` returned the same frontend HTML with HTTP 200. It has no deployed gateway route. Starting Vite in the Bolt editor does not attach a Node process to that published URL. The production UI now explains this separately from a missing development gateway.
 
 ## Hosted sandboxes (Bolt.new / StackBlitz)
 
@@ -28,7 +32,9 @@ Before mounting a remote iframe, the client probes its HTML and checks its conte
 
 The terminal logs document loads and upstream failures. A missing gateway API means the server is not running, its dependencies are missing, or the host is serving only static files. Run `npm install` and restart Vite. Static hosting of `dist/` cannot execute the Node gateway.
 
-Create a project using a public HTTPS URL, for example **https://automationexercise.com/**. Reconnect creates a new session; expiry or loss of the bridge shows an error. Sessions live in memory for 20 minutes and do not survive a server restart.
+Create a project using a public HTTPS URL, for example **https://automationexercise.com/**. Each mounted preview owns its session; opening another tab or a development remount does not revoke sibling sessions. Cleanup revokes only the session owned by that component. Sessions live in memory for 20 minutes and do not survive a server restart.
+
+The client automatically creates a replacement session on expiry or `PROXY_SESSION_EXPIRED` (HTTP 410), preserving the current page path. It checks status on iframe load, window focus and every 30 seconds, so a still-running bridge cannot hide a lost server session. Automatic recovery is limited to two attempts per minute; persistent failures show an actionable error and manual retry resets the limit. Host mismatches return a separate 403 error rather than pretending a session expired. An expired document link renders a short recovery page; API and resource requests still return structured errors. Open the Proofly application URL to start a fresh session, not a bookmarked `/__proofly__/s/<id>/…` link.
 
 ## Implemented behavior
 
@@ -43,9 +49,11 @@ Create a project using a public HTTPS URL, for example **https://automationexerc
 
 ## Limits and deployment
 
-This gateway supports local development and hosted development sandboxes. It has no server account authentication or tenant authorization and is not a production proxy. Static hosting of `dist/` alone cannot run the gateway.
+This gateway supports local development, hosted development sandboxes and a single-process Node deployment. It has no server account authentication or tenant authorization and is not the complete production product. Static hosting of `dist/` alone cannot run the gateway.
 
 A public deployment still needs authenticated project/session APIs, durable storage/reliable probe jobs, a separate preview domain with TLS and per-session hosts, network egress firewall, operator abuse controls and deployed compatibility validation. Do not expose or tunnel the current local endpoints publicly as a production proxy.
+
+On native Node, DNS failure and TLS/connection failure are now terminal; they cannot switch to an unpinned `fetch` request. The browser-backed fetch fallback is limited to WebContainers where the native DNS API is unavailable.
 
 Login, purchases, form submissions, upstream cookies, WebSocket, Service Worker, nested frames, some dynamic imports/URL constructions and anti-bot challenges are not supported. Runtime-created cross-origin resources that are absent from parsed HTML/CSS/JS may be blocked. In hosted mode, sandboxed storage is unavailable and SPA routers that read `location.pathname` directly see the session prefix; those sites may render their own error page despite a working bridge. A successful handshake confirms document loading, not complete website compatibility. There is no direct-iframe fallback.
 
@@ -54,6 +62,10 @@ Login, purchases, form submissions, upstream cookies, WebSocket, Service Worker,
 `npm run build` passed. Manual browser checks confirmed that Automation Exercise, whose upstream response sets `X-Frame-Options: DENY`, renders through the gateway with its styles/images and navigates from Home to Products. Both dev and built preview started their gateways. Direct HTTP checks confirmed CSS/JS/image responses, HEAD behavior, rejection of private DNS/IP and credentialed URLs, rejection of cross-origin creation and POST preview requests, scoped resource rejection, and session revocation. No test cases, test files or test suites were added.
 
 For the hosted-preview fix, a local nested-frame reproduction first produced the reported HTTP 200 / silent-bridge error and a browser `frame-ancestors` violation. With the fix, the same nesting loaded successfully. Built hosted-mode preview loaded Automation Exercise with 44 images and eight stylesheets, then navigated to Products and reported `/products` without the session prefix. ES modules loaded through the opaque sandbox without CORS failures; Vite's own website still hit the SPA/storage limits described above. Build/typecheck and server syntax checks passed. The actual user's Bolt WebContainer was not accessed, so this is local browser verification of the hosting behavior, not a published Bolt acceptance check.
+
+For session recovery, manual HTTP checks reproduced a first session returning 410 immediately after creating a second session for the same project. After the fix, both remained valid and deleting one left the other intact. Two browser tabs loaded concurrently; revoking a session automatically replaced it without affecting its sibling. Restarting the built-preview gateway also triggered recovery without reloading the app. A subsequent renewal preserved a navigated `/contact_us` route. Expired document requests returned HTML with a return link, while API requests retained their 410 JSON response. Build/typecheck and gateway syntax checks passed; no test files or suites were added.
+
+For the standalone runtime, `npm start` served the app, health endpoint, session create/status routes and rewritten HTML from one port. Browser verification loaded Automation Exercise's Test Cases page through that runtime. Missing API/assets returned JSON 404, encoded path traversal was rejected, and a mismatched application origin returned 403. Native DNS failure returned `UPSTREAM_ERROR` instead of falling back to browser fetch. Docker is not installed in the verification environment, and no Render deployment has been created, so container and public-host acceptance checks remain pending.
 
 
 ## Document-coordinate review

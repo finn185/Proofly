@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle, AlertCircle } from "lucide-react";
 import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
 import type { AppMode } from "./types";
-import { PREVIEW_API as API, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
+import { PREVIEW_API as API, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -35,6 +35,30 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
   const scrollbarDragStart = useRef<{ startY: number; startScrollY: number } | null>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const currentPath = useRef<string | null>(null);
+  const resumePath = useRef<string | null>(null);
+  const recovery = useRef({ startedAt: 0, attempts: 0 });
+  const checkSession = useRef<() => void>(() => {});
+  const restartSession = useCallback(() => {
+    resumePath.current = currentPath.current ?? resumePath.current;
+    setSession(null);
+    setPhase("connecting");
+    setAttempt(value => value + 1);
+  }, []);
+  const recoverSession = useCallback(() => {
+    const now = Date.now();
+    if (now - recovery.current.startedAt >= 60_000) recovery.current = { startedAt: now, attempts: 0 };
+    if (recovery.current.attempts >= 2) {
+      setPhase("error");
+      setError("Gateway liên tục làm mất phiên xem trước. Hãy kiểm tra chỉ có một máy chủ gateway đang chạy rồi bấm Thử lại.");
+      return;
+    }
+    recovery.current.attempts++;
+    restartSession();
+  }, [restartSession]);
+  useEffect(() => {
+    resumePath.current = null;
+    recovery.current = { startedAt: 0, attempts: 0 };
+  }, [projectId, websiteUrl]);
   const isBrowsing = mode === "browse";
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
@@ -138,7 +162,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
         while (!controller.signal.aborted) {
           const data = await readResponse(await fetch(`${API}/${id}`, { signal: controller.signal, cache: "no-store" }));
           if (data.status === "PREVIEW_AVAILABLE") {
-            const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal);
+            const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, resumePath.current);
             if (!disposed) { setSession(next); setPhase("loading"); }
             return;
           }
@@ -151,7 +175,10 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
         }
         throw controller.signal.reason;
       } catch (failure) {
-        if (!disposed) { setPhase("error"); setError(failure instanceof Error ? failure.message : "Không tải được website qua gateway."); }
+        if (!disposed) {
+          if (isExpiredSession(failure)) recoverSession();
+          else { setPhase("error"); setError(failure instanceof Error ? failure.message : "Không tải được website qua gateway."); }
+        }
       } finally { clearTimeout(timeout); }
     }
     void connect();
@@ -159,7 +186,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       disposed = true; clearTimeout(timeout); controller.abort();
       if (id) void fetch(`${API}/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
     };
-  }, [projectId, websiteUrl, attempt]);
+  }, [projectId, websiteUrl, attempt, recoverSession]);
 
   useEffect(() => {
     if (!session) return;
@@ -171,6 +198,29 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     let timer: number;
     const diagnostics = new AbortController();
     const fail = (message: string) => { stopped = true; clearTimeout(timer); setPhase("error"); setError(message); };
+    const reconnect = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      diagnostics.abort();
+      recoverSession();
+    };
+    let checking = false;
+    let checkedAt = Date.now();
+    const verifySession = async () => {
+      if (stopped || checking) return;
+      checking = true;
+      checkedAt = Date.now();
+      try {
+        await readResponse(await fetch(`${API}/${session.id}`, {
+          cache: "no-store", signal: AbortSignal.any([diagnostics.signal, AbortSignal.timeout(5_000)]),
+        }));
+      } catch (failure) {
+        if (!stopped && isExpiredSession(failure)) reconnect();
+      } finally { checking = false; }
+    };
+    const verify = () => { void verifySession(); };
+    checkSession.current = verify;
     const diagnose = async () => {
       let message = "Bản xem trước chưa tải xong. Hãy thử lại hoặc mở ứng dụng trong tab riêng của Bolt.";
       try {
@@ -180,7 +230,9 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
         if (!connected) message = hits.length
           ? "Gateway đã trả trang nhưng trình duyệt chưa chạy được bản xem trước. Hãy mở ứng dụng trong tab riêng của Bolt và thử lại."
           : "Iframe chưa kết nối được tới gateway. Hãy khởi động lại máy chủ và thử lại.";
-      } catch { /* Diagnostics are best effort. */ }
+      } catch (failure) {
+        if (!stopped && isExpiredSession(failure)) { reconnect(); return; }
+      }
       if (!stopped && pending) fail(message);
     };
     const waitForPage = (timeout = 25_000) => {
@@ -236,11 +288,14 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       if (message.type === "BLOCKED") setNotice(message.detail);
     }
     window.addEventListener("message", receive);
+    window.addEventListener("focus", verify);
 
+    verify();
     pingFrame();
     const heartbeat = window.setInterval(() => {
       if (stopped) return;
-      if (Date.now() >= session.expiresAt) { fail("Phiên xem trước đã hết hạn. Bấm Thử lại để tiếp tục."); return; }
+      if (Date.now() >= session.expiresAt) { reconnect(); return; }
+      if (Date.now() - checkedAt >= 30_000) verify();
       if (!pending && !heardFromFrame) waitForPage();
       heardFromFrame = false;
       pingFrame();
@@ -251,8 +306,10 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       clearTimeout(timer);
       clearInterval(heartbeat);
       window.removeEventListener("message", receive);
+      window.removeEventListener("focus", verify);
+      if (checkSession.current === verify) checkSession.current = () => {};
     };
-  }, [session]);
+  }, [session, recoverSession]);
 
   const maxScroll = Math.max(0, geometry.height - height);
   const showScrollbar = !isBrowsing && phase === "live" && maxScroll > 10;
@@ -306,13 +363,14 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       {phase === "error" ? <div className="max-w-lg rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm" role="alert">
         <AlertCircle className="mx-auto mb-3 size-7 text-amber-600" /><h2 className="font-semibold text-zinc-900">Không thể mở bản xem trước</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-600">{error}</p>
-        <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Thử lại</button>
+        <button type="button" onClick={() => { recovery.current = { startedAt: 0, attempts: 0 }; restartSession(); }} className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Thử lại</button>
       </div> : <>
         {session && <ReviewSurface width={width} availableWidth={availableWidth}>
           <iframe ref={frame} src={session.previewUrl} title={name} className="block w-full border-0 bg-white"
             style={{ height, pointerEvents: isBrowsing ? "auto" : "none" }}
             sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
+              checkSession.current();
               frame.current?.contentWindow?.postMessage(
                 { protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" },
                 session.remote ? "*" : new URL(session.previewUrl).origin

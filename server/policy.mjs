@@ -42,7 +42,8 @@ export async function publicAddress(hostname, signal) {
     ]);
   } catch (err) {
     if (signal.aborted) throw new ProxyError('UPSTREAM_TIMEOUT', 'Website phản hồi quá chậm. Vui lòng thử lại.', 504);
-    if (process.versions?.webcontainer || process.env?.BOLT || process.env?.STACKBLITZ || err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN' || err?.code === 'ERR_METHOD_NOT_IMPLEMENTED') {
+    if ((process.versions?.webcontainer || process.env?.BOLT || process.env?.STACKBLITZ)
+      && ['ENOTFOUND', 'EAI_AGAIN', 'ERR_METHOD_NOT_IMPLEMENTED'].includes(err?.code)) {
       return null;
     }
     throw new ProxyError('UPSTREAM_ERROR', 'Không phân giải được địa chỉ website. Vui lòng thử lại.', 502);

@@ -33,7 +33,9 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
           request.end();
         });
       } catch (err) {
-        if (typeof globalThis.fetch === 'function') {
+        // Only WebContainers without native DNS support use browser-backed fetch.
+        // A real Node server must keep its DNS-pinned connection and TLS checks.
+        if (!address && typeof globalThis.fetch === 'function') {
           const res = await globalThis.fetch(url.href, {
             method, signal, redirect: 'manual',
             headers: {
