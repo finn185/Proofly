@@ -1,33 +1,42 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --color-primary: #087BFF;
-  --color-primary-dark: #0055F4;
-  --color-accent: #00B8FF;
+  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-primary: #0866F5;
+  --color-primary-dark: #0052CC;
+  --color-accent: #06B6D4;
   --color-light-blue: #EAF4FF;
-  --color-brand-primary: #087BFF;
-  --color-brand-dark: #0055F4;
-  --color-brand-accent: #00B8FF;
+  --color-brand-primary: #0866F5;
+  --color-brand-dark: #0052CC;
+  --color-brand-accent: #06B6D4;
   --color-brand-light: #EAF4FF;
+  --color-proofly-blue: #0866F5;
+  --color-proofly-indigo: #4F46E5;
+  --color-proofly-purple: #8B5CF6;
+  --color-proofly-pink: #EC4899;
+  --color-proofly-cyan: #06B6D4;
+  --color-proofly-mint: #14B8A6;
+  --color-proofly-dark: #111827;
 }
 
 :root {
-  --brand-primary: #087BFF;
-  --brand-dark: #0055F4;
-  --brand-accent: #00B8FF;
+  --brand-primary: #0866F5;
+  --brand-dark: #0052CC;
+  --brand-accent: #06B6D4;
   --brand-light: #EAF4FF;
   --brand-bg: #FFFFFF;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 html,
 body,
 #root {
-  width: 100%;
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
   box-sizing: border-box;
 }
 
@@ -40,8 +49,13 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   color: #18181b;
-  background: #f8fafc;
-  overflow: hidden;
+  background: #ffffff;
+  overflow-x: hidden;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
 }
 
 /* Review chrome stays above the canvas without changing its viewport. */

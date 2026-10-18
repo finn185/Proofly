@@ -1,0 +1,216 @@
+/* Product-focused landing surfaces and layout. Keep page styling scoped here. */
+.landing-page {
+  --landing-ink: #172033;
+  --landing-muted: #59677b;
+  --landing-text-body: 17px;
+  --landing-text-small: 14px;
+  --landing-text-title: clamp(34px, 3.4vw, 44px);
+  --landing-blue: #0866f5;
+  --landing-dark: #101827;
+  --landing-line: #e3e8ef;
+  background: #fff;
+  color: var(--landing-ink);
+  font-family: Inter, sans-serif;
+}
+.landing-container { width: min(100%, 1280px); margin-inline: auto; padding-inline: 32px; }
+.landing-page .landing-section { position: relative; padding-block: 88px; scroll-margin-top: 80px; }
+.landing-page .landing-nav { background: #ffffffed; border-bottom: 1px solid #e9edf3; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.landing-page .landing-nav.is-scrolled, .landing-page .landing-nav-menu { background: #fffffff7; }
+.landing-page .landing-nav a[href="/register"] { border-radius: 7px; background: var(--landing-blue); color: white; box-shadow: none; }
+.landing-page .landing-nav a[href="/register"]:hover { background: #0057d8; }
+.section-eyebrow { margin-bottom: 16px; color: var(--landing-blue); font-size: var(--landing-text-small); font-weight: 600; line-height: 1.5; }
+.section-title { margin: 0; color: var(--landing-ink); font-family: "Plus Jakarta Sans", Inter, sans-serif; font-size: var(--landing-text-title); font-weight: 750; line-height: 1.2; letter-spacing: -.035em; }
+.section-description { color: var(--landing-muted); font-size: var(--landing-text-body); line-height: 1.75; }
+.section-heading { margin-bottom: 44px; }
+.section-heading-centered { max-width: 880px; margin-inline: auto; text-align: center; }
+.section-heading-centered .section-description { max-width: 680px; margin: 20px auto 0; }
+.landing-button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 50px; padding: 13px 23px; border: 1px solid transparent; border-radius: 7px; font-size: 16px; font-weight: 600; line-height: 1.5; transition: background .18s, border-color .18s; }
+.landing-button-blue { background: var(--landing-blue); color: #fff; }
+.landing-button-blue:hover { background: #0057d8; }
+.landing-button-outline { background: #fff; border-color: #d9e1ec; color: #37445b; }
+.landing-button-outline:hover { background: #f4f7fb; border-color: #b9c8dc; }
+.landing-button-white { background: #fff; color: var(--landing-blue); }
+.landing-button-white:hover { background: #edf4ff; }
+
+/* The product is the primary hero visual and the only full-size screenshot. */
+.landing-page .landing-hero { padding-top: 133px; padding-bottom: 28px; background: linear-gradient(#f8faff, #f8faff 65%, #fff); }
+.hero-copy { max-width: 900px; margin: 0 auto; text-align: center; }
+.hero-eyebrow { display: inline-block; margin-bottom: 17px; color: #3567b5; font-size: var(--landing-text-small); font-weight: 500; }
+.hero-copy h1 { font-family: "Plus Jakarta Sans", Inter, sans-serif; font-size: clamp(44px, 5vw, 68px); line-height: 1.12; letter-spacing: -.05em; font-weight: 800; }
+.hero-copy h1 span { color: var(--landing-blue); }
+.hero-description { max-width: 640px; margin: 20px auto 0; color: var(--landing-muted); font-size: 19px; line-height: 1.75; }
+.hero-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+.hero-footnote { margin-top: 13px; color: #748096; font-size: var(--landing-text-small); line-height: 1.8; }
+.hero-benefits { display: flex; justify-content: center; flex-wrap: wrap; gap: 16px 32px; margin-top: 25px; color: #657187; font-size: var(--landing-text-small); line-height: 1.7; }
+.hero-benefits > span { display: flex; align-items: center; gap: 7px; }
+.hero-benefits svg { color: #278a67; }
+.product-preview { max-width: 1040px; margin: 38px auto 0; overflow: hidden; border: 1px solid #d8e1ee; border-radius: 11px; background: #fff; box-shadow: 0 12px 36px -17px #294d8530; scroll-margin-top: 84px; }
+.product-preview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 59px; padding: 9px 18px; border-bottom: 1px solid #e3e8ef; background: #fff; }
+.preview-workspace { display: flex; align-items: center; gap: 7px; color: #68758a; font-size: 12px; }
+.preview-status-dot { width: 5px; height: 5px; border-radius: 50%; background: #309b72; }
+.preview-modes { display: flex; padding: 3px; gap: 3px; border-radius: 6px; background: #f0f3f8; }
+.preview-modes button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border-radius: 4px; color: #6b768a; font-size: 13px; font-weight: 500; }
+.preview-modes button:hover { color: var(--landing-blue); }
+.preview-modes button[aria-pressed="true"] { background: #fff; color: var(--landing-blue); box-shadow: 0 1px 3px #25385812; }
+.preview-demo-link { display: flex; align-items: center; gap: 7px; color: var(--landing-blue); font-size: 13px; font-weight: 500; }
+.preview-demo-link:hover { color: #0047b9; }
+.product-preview-screen { position: relative; overflow: hidden; background: #f2f5f8; }
+.product-preview-screen > img { display: block; width: 100%; height: auto; }
+.preview-pin { position: absolute; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50% 50% 50% 4px; background: var(--landing-blue); color: white; box-shadow: 0 2px 6px #0045b53b; font-size: 12px; font-weight: 600; }
+.preview-pin:hover, .preview-pin.is-selected { background: #004cbe; box-shadow: 0 0 0 4px #0866f529; }
+.preview-comment { position: absolute; z-index: 2; top: 16px; left: 16px; width: min(320px, calc(100% - 32px)); padding: 18px; border: 1px solid #d9e2f0; border-radius: 9px; background: #fff; box-shadow: 0 6px 25px #24385926; text-align: left; }
+.preview-comment-header { display: flex; align-items: center; gap: 8px; }
+.preview-comment-avatar { display: grid; place-items: center; width: 28px; height: 28px; background: #e8effc; color: #3564b0; border-radius: 50%; font-size: 11px; font-weight: 600; }
+.preview-comment-header > div { flex: 1; }
+.preview-comment-header strong { display: block; color: #26354a; font-size: 14px; }
+.preview-comment-header > div > span { display: block; margin-top: 2px; color: #7b8799; font-size: 12px; }
+.preview-comment-header > button { padding: 5px; color: #6a788e; }
+.preview-comment-header > button:hover { background: #edf3ff; border-radius: 4px; }
+.preview-comment > p { margin-top: 12px; color: #526179; font-size: 14px; line-height: 1.65; }
+.preview-comment-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 13px; padding-top: 10px; border-top: 1px solid #e8edf5; color: #6b7990; font-size: 11px; }
+.preview-comment-meta > span:last-child { color: #386ac0; }
+.product-preview-caption { display: flex; justify-content: space-between; gap: 12px; padding: 13px 16px; border-top: 1px solid #e9edf5; color: #738097; font-size: 12px; line-height: 1.6; }
+
+.landing-page .landing-features { background: #fff; }
+.features-grid { max-width: none; gap: 20px; }
+.features-grid > article { border-color: #e4e9f1; box-shadow: 0 2px 5px #21355203; border-radius: 10px; padding: 26px 22px; }
+.landing-page .landing-comparison { background: #f7f9fc; }
+.landing-comparison .feedback-comparison { max-width: none; }
+.landing-comparison .comparison-card { border-radius: 12px; }
+
+.landing-page .landing-pricing { background: #fff; }
+.pricing-heading-aside { margin-top: 14px; }
+.pricing-switch { display: inline-flex; align-items: center; gap: 3px; margin-top: 23px; padding: 4px; border: 1px solid #e2e7ef; border-radius: 7px; background: #f6f8fc; }
+.pricing-switch button { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 4px; color: #647086; font-size: 15px; font-weight: 500; }
+.pricing-switch button[aria-pressed="true"] { color: #fff; background: var(--landing-blue); }
+.pricing-switch button > span { padding: 1px 5px; border-radius: 3px; background: #e8f0fe; color: #1b63c5; font-size: 11px; }
+.pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.pricing-card { padding: 28px; border: 1px solid #dfe6f0; border-radius: 11px; background: #fff; }
+.pricing-card-title { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pricing-card-title h3 { font-size: 24px; font-weight: 650; letter-spacing: -.025em; }
+.pricing-card-title > span { padding: 4px 7px; color: #1763c9; border-radius: 4px; background: #eaf2ff; font-size: 12px; font-weight: 500; }
+.pricing-card-description { min-height: 80px; margin-top: 12px; color: #6b778b; font-size: 16px; line-height: 1.65; }
+.pricing-amount { display: flex; align-items: baseline; gap: 7px; margin-top: 24px; }
+.pricing-amount strong { font-family: "Plus Jakarta Sans", Inter, sans-serif; font-size: 54px; font-weight: 750; line-height: 1.15; letter-spacing: -.055em; }
+.pricing-amount > span { color: #6b778c; font-size: 16px; }
+.pricing-period { margin-top: 7px; color: #748096; font-size: 14px; }
+.pricing-card-action { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; margin-block: 25px; padding: 11px 13px; border: 1px solid #d2dce9; border-radius: 6px; font-size: 15px; font-weight: 600; transition: background .2s; }
+.pricing-card-action:hover { background: #f0f5fd; }
+.pricing-card ul { display: grid; gap: 12px; padding-top: 23px; border-top: 1px solid #e5ebf3; }
+.pricing-card li { display: flex; align-items: flex-start; gap: 9px; color: #5e6d84; font-size: 15px; line-height: 1.7; }
+.pricing-card li svg { flex-shrink: 0; margin-top: 3px; color: #5585ce; }
+.pricing-card-featured { border-color: #3984f6; background: #f9fbff; box-shadow: 0 0 0 1px #3984f6; }
+.pricing-card-featured .pricing-card-action { border-color: var(--landing-blue); background: var(--landing-blue); color: #fff; }
+.pricing-card-featured .pricing-card-action:hover { background: #0057d8; }
+.pricing-footnote { display: flex; justify-content: center; align-items: center; gap: 7px; margin-top: 25px; color: #758096; font-size: 13px; line-height: 1.8; text-align: center; }
+.pricing-footnote svg { flex-shrink: 0; }
+
+.landing-page .landing-faq { background: #f7f9fc; border-top: 1px solid #edf0f5; }
+.faq-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; }
+.faq-intro .section-description { margin-top: 17px; max-width: 360px; font-size: 17px; }
+.faq-intro > a { display: inline-flex; align-items: center; gap: 10px; margin-top: 24px; color: var(--landing-blue); font-size: 15px; font-weight: 600; }
+.faq-intro > a:hover { color: #004fbf; }
+.faq-list { border-top: 1px solid #dce4ef; }
+.faq-item { border-bottom: 1px solid #dce4ef; }
+.faq-item > button { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; padding: 24px 0; text-align: left; font-size: 18px; font-weight: 600; line-height: 1.6; }
+.faq-item > button > svg { flex-shrink: 0; color: #7b899d; }
+.faq-item.is-open > button { color: var(--landing-blue); }
+.faq-answer { padding: 0 28px 25px 0; color: #68758a; font-size: 16px; line-height: 1.8; }
+
+.landing-page .landing-footer { background: var(--landing-dark); }
+.landing-page .landing-cta { padding-block: 54px; background: #075fe7; color: #fff; }
+.cta-layout { display: flex; justify-content: space-between; align-items: center; gap: 50px; }
+.landing-cta h2 { max-width: 700px; font-family: "Plus Jakarta Sans", Inter, sans-serif; font-size: 38px; line-height: 1.3; font-weight: 700; letter-spacing: -.035em; }
+.landing-cta h2 + p { margin-top: 13px; color: #d1e2ff; font-size: 17px; line-height: 1.8; }
+.cta-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; gap: 10px; }
+.cta-actions > button { display: flex; align-items: center; gap: 8px; padding: 6px 14px; color: #e3eeff; font-size: 14px; }
+.cta-actions > button:hover { color: white; }
+.footer-content { padding-top: 54px; }
+.footer-content .text-slate-900 { color: #e5eaf3; }
+.footer-content .text-slate-600 { color: #a1adc1; }
+.footer-content .text-slate-500 { color: #97a4ba; }
+.footer-content .text-slate-400 { color: #97a4ba; }
+.footer-content .bg-slate-100 { background: #212d40; }
+.footer-content .border-slate-100 { border-color: #ffffff14; }
+.footer-content a:hover { color: white; }
+
+/* Navigation, feature copy and footer follow the same reading scale. */
+.landing-page .landing-nav nav a, .landing-page .landing-nav a[href="/login"], .landing-page .landing-nav a[href="/register"] { font-size: 15px; }
+.features-grid h3 { font-size: 18px; line-height: 1.4; font-weight: 700; }
+.features-grid p { margin-top: 9px; color: #59677b; font-size: 15px; line-height: 1.75; }
+.footer-content > div:first-child p { font-size: 15px; line-height: 1.8; }
+.footer-content h4 { font-size: 13px; }
+.footer-content ul { font-size: 15px; line-height: 1.7; }
+.footer-content > div:last-child { font-size: 13px; }
+
+
+
+@media (max-width: 1000px) {
+  .pricing-grid { grid-template-columns: 1fr; max-width: 620px; margin-inline: auto; }
+  .pricing-card-description { min-height: 0; }
+  .pricing-card ul { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .faq-layout { gap: 40px; }
+  .hero-copy h1 { font-size: 58px; }
+  .landing-cta h2 { font-size: 34px; }
+}
+
+@media (max-width: 767px) {
+  .landing-container { padding-inline: 22px; }
+  .landing-page .landing-section { padding-block: 56px; }
+  .landing-page .landing-hero { padding-top: 112px; padding-bottom: 22px; }
+  .preview-workspace { display: none; }
+  .product-preview-toolbar { padding-inline: 12px; }
+  .product-preview-caption > span:last-child { display: none; }
+  .features-grid > article { padding: 22px 20px; }
+  .faq-layout { grid-template-columns: 1fr; gap: 30px; }
+  .faq-intro .section-description { max-width: none; }
+  .cta-layout { flex-direction: column; align-items: flex-start; gap: 24px; }
+  .cta-actions { flex-direction: row; }
+  .landing-page { --landing-text-body: 16px; --landing-text-title: 34px; }
+  .hero-copy h1 { font-size: clamp(40px, 7vw, 52px); }
+  .hero-description { max-width: 520px; font-size: 17px; }
+  .landing-button { min-height: 48px; padding: 12px 18px; font-size: 15px; }
+  .features-grid h3 { font-size: 18px; }
+  .faq-item > button { font-size: 17px; }
+  .landing-cta h2 { font-size: 32px; }
+}
+
+@media (max-width: 479px) {
+  .landing-container { padding-inline: 18px; }
+  .hero-actions { gap: 9px; }
+  .hero-benefits > span:last-child { width: 100%; justify-content: center; }
+  .product-preview { margin-top: 28px; border-radius: 8px; }
+  .product-preview-toolbar { gap: 7px; padding: 8px; min-height: 52px; }
+  .preview-modes button svg { width: 12px; display: none; }
+  .preview-demo-link svg { width: 11px; }
+  .preview-comment { top: 8px; left: 8px; width: calc(100% - 16px); padding: 13px; }
+  .preview-comment-meta { margin-top: 9px; padding-top: 7px; font-size: 10px; }
+  .section-heading { margin-bottom: 32px; }
+  .pricing-card { padding: 26px; }
+  .pricing-card ul { grid-template-columns: 1fr; }
+  .pricing-footnote svg { margin-top: 2px; }
+  .footer-content { padding-top: 44px; }
+  .landing-page { --landing-text-title: 32px; }
+  .hero-copy h1 { font-size: 40px; }
+  .hero-description { font-size: 16px; }
+  .hero-eyebrow, .hero-footnote { font-size: 13px; }
+  .hero-benefits { font-size: 13px; gap: 12px 18px; }
+  .section-heading-centered .section-description { margin-top: 16px; }
+  .preview-modes button { font-size: 12px; padding: 7px 8px; }
+  .preview-demo-link { font-size: 11px; gap: 5px; }
+  .preview-pin { width: 28px; height: 28px; font-size: 11px; }
+  .preview-comment > p { margin-top: 10px; font-size: 13px; }
+  .preview-comment-header strong { font-size: 13px; }
+  .preview-comment-header > div > span { font-size: 11px; }
+  .product-preview-caption { padding: 10px; font-size: 11px; }
+  .pricing-card-description { font-size: 15px; }
+  .pricing-footnote { font-size: 12px; text-align: center; }
+  .faq-answer { padding-right: 8px; font-size: 15px; }
+  .faq-item > button { gap: 14px; padding-block: 22px; }
+  .landing-cta h2 { font-size: 30px; }
+  .landing-cta h2 + p { font-size: 16px; }
+  .landing-page .landing-nav a[href="/register"] { font-size: 13px; }
+  .landing-page .landing-nav-menu a { font-size: 16px; }
+  .footer-content ul { font-size: 14px; }
+  .footer-content > div:last-child { font-size: 12px; }
+}

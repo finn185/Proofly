@@ -636,7 +636,7 @@ export default function ReviewPage() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-full w-full flex-col bg-zinc-50 overflow-hidden">
+      <div className="fixed inset-0 flex h-full w-full flex-col bg-zinc-50 overflow-hidden">
         <ReviewHeader
           projectName={project.name}
           websiteUrl={project.websiteUrl}
