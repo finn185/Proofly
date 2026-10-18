@@ -10,6 +10,14 @@ Browser storage is scoped to the application origin. Existing demo feedback save
 
 For a built preview, run `npm run build` followed by `npm run preview`. Both Vite commands start the Node gateway automatically. The gateway listens only on loopback, chooses an available port and serves each short-lived session at `http://<random-session>.localhost:<gateway-port>`; Chromium browsers resolve these localhost subdomains to loopback.
 
+## Hosted sandboxes (Bolt.new / StackBlitz)
+
+`vite.config.ts` imports `server/vite-plugin.mjs` from disk at runtime instead of bundling it, and that plugin imports `gateway.mjs` only when the dev/preview server starts. `vite build` therefore no longer depends on the gateway's runtime packages (`parse5`, `postcss`, `postcss-value-parser`, `parse-srcset`, `es-module-lexer`), which are frequently not installed yet in a sandbox whose `node_modules` predates them. If a package is still missing at server start, the gateway logs `[proofly] preview gateway disabled: ...` and the app keeps serving; run `npm install` in that environment to restore live preview.
+
+`server.allowedHosts`/`preview.allowedHosts` are `true` so the app is reachable through the generated sandbox hostname or a raw IP instead of only `localhost`. Hosted runs are detected through `x-forwarded-host`, `process.versions.webcontainer`, `BOLT` or `STACKBLITZ`; those runs use path-prefixed preview origins (`/__proofly__/s/<id>`) because per-session subdomains and loopback listening are unavailable inside WebContainers.
+
+Public address validation is implemented in `server/ip.mjs` with `node:net` only (IPv4 special-use ranges plus IPv6 outside `2000::/3` and special blocks inside it, with IPv4-mapped addresses unwrapped). The former `ipaddr.js` dependency was removed so the gateway has no third-party package that can be missing at config load.
+
 Create a project using a public HTTPS URL, for example **https://automationexercise.com/**. The browser no longer embeds the original website. It requests a scoped preview session from the application, waits for the upstream HTML to be fetched and rewritten, then embeds the gateway URL. The loading screen clears only after the injected bridge reports that the document loaded. Reconnect creates a new session; expiry or loss of the bridge shows an error. Sessions live in memory for 20 minutes and do not survive a server restart.
 
 ## Implemented behavior

@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import ipaddr from 'ipaddr.js';
+import { isPublicAddress } from './ip.mjs';
 
 export class ProxyError extends Error {
   constructor(code, message, status = 422) {
@@ -47,7 +47,7 @@ export async function publicAddress(hostname, signal) {
     }
     throw new ProxyError('UPSTREAM_ERROR', 'Không phân giải được địa chỉ website. Vui lòng thử lại.', 502);
   }
-  if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== 'unicast')) {
+  if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
     throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Website hoặc tài nguyên chuyển tới địa chỉ mạng không được hỗ trợ.');
   }
   const chosen = addresses.find(({ family }) => family === 4) ?? addresses[0];

@@ -17,7 +17,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "es-module-lexer": "^3.0.4",
-    "ipaddr.js": "^2.5.0",
     "lucide-react": "^0.475.0",
     "parse-srcset": "^1.0.2",
     "parse5": "^8.0.1",

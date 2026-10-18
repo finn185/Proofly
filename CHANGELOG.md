@@ -1,5 +1,13 @@
 # Proofly — Changelog
 
+## Run on Bolt.new / StackBlitz — 18/10/2026
+
+- Fixed `npm run build` failing on hosted sandboxes with `Cannot find package 'ipaddr.js' imported from .../vite.config.ts.timestamp-*.mjs`: the Vite config no longer bundles the preview gateway, and the gateway is imported only when the dev/preview server starts.
+- Replaced the `ipaddr.js` dependency with `server/ip.mjs`, a `node:net`-only public-address check (IPv4 special-use ranges, IPv6 outside `2000::/3` and special blocks inside it, IPv4-mapped unwrapping). Dependency removed from `package.json`/lockfile.
+- A missing gateway runtime package now logs `[proofly] preview gateway disabled` and leaves the app running instead of aborting Vite; `npm install` in that environment restores live preview.
+- Added `allowedHosts: true` for dev and preview so generated sandbox hostnames and raw IPs are no longer rejected by Vite's host check.
+- Verified: `npm run build` passes with `parse5`/`postcss-value-parser` removed from `node_modules`; dev server boots and warns with `parse5` missing; gateway session creation and `PREVIEW_AVAILABLE` confirmed through a non-localhost `Host` header; 33 IP classification cases checked. No test cases, test files or test suites were added.
+
 ## Local reverse proxy preview — 18/10/2026
 
 - Replaced direct upstream iframe embedding with a Node gateway started by Vite dev/preview, scoped expiring sessions and isolated localhost preview hosts.
