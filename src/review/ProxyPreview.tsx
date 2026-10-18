@@ -53,6 +53,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
   const scrollbarDragStart = useRef<{ startY: number; startScrollY: number } | null>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const currentPath = useRef<string | null>(null);
+  const probeNote = useRef("");
   const isBrowsing = mode === "browse";
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
@@ -161,8 +162,30 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
             // origins all compare against the real page origin, so a path-scoped
             // preview must always be requested through the origin serving this page.
             if (remote) { preview.protocol = window.location.protocol; preview.host = window.location.host; }
-            const probe = await fetch(preview.href, { method: "HEAD", cache: "no-store", signal: controller.signal });
-            if (!probe.ok) throw new Error(`Gateway không phục vụ được bản xem trước (HTTP ${probe.status}). Xem terminal để biết nguyên nhân.`);
+            // A remote preview is same-origin with this page, so the response can be
+            // inspected before mounting the iframe. Without this the only signal is a
+            // silent 25 s "no response" timeout that hides the real cause (proxy 404,
+            // upstream error page, a CSP that forbids framing, ...).
+            if (remote) {
+              let probe: Response;
+              try {
+                probe = await fetch(preview.href, { cache: "no-store", headers: { "x-proofly-probe": "1" }, signal: controller.signal });
+              } catch {
+                throw new Error(`Không gọi được ${preview.href} từ chính origin này. Proxy của môi trường chạy đang chặn đường dẫn xem trước.`);
+              }
+              const html = await probe.text();
+              const csp = probe.headers.get("content-security-policy") ?? "";
+              const ancestors = (/frame-ancestors\s+([^;]+)/i.exec(csp)?.[1] ?? "").trim();
+              const frameOptions = probe.headers.get("x-frame-options");
+              const problems: string[] = [];
+              if (!probe.ok) problems.push(`HTTP ${probe.status}`);
+              if (!html.includes("proofly-preview-v1")) problems.push("phản hồi không phải HTML của gateway");
+              if (ancestors && !ancestors.split(/\s+/).includes(window.location.origin)) problems.push(`CSP frame-ancestors="${ancestors}" không khớp ${window.location.origin}`);
+              if (frameOptions) problems.push(`X-Frame-Options: ${frameOptions}`);
+              console.info("[proofly] preview probe", { url: preview.href, status: probe.status, contentType: probe.headers.get("content-type"), ancestors, frameOptions, bridge: html.includes("proofly-preview-v1"), length: html.length });
+              probeNote.current = ` Chẩn đoán: gateway trả HTTP ${probe.status} ${probe.headers.get("content-type") ?? "?"}, bridge=${html.includes("proofly-preview-v1") ? "có" : "không"}, frame-ancestors=${ancestors || "không đặt"}, X-Frame-Options=${frameOptions ?? "không đặt"}.`;
+              if (problems.length) throw new Error(`Bản xem trước không dùng được: ${problems.join("; ")}.`);
+            }
             if (!disposed) { setSession({ id: data.id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote }); setPhase("loading"); }
             return;
           }
@@ -192,10 +215,24 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     let heardFromFrame = false;
     let timer: number;
     const fail = (message: string) => { setPhase("error"); setError(message); };
+    // A silent iframe is the hardest failure to explain, so ask the gateway whether
+    // the frame ever reached it: "never arrived" points at the hosting proxy, while
+    // "arrived with 200" points at the document itself.
+    const diagnose = async () => {
+      let detail = probeNote.current;
+      try {
+        const info = await (await fetch(`${API}/${session.id}?debug=1`, { cache: "no-store" })).json();
+        const hits = Array.isArray(info.diagnostics) ? info.diagnostics as Array<{ status: number }> : [];
+        detail += hits.length
+          ? ` Gateway đã nhận ${hits.length} request tải document từ iframe (HTTP ${hits[hits.length - 1].status || "?"}) nhưng iframe không gửi được tín hiệu về app.`
+          : " Gateway không ghi nhận request tải document nào từ iframe — proxy của môi trường chạy đang chặn đường dẫn xem trước.";
+      } catch { /* Diagnostics are best effort. */ }
+      fail(`Trang không phản hồi qua gateway. Website có thể yêu cầu đăng nhập, chống bot hoặc dùng tính năng chưa hỗ trợ.${detail}`);
+    };
     const waitForPage = () => {
       pending = true;
       clearTimeout(timer);
-      timer = window.setTimeout(() => fail("Trang không phản hồi qua gateway. Website có thể yêu cầu đăng nhập, chống bot hoặc dùng tính năng chưa hỗ trợ."), 25_000);
+      timer = window.setTimeout(() => { void diagnose(); }, 25_000);
     };
     waitForPage();
     const isRemote = session.remote;

@@ -89,6 +89,22 @@ export async function createGateway() {
     }
     if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Bản xem trước chỉ hỗ trợ GET/HEAD, không hỗ trợ Service Worker.', 405);
     if (session.status !== 'PREVIEW_AVAILABLE') throw new ProxyError('PROXY_PROBING', 'Website chưa sẵn sàng để xem trước.', 409);
+    // Entry-document requests are recorded so the app can tell "the iframe never
+    // reached the gateway" apart from "the iframe loaded but its script never
+    // reported". `sec-fetch-dest` is not reliable here (proxies and dev servers may
+    // drop it), so the session-scoped entry path is compared instead.
+    const basePath = remote ? new URL(session.previewOrigin).pathname : '';
+    const requestTarget = (request.url ?? '').split('#')[0];
+    if (requestTarget === basePath + session.entry.split('#')[0]) {
+      const started = Date.now();
+      const entry = { at: Date.now(), method: request.method, url: request.url, host: rawHost, status: 0 };
+      session.diagnostics.push(entry);
+      if (session.diagnostics.length > 20) session.diagnostics.shift();
+      response.once('finish', () => {
+        entry.status = response.statusCode ?? 0;
+        console.info(`[proofly] document ${request.method} ${request.url} host=${rawHost} -> ${entry.status} ${Date.now() - started}ms`);
+      });
+    }
     if (Date.now() - session.window > 60_000) { session.window = Date.now(); session.requests = 0; }
     if (++session.requests > 900 || session.active >= 40) throw new ProxyError('RATE_LIMITED', 'Quá nhiều yêu cầu xem trước. Vui lòng thử lại.', 429);
     session.active++;
@@ -118,7 +134,9 @@ export async function createGateway() {
       };
       if (!resource && path + url.search === session.entry.split('#')[0] && session.initialHtml) {
         const initialHtml = session.initialHtml;
-        if (request.method === 'GET') session.initialHtml = null;
+        // `x-proofly-probe` is the app checking the response before mounting the
+        // iframe; it must not consume the cached document the iframe still needs.
+        if (request.method === 'GET' && request.headers['x-proofly-probe'] !== '1') session.initialHtml = null;
         response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
         response.end(request.method === 'HEAD' ? undefined : initialHtml);
         return;
@@ -241,7 +259,7 @@ export async function createGateway() {
         previewOrigin: remote ? `${sessionOrigin}/__proofly__/s/${id}` : `http://${id}.localhost:${port}`,
         resources: new Map(),
         status: 'PROBING', expiresAt: Date.now() + SESSION_TTL,
-        requests: 0, window: Date.now(), active: 0,
+        requests: 0, window: Date.now(), active: 0, diagnostics: [],
       };
       sessions.set(id, session);
       json(response, 201, { id, status: session.status, expiresAt: session.expiresAt });
@@ -256,7 +274,9 @@ export async function createGateway() {
       }
       if (request.method === 'DELETE') { sessions.delete(id); response.writeHead(204); response.end(); return; }
       if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Phương thức không hỗ trợ.', 405);
+      const debug = new URL(request.url, appOrigin).searchParams.get('debug') === '1';
       json(response, 200, { id, status: session.status, error: session.error, expiresAt: session.expiresAt,
+        ...(debug ? { diagnostics: session.diagnostics.slice(-10) } : {}),
         ...(session.status === 'PREVIEW_AVAILABLE' ? { previewUrl: session.previewOrigin + session.entry, nonce: session.nonce } : {}),
       });
     }
