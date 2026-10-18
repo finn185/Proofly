@@ -6,8 +6,8 @@ import prooflyGateway from "./server/vite-plugin.mjs";
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), prooflyGateway()],
-  server: { host: "127.0.0.1" },
-  preview: { host: "127.0.0.1" },
+  server: { host: true },
+  preview: { host: true },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
   },

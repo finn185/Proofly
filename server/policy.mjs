@@ -40,7 +40,13 @@ export async function publicAddress(hostname, signal) {
         else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       }),
     ]);
-  } catch { throw new ProxyError('UPSTREAM_ERROR', 'Không phân giải được địa chỉ website. Vui lòng thử lại.', 502); }
+  } catch (err) {
+    if (signal.aborted) throw new ProxyError('UPSTREAM_TIMEOUT', 'Website phản hồi quá chậm. Vui lòng thử lại.', 504);
+    if (process.versions?.webcontainer || process.env?.BOLT || process.env?.STACKBLITZ || err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN' || err?.code === 'ERR_METHOD_NOT_IMPLEMENTED') {
+      return null;
+    }
+    throw new ProxyError('UPSTREAM_ERROR', 'Không phân giải được địa chỉ website. Vui lòng thử lại.', 502);
+  }
   if (!addresses.length || addresses.some(({ address }) => ipaddr.process(address).range() !== 'unicast')) {
     throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Website hoặc tài nguyên chuyển tới địa chỉ mạng không được hỗ trợ.');
   }

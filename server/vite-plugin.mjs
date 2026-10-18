@@ -5,11 +5,20 @@ export default function prooflyGateway() {
   async function configure(server) {
     gateway = await createGateway();
     server.middlewares.use((request, response, next) => {
-      // Keep local app storage scoped to 127.0.0.1; other hosts (hosted remote
-      // previews) are served as-is and validated per-request by the gateway.
+      // Keep local app storage scoped to 127.0.0.1 in pure local development;
+      // other hosts (hosted remote previews / Bolt.new / WebContainers) are served as-is.
+      const hasProxy = Boolean(
+        request.headers['x-forwarded-host'] ||
+        request.headers['x-forwarded-proto'] ||
+        process.versions?.webcontainer ||
+        process.env?.BOLT ||
+        process.env?.STACKBLITZ
+      );
       const host = request.headers.host ?? '';
-      if (/^localhost:\d+$/.test(host) && ['GET', 'HEAD'].includes(request.method)) {
-        response.writeHead(307, { location: `http://127.0.0.1:${host.split(':')[1]}${request.url}` }); response.end(); return;
+      if (!hasProxy && /^localhost:\d+$/.test(host) && ['GET', 'HEAD'].includes(request.method)) {
+        response.writeHead(307, { location: `http://127.0.0.1:${host.split(':')[1]}${request.url}` });
+        response.end();
+        return;
       }
       next();
     });

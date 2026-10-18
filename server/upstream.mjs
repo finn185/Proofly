@@ -14,22 +14,44 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
     let url = publicUrl(input);
     for (let hop = 0; hop < 6; hop++) {
       const address = await publicAddress(url.hostname, signal);
-      const response = await new Promise((resolve, reject) => {
-        const request = https.request(url, {
-          method, signal, agent: false,
-          servername: url.hostname,
-          lookup: (_hostname, options, callback) => callback(null, options.all ? [address] : address.address, address.family),
-          headers: {
-            'user-agent': 'Mozilla/5.0 (compatible; ProoflyPreview/0.1)',
-            accept: '*/*', 'accept-encoding': 'gzip, deflate, br',
-          },
-        }, resolve);
-        request.on('error', reject);
-        request.end();
-      });
+      let response;
+      try {
+        response = await new Promise((resolve, reject) => {
+          const reqOptions = {
+            method, signal, agent: false,
+            servername: url.hostname,
+            headers: {
+              'user-agent': 'Mozilla/5.0 (compatible; ProoflyPreview/0.1)',
+              accept: '*/*', 'accept-encoding': 'gzip, deflate, br',
+            },
+          };
+          if (address) {
+            reqOptions.lookup = (_hostname, options, callback) => callback(null, options.all ? [address] : address.address, address.family);
+          }
+          const request = https.request(url, reqOptions, resolve);
+          request.on('error', reject);
+          request.end();
+        });
+      } catch (err) {
+        if (typeof globalThis.fetch === 'function') {
+          const res = await globalThis.fetch(url.href, {
+            method, signal, redirect: 'manual',
+            headers: {
+              'user-agent': 'Mozilla/5.0 (compatible; ProoflyPreview/0.1)',
+              accept: '*/*',
+            },
+          });
+          const headers = {};
+          res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+          const body = Buffer.from(await res.arrayBuffer());
+          response = { statusCode: res.status, headers, body, isFetch: true };
+        } else {
+          throw err;
+        }
+      }
       const status = response.statusCode ?? 502;
       if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-        response.destroy();
+        if (!response.isFetch) response.destroy();
         const next = publicUrl(new URL(response.headers.location, url).href);
         if (next.origin !== url.origin && !allowRedirect(next, url)) {
           throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Website chuyển hướng ra ngoài phạm vi được phép.');
@@ -38,8 +60,12 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
         continue;
       }
       if (method === 'HEAD' || status === 204 || status === 304) {
-        response.destroy();
+        if (!response.isFetch) response.destroy();
         return { url, status, headers: response.headers, body: Buffer.alloc(0) };
+      }
+      if (response.isFetch) {
+        if (response.body.length > MAX_BYTES) throw new ProxyError('RESPONSE_TOO_LARGE', 'Tài nguyên vượt giới hạn 12 MB.');
+        return { url, status, headers: response.headers, body: response.body };
       }
       const declared = Number(response.headers['content-length'] ?? 0);
       if (declared > MAX_BYTES) { response.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Tài nguyên vượt giới hạn 12 MB.'); }

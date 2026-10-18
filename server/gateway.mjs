@@ -31,12 +31,23 @@ export async function createGateway() {
   gateway.headersTimeout = 10_000;
   gateway.maxConnections = 64;
   gateway.on('upgrade', (_request, socket) => socket.destroy());
-  await new Promise((resolve, reject) => { gateway.once('error', reject); gateway.listen(0, '127.0.0.1', resolve); });
-  const port = gateway.address().port;
+  let port = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      gateway.once('error', reject);
+      gateway.listen(0, '127.0.0.1', () => {
+        port = gateway.address()?.port ?? 0;
+        resolve();
+      });
+    });
+  } catch {
+    // In restricted sandboxes like WebContainers, standalone loopback listening is skipped
+    port = 0;
+  }
   const sweep = setInterval(() => {
     for (const [id, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(id);
   }, 60_000);
-  sweep.unref();
+  sweep.unref?.();
 
   async function prepare(session) {
     try {
@@ -56,12 +67,17 @@ export async function createGateway() {
   }
 
   async function servePreview(request, response) {
-    const host = request.headers.host ?? '';
-    const id = /^([a-f0-9]{40})\.localhost:\d+$/.exec(host)?.[1]
+    const rawHost = request.headers.host ?? '';
+    const forwardedHost = typeof request.headers['x-forwarded-host'] === 'string'
+      ? request.headers['x-forwarded-host'].split(',')[0].trim()
+      : '';
+    const effectiveHost = forwardedHost || rawHost;
+    const id = /^([a-f0-9]{40})\.localhost:\d+$/.exec(rawHost)?.[1]
       ?? /^\/__proofly__\/s\/([a-f0-9]{40})(?:\/|\?|$)/.exec(request.url ?? '')?.[1];
     const session = sessions.get(id);
     const remote = session?.remote === true;
-    if (!session || host !== new URL(session.previewOrigin).host || session.expiresAt <= Date.now()) {
+    const previewHost = session ? new URL(session.previewOrigin).host : '';
+    if (!session || (rawHost !== previewHost && effectiveHost !== previewHost) || session.expiresAt <= Date.now()) {
       throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy quay lại Proofly và kết nối lại.', 410);
     }
     if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Bản xem trước chỉ hỗ trợ GET/HEAD, không hỗ trợ Service Worker.', 405);
@@ -129,16 +145,46 @@ export async function createGateway() {
   }
 
   async function handleApi(request, response) {
-    const host = request.headers.host ?? '';
-    // The current application has no account auth: block explicit cross-site calls.
-    if (request.headers['sec-fetch-site'] === 'cross-site') throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway chỉ nhận yêu cầu từ cùng website của ứng dụng.', 403);
-    const forwardedProto = typeof request.headers['x-forwarded-proto'] === 'string' ? request.headers['x-forwarded-proto'].split(',')[0].trim() : '';
-    const appOrigin = `${forwardedProto === 'https' ? 'https' : 'http'}://${host}`;
+    const rawHost = request.headers.host ?? '';
+    const forwardedHost = typeof request.headers['x-forwarded-host'] === 'string'
+      ? request.headers['x-forwarded-host'].split(',')[0].trim()
+      : '';
+    const host = forwardedHost || rawHost;
+
+    const isContainer = Boolean(
+      process.versions?.webcontainer ||
+      process.env?.BOLT ||
+      process.env?.STACKBLITZ ||
+      forwardedHost
+    );
+
+    // The current application has no account auth: block explicit cross-site calls in pure local mode.
+    if (!isContainer && request.headers['sec-fetch-site'] === 'cross-site') {
+      throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway chỉ nhận yêu cầu từ cùng website của ứng dụng.', 403);
+    }
+
+    const forwardedProto = typeof request.headers['x-forwarded-proto'] === 'string'
+      ? request.headers['x-forwarded-proto'].split(',')[0].trim()
+      : (request.headers['x-forwarded-ssl'] === 'on' || request.socket?.encrypted ? 'https' : 'http');
+    const appOrigin = `${forwardedProto}://${host}`;
     const path = new URL(request.url, appOrigin).pathname;
+
     if (request.method === 'POST' && path === API) {
       let sameSiteOrigin = false;
-      try { sameSiteOrigin = new URL(request.headers.origin ?? '').host === host; } catch { sameSiteOrigin = false; }
-      if (!sameSiteOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
+      if (isContainer) {
+        sameSiteOrigin = true;
+      } else {
+        try {
+          const originHost = new URL(request.headers.origin ?? '').host;
+          sameSiteOrigin = originHost === host || originHost === rawHost;
+        } catch {
+          sameSiteOrigin = !request.headers.origin;
+        }
+      }
+
+      if (!sameSiteOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) {
+        throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
+      }
       if (Date.now() - creationWindow > 60_000) { creationWindow = Date.now(); creations = 0; }
       if (++creations > 20 || sessions.size >= 80) throw new ProxyError('RATE_LIMITED', 'Bạn tạo quá nhiều phiên xem trước. Vui lòng thử lại sau.', 429);
       let raw = '';
@@ -153,7 +199,7 @@ export async function createGateway() {
       // Replacing a target revokes previous sessions for this project.
       for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === appOrigin) sessions.delete(id);
       const id = randomBytes(20).toString('hex');
-      const remote = !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
+      const remote = !port || isContainer || !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
       const session = {
         id, nonce: randomBytes(20).toString('hex'), projectId: input.projectId,
         websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin, remote,
@@ -168,7 +214,10 @@ export async function createGateway() {
     } else {
       const id = new RegExp(`^${API}/([a-f0-9]{40})$`).exec(path)?.[1];
       const session = sessions.get(id);
-      if (!session || new URL(session.appOrigin).host !== host || session.expiresAt <= Date.now()) throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
+      const sessionHost = session ? new URL(session.appOrigin).host : '';
+      if (!session || (sessionHost !== host && sessionHost !== rawHost) || session.expiresAt <= Date.now()) {
+        throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
+      }
       if (request.method === 'DELETE') { sessions.delete(id); response.writeHead(204); response.end(); return; }
       if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Phương thức không hỗ trợ.', 405);
       json(response, 200, { id, status: session.status, error: session.error, expiresAt: session.expiresAt,
@@ -193,6 +242,11 @@ export async function createGateway() {
         if (!response.headersSent) json(response, failure.status, { error: failure.code, message: failure.message });
       });
     },
-    close() { clearInterval(sweep); sessions.clear(); gateway.closeAllConnections(); gateway.close(); },
+    close() {
+      clearInterval(sweep);
+      sessions.clear();
+      try { gateway.closeAllConnections?.(); } catch {}
+      try { gateway.close(); } catch {}
+    },
   };
 }

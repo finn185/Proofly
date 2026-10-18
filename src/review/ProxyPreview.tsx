@@ -30,7 +30,11 @@ type Phase = "connecting" | "loading" | "live" | "error";
 const API = "/api/preview-sessions";
 
 async function readResponse(response: Response) {
-  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Không nhận được phản hồi từ gateway. Hãy bấm Thử lại; nếu vẫn lỗi, hãy mở ứng dụng qua địa chỉ 127.0.0.1 được in ra khi khởi động.");
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    if (response.status === 404) throw new Error("Không tìm thấy gateway API (404). Vui lòng kiểm tra máy chủ.");
+    throw new Error("Không nhận được phản hồi từ gateway. Hãy bấm Thử lại; nếu vẫn lỗi, hãy mở ứng dụng qua địa chỉ 127.0.0.1 được in ra khi khởi động.");
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.message === "string" ? data.message : "Không kết nối được gateway.");
   return data;
@@ -186,14 +190,17 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       timer = window.setTimeout(() => fail("Trang không phản hồi qua gateway. Website có thể yêu cầu đăng nhập, chống bot hoặc dùng tính năng chưa hỗ trợ."), 25_000);
     };
     waitForPage();
-    const origin = session.remote ? "null" : new URL(session.previewUrl).origin;
-    const target = session.remote ? "*" : new URL(session.previewUrl).origin;
+    const isRemote = session.remote;
+    const previewOrigin = new URL(session.previewUrl).origin;
+    const origin = isRemote ? "null" : previewOrigin;
+    const target = isRemote ? "*" : previewOrigin;
     const pingFrame = () => {
       frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" }, target);
     };
     function receive(event: MessageEvent) {
       const message = event.data;
-      if (event.source !== frame.current?.contentWindow || event.origin !== origin || !message || typeof message !== "object"
+      const isValidOrigin = event.origin === origin || (isRemote && (event.origin === "null" || event.origin === previewOrigin || event.origin === window.location.origin));
+      if (event.source !== frame.current?.contentWindow || !isValidOrigin || !message || typeof message !== "object"
           || message.protocol !== "proofly-preview-v1" || message.sessionId !== session!.id || message.nonce !== session!.nonce
           || !Number.isSafeInteger(message.seq) || message.seq < 1 || typeof message.detail !== "string" || message.detail.length > 300) return;
       // A full page navigation restarts the bridge's per-document counter.
