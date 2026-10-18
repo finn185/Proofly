@@ -33,7 +33,7 @@ export function FigmaVectorArrow({
   layerW,
   layerH,
   isSelected,
-  color = "#8b5cf6",
+  color = "#087BFF",
   canSelect,
   annotationId,
   onPointerDown,
@@ -71,7 +71,7 @@ export function FigmaVectorArrow({
   const len = Math.hypot(dx, dy);
   const angle = Math.atan2(dy, dx);
 
-  const strokeColor = color || (isSelected ? "#7c3aed" : "#8b5cf6");
+  const strokeColor = color || (isSelected ? "#0055F4" : "#087BFF");
 
   if (len < 3) {
     return (
@@ -176,7 +176,7 @@ export function FigmaVectorArrow({
 export default memo(function AnnotationLayer({
   tool,
   markup,
-  color = "#8b5cf6",
+  color = "#087BFF",
   onColorChange,
   scope,
   readOnly,
@@ -309,7 +309,7 @@ export default memo(function AnnotationLayer({
 
       if (event.type === "keydown" && canEdit && (event.key === "Delete" || event.key === "Backspace") && selected) {
         event.preventDefault();
-        editAnnotations("Đã xóa hình vẽ", (items) => items.filter((item) => item.id !== selected));
+        editAnnotations("Deleted markup", (items) => items.filter((item) => item.id !== selected));
         setSelected(null);
       }
 
@@ -375,12 +375,12 @@ export default memo(function AnnotationLayer({
         id: crypto.randomUUID(),
         scope,
         kind: markup,
-        color: color || "#8b5cf6",
+        color: color || "#087BFF",
         ...position,
         w: 0.1,
         h: 0.1,
         points: [position, position],
-        note: "Ghi chú",
+        note: "Note",
       };
 
     if (!annotation) {
@@ -457,7 +457,7 @@ export default memo(function AnnotationLayer({
       }
 
       gesture.current = null;
-      if (drag.mode === "draw" || drag.moved) onChange(liveAnnotations.current, drag.mode === "draw" ? "Đã thêm hình vẽ" : drag.mode === "move" ? "Đã di chuyển hình vẽ" : "Đã đổi kích thước hình vẽ");
+      if (drag.mode === "draw" || drag.moved) onChange(liveAnnotations.current, drag.mode === "draw" ? "Added markup" : drag.mode === "move" ? "Moved markup" : "Resized markup");
     }
 
     window.addEventListener("pointermove", onGlobalPointerMove, { passive: false });
@@ -606,7 +606,7 @@ export default memo(function AnnotationLayer({
     >
       {visible.map((annotation) => {
         const isSelected = selected === annotation.id && canEdit;
-        const strokeColor = annotation.color || color || "#8b5cf6";
+        const strokeColor = annotation.color || color || "#087BFF";
         const isMovingThis = isGesturing && gesture.current?.id === annotation.id && gesture.current?.mode === "move";
         const penPath = annotation.kind === "pen" ? annotation.points
           .map((p) => `${((p.x - annotation.x) / Math.max(0.1, annotation.w)) * 100},${((p.y - annotation.y) / Math.max(0.1, annotation.h)) * 100}`).join(" ") : "";
@@ -792,8 +792,8 @@ export default memo(function AnnotationLayer({
                   <button
                     type="button"
                     className="annotation-action-btn annotation-comment-btn"
-                    aria-label="Góp ý vùng đã chọn"
-                    title="Tạo góp ý liên kết hình vẽ này"
+                    aria-label="Comment on selection"
+                    title="Create comment linked to this markup"
                     onClick={() => {
                       const startPoint = annotation.points?.[0] || { x: annotation.x, y: annotation.y };
                       const pinX = Math.min(96, Math.max(4, annotation.kind === "arrow" ? startPoint.x : annotation.x + annotation.w / 2));
@@ -815,20 +815,20 @@ export default memo(function AnnotationLayer({
                     }}
                   >
                     <MessageSquare size={13} />
-                    <span>Góp ý</span>
+                    <span>Comment</span>
                   </button>
                   <button
                     type="button"
                     className="annotation-action-btn annotation-delete-btn"
-                    aria-label="Xóa hình vẽ"
-                    title="Xóa hình vẽ này (phím Delete / Backspace)"
+                    aria-label="Delete markup"
+                    title="Delete this markup (Delete / Backspace)"
                     onClick={() => {
-                      editAnnotations("Đã xóa hình vẽ", (items) => items.filter((item) => item.id !== annotation.id));
+                      editAnnotations("Deleted markup", (items) => items.filter((item) => item.id !== annotation.id));
                       setSelected(null);
                     }}
                   >
                     <Trash2 size={13} />
-                    <span>Xóa</span>
+                    <span>Delete</span>
                   </button>
 
                   <span className="annotation-actions-divider" />
@@ -839,12 +839,12 @@ export default memo(function AnnotationLayer({
                       <button
                         key={c.id}
                         type="button"
-                        title={`Đổi sang màu ${c.label}`}
+                        title={`Change color to ${c.label}`}
                         aria-label={c.label}
                         className={`annotation-color-btn ${strokeColor === c.value ? "is-active" : ""}`}
                         style={{ backgroundColor: c.value }}
                         onClick={() => {
-                          editAnnotations("Đã đổi màu hình vẽ", (items) =>
+                          editAnnotations("Changed markup color", (items) =>
                             items.map((it) => (it.id === annotation.id ? { ...it, color: c.value } : it))
                           );
                           onColorChange?.(c.value);
@@ -860,14 +860,14 @@ export default memo(function AnnotationLayer({
                       type="button"
                       className={`resize-handle handle-${corner}`}
                       style={{ borderColor: strokeColor }}
-                      aria-label={`Đổi kích thước hình vẽ ${corner}`}
+                      aria-label={`Resize markup ${corner}`}
                       onPointerDown={(event) => start(event, annotation, corner)}
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => {
                         if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
                         event.preventDefault();
                         const step = event.shiftKey ? 10 : 1;
-                        editAnnotations("Đã đổi kích thước hình vẽ", (items) => items.map((item) => {
+                        editAnnotations("Resized markup", (items) => items.map((item) => {
                           if (item.id !== annotation.id) return item;
                           const resized = resizeIssueArea(item, item, corner, (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0) / layerSize.width * 100, (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0) / layerSize.height * 100, layerSize.width, layerSize.height);
                           return { ...item, ...resized.area };

@@ -14,7 +14,7 @@ export const PARTICIPANTS: Participant[] = [
     id: "p1",
     name: "Lan",
     role: "owner",
-    color: "#4f46e5",
+    color: "#087BFF",
     online: true,
     avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&h=120&q=80",
   },
@@ -56,8 +56,8 @@ export const VERSIONS: ReviewVersion[] = [
   {
     id: "v1",
     ordinal: 1,
-    title: "V1 — Bản giao đầu",
-    notes: "Toàn bộ trang chủ + danh sách sản phẩm lần đầu gửi khách xem.",
+    title: "V1 — Initial Delivery",
+    notes: "Homepage and product catalog sent for initial client feedback.",
     state: "closed",
     createdBy: "Lan",
     createdAt: "12/10/2026 09:20",
@@ -66,8 +66,8 @@ export const VERSIONS: ReviewVersion[] = [
   {
     id: "v2",
     ordinal: 2,
-    title: "V2 — Sửa theo khách",
-    notes: "Đổi thông điệp hero, sửa giá sản phẩm, thêm phần ưu đãi tháng 10.",
+    title: "V2 — Client Revisions",
+    notes: "Updated hero copy, corrected pricing, and added seasonal promo section.",
     state: "in-review",
     createdBy: "Lan",
     createdAt: "16/10/2026 14:05",
@@ -76,8 +76,8 @@ export const VERSIONS: ReviewVersion[] = [
   {
     id: "v3",
     ordinal: 3,
-    title: "V3 — Dự thảo",
-    notes: "Nháp: gom giày bán chạy ra mục riêng, chưa publish.",
+    title: "V3 — Draft",
+    notes: "Draft: featured bestselling styles in dedicated section.",
     state: "draft",
     createdBy: "Lan",
     createdAt: "17/10/2026 08:40",
@@ -85,7 +85,7 @@ export const VERSIONS: ReviewVersion[] = [
   },
 ];
 
-/* Issues theo đúng hình ảnh tham khảo Image 3 */
+/* Sample Issues */
 export const ISSUES: Issue[] = [
   {
     id: "i1",
@@ -101,7 +101,7 @@ export const ISSUES: Issue[] = [
     createdAt: "2m ago",
     anchorLabel: "Hero section",
     anchor: { x: 38, y: 26, viewportWidth: 1440 },
-    area: { x: 22, y: 22, w: 46, h: 9, kind: "rectangle" },
+    area: { x: 22, y: 22, w: 46, h: 9, kind: "rectangle", color: "#087BFF" },
     comments: [
       {
         id: "c1",
@@ -140,7 +140,7 @@ export const ISSUES: Issue[] = [
     createdAt: "12m ago",
     anchorLabel: "Product card (Urban Low)",
     anchor: { x: 34, y: 44, viewportWidth: 1440 },
-    area: { x: 26, y: 38, w: 26, h: 32, kind: "rectangle" },
+    area: { x: 26, y: 38, w: 26, h: 32, kind: "rectangle", color: "#087BFF" },
     comments: [
       {
         id: "c4",
@@ -172,7 +172,7 @@ export const ISSUES: Issue[] = [
     createdAt: "1h ago",
     anchorLabel: "Product card (Urban Low)",
     anchor: { x: 44, y: 52, viewportWidth: 1440 },
-    area: { x: 38, y: 49, w: 14, h: 6, kind: "rectangle" },
+    area: { x: 38, y: 49, w: 14, h: 6, kind: "rectangle", color: "#087BFF" },
     comments: [
       {
         id: "c6",
@@ -197,7 +197,7 @@ export const ISSUES: Issue[] = [
     createdAt: "3h ago",
     anchorLabel: "Hero section",
     anchor: { x: 26, y: 39, viewportWidth: 1440 },
-    area: { x: 18, y: 36, w: 18, h: 6, kind: "rectangle" },
+    area: { x: 18, y: 36, w: 18, h: 6, kind: "rectangle", color: "#087BFF" },
     comments: [
       {
         id: "c7",
@@ -213,7 +213,7 @@ export const ISSUES: Issue[] = [
 export const CHANGES: ChangeDraft[] = [
   {
     id: "d1",
-    title: "Đổi tiêu đề hero chính",
+    title: "Update main hero headline",
     kind: "text",
     status: "draft",
     versionId: "v2",
@@ -224,7 +224,7 @@ export const CHANGES: ChangeDraft[] = [
   },
   {
     id: "d2",
-    title: "Chỉnh màu nút CTA hero",
+    title: "Adjust hero CTA button color",
     kind: "style",
     status: "draft",
     versionId: "v2",
@@ -236,7 +236,7 @@ export const CHANGES: ChangeDraft[] = [
   },
   {
     id: "d3",
-    title: "Cập nhật giá Urban Low",
+    title: "Update Urban Low price",
     kind: "text",
     status: "submitted",
     versionId: "v2",
@@ -248,18 +248,18 @@ export const CHANGES: ChangeDraft[] = [
 ];
 
 export const DEMO_PAGES: DemoPage[] = [
-  { path: "/", title: "Trang chủ", feedbackCount: 2, lastChecked: "17/10 08:12" },
-  { path: "/products", title: "Sản phẩm", feedbackCount: 2, lastChecked: "17/10 08:12" },
+  { path: "/", title: "Home", feedbackCount: 2, lastChecked: "17/10 08:12" },
+  { path: "/products", title: "Products", feedbackCount: 2, lastChecked: "17/10 08:12" },
   {
     path: "/products/urban-walker",
-    title: "Chi tiết — Urban Walker",
+    title: "Product Detail — Urban Walker",
     feedbackCount: 1,
     lastChecked: "17/10 08:15",
   },
-  { path: "/about", title: "Giới thiệu", feedbackCount: 0, lastChecked: "—  chưa quét" },
+  { path: "/about", title: "About", feedbackCount: 0, lastChecked: "— Not scanned" },
 ];
 
-/* Activity Events theo đúng hình ảnh tham khảo Image 4 */
+/* Activity Events */
 export const ACTIVITY: ActivityEvent[] = [
   {
     id: "act-1",

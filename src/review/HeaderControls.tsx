@@ -4,13 +4,14 @@ import { cn } from "@/lib/utils";
 import type { CompareSelection, ReviewVersion, ViewportPresetId } from "@/review/types";
 import type { ReviewHeaderProps } from "./ReviewHeader";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
-const VERSION_STATE_LABEL: Record<ReviewVersion["state"], string> = {
-  draft: "Nháp",
-  "in-review": "Đang review",
-  closed: "Đã đóng",
-  archived: "Lưu trữ",
-};
+import ProoflyLogo from "@/components/ProoflyLogo";
 
+const VERSION_STATE_LABEL: Record<ReviewVersion["state"], string> = {
+  draft: "Draft",
+  "in-review": "In Review",
+  closed: "Closed",
+  archived: "Archived",
+};
 
 export interface ProjectControlsProps {
   projectName: string;
@@ -33,15 +34,10 @@ export function ProjectControls({
         <button
           type="button"
           onClick={onResetToDemo}
-          aria-label="Về dự án demo"
-          className="header-brand cursor-pointer"
+          aria-label="Go to demo project"
+          className="header-brand cursor-pointer flex items-center"
         >
-          <img
-            src="/logo.png"
-            alt="Proofly"
-            className="h-7 w-auto object-contain cursor-pointer transition-opacity hover:opacity-90"
-            title="Proofly — Bấm để quay về trang chủ demo"
-          />
+          <ProoflyLogo size="sm" variant="full" className="transition-opacity hover:opacity-90" />
         </button>
         <span className="hidden text-zinc-300 sm:inline">/</span>
 
@@ -51,26 +47,38 @@ export function ProjectControls({
             <span className="max-w-[8rem] sm:max-w-[10rem] truncate">{projectName}</span>
             <ChevronDown className="size-3 text-zinc-400" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64" onCloseAutoFocus={(event) => { if (openingProject.current) { event.preventDefault(); openingProject.current = false; } }}>
-            <DropdownMenuLabel>Dự án hiện tại</DropdownMenuLabel>
+          <DropdownMenuContent
+            align="start"
+            className="w-64"
+            onCloseAutoFocus={(event) => {
+              if (openingProject.current) {
+                event.preventDefault();
+                openingProject.current = false;
+              }
+            }}
+          >
+            <DropdownMenuLabel>Current Project</DropdownMenuLabel>
             <DropdownMenuItem
               onSelect={onResetToDemo}
-              className={cn(!isCustomProject && "bg-indigo-50 text-indigo-700 font-medium cursor-pointer")}
+              className={cn(!isCustomProject && "bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer")}
             >
-              👠 Studio Shoes (Demo mặc định)
+              👠 Studio Shoes (Default Demo)
             </DropdownMenuItem>
             {isCustomProject && (
-              <DropdownMenuItem className="bg-indigo-50 text-indigo-700 font-medium cursor-pointer">
-                🌐 {projectName} (Tùy chỉnh)
+              <DropdownMenuItem className="bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer">
+                🌐 {projectName} (Custom)
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onSelect={() => { openingProject.current = true; onOpenNewProject(); }}
-              className="text-indigo-600 font-medium hover:bg-indigo-50 cursor-pointer"
+              onSelect={() => {
+                openingProject.current = true;
+                onOpenNewProject();
+              }}
+              className="text-[#087BFF] font-semibold hover:bg-[#EAF4FF] cursor-pointer"
             >
               <Plus className="size-4" />
-              Tạo dự án mới (Nhập URL)...
+              Create new project (Enter URL)...
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -127,7 +135,7 @@ export function VersionControl({
           <ChevronDown className="size-3 text-zinc-400" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="w-80 mb-1">
-          <DropdownMenuLabel>Phiên bản review</DropdownMenuLabel>
+          <DropdownMenuLabel>Review Versions</DropdownMenuLabel>
           {versions.map((v) => (
             <DropdownMenuItem
               key={v.id}
@@ -157,12 +165,13 @@ export function VersionControl({
 
       {isHistory && !compact && (
         <span className="hidden sm:inline-flex items-center text-[11px] text-amber-700 font-medium">
-          (Bản lịch sử — chỉ xem)
+          (Historical — read-only)
         </span>
       )}
     </div>
   );
 }
+
 export function ViewportControl({
   viewportPreset,
   customWidth,
@@ -189,33 +198,33 @@ export function ViewportControl({
     <DropdownMenu>
       <DropdownMenuTrigger
         className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
-        aria-label="Đổi kích thước màn hình"
-        title={`Trang ${viewportPreset === "desktop" ? desktopWidth : viewportPreset === "tablet" ? 820 : viewportPreset === "mobile" ? 390 : customWidth}px · Thu phóng ${Math.round(previewScale * 100)}%`}
+        aria-label="Change screen size"
+        title={`Screen ${viewportPreset === "desktop" ? desktopWidth : viewportPreset === "tablet" ? 820 : viewportPreset === "mobile" ? 390 : customWidth}px · Zoom ${Math.round(previewScale * 100)}%`}
       >
         <Monitor className="size-3.5 text-zinc-600 shrink-0" />
         <span className="whitespace-nowrap">{viewportLabel}</span>
-        {previewScale < .995 && <span className="viewport-scale">{Math.round(previewScale * 100)}%</span>}
+        {previewScale < 0.995 && <span className="viewport-scale">{Math.round(previewScale * 100)}%</span>}
         <ChevronDown className="size-3 text-zinc-400" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel>Kích thước xem (Viewport)</DropdownMenuLabel>
+        <DropdownMenuLabel>Screen Size (Viewport)</DropdownMenuLabel>
         <DropdownMenuItem
           onSelect={() => onViewportChange("desktop")}
-          className={cn(viewportPreset === "desktop" && "bg-indigo-50 text-indigo-700 font-medium cursor-pointer")}
+          className={cn(viewportPreset === "desktop" && "bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer")}
         >
           <Monitor className="size-4 text-zinc-400" />
           Desktop · {desktopWidth}px
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => onViewportChange("tablet")}
-          className={cn(viewportPreset === "tablet" && "bg-indigo-50 text-indigo-700 font-medium cursor-pointer")}
+          className={cn(viewportPreset === "tablet" && "bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer")}
         >
           <Tablet className="size-4 text-zinc-400" />
           Tablet · 820px
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => onViewportChange("mobile")}
-          className={cn(viewportPreset === "mobile" && "bg-indigo-50 text-indigo-700 font-medium cursor-pointer")}
+          className={cn(viewportPreset === "mobile" && "bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer")}
         >
           <Smartphone className="size-4 text-zinc-400" />
           Mobile · 390px
@@ -223,10 +232,10 @@ export function ViewportControl({
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={() => onViewportChange("custom", 1024)}
-          className={cn(viewportPreset === "custom" && "bg-indigo-50 text-indigo-700 font-medium cursor-pointer")}
+          className={cn(viewportPreset === "custom" && "bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer")}
         >
           <Monitor className="size-4 text-zinc-400" />
-          Tùy chỉnh · 1024px
+          Custom · 1024px
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -256,134 +265,183 @@ export function ViewControls({
   onUndo,
   onRedo,
 }: ViewControlsProps) {
-const viewportLabel = viewportPreset === "desktop" ? "Desktop" : viewportPreset === "tablet" ? "Tablet · 820px" : viewportPreset === "mobile" ? "Mobile · 390px" : `${customWidth}px`;
-return <div className="header-view-controls">        {/* Viewport Resolution Dropdown (e.g. 1440 × 900 v) */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors"
-            aria-label="Đổi kích thước màn hình"
+  const viewportLabel =
+    viewportPreset === "desktop"
+      ? "Desktop"
+      : viewportPreset === "tablet"
+        ? "Tablet · 820px"
+        : viewportPreset === "mobile"
+          ? "Mobile · 390px"
+          : `${customWidth}px`;
+
+  return (
+    <div className="header-view-controls">
+      {/* Viewport Resolution Dropdown */}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors"
+          aria-label="Change screen size"
+        >
+          <Monitor className="size-4 text-zinc-600 shrink-0" />
+          <span className="whitespace-nowrap">{viewportLabel}</span>
+          <ChevronDown className="size-3.5 text-zinc-400" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuLabel>Screen Size (Viewport)</DropdownMenuLabel>
+          <DropdownMenuItem
+            onSelect={() => onViewportChange("desktop")}
+            className={cn(viewportPreset === "desktop" && "bg-[#EAF4FF] text-[#0055F4] font-semibold")}
           >
-            <Monitor className="size-4 text-zinc-600 shrink-0" />
-            <span className="whitespace-nowrap">{viewportLabel}</span>
-            <ChevronDown className="size-3.5 text-zinc-400" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuLabel>Kích thước xem (Viewport)</DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => onViewportChange("desktop")}
-              className={cn(viewportPreset === "desktop" && "bg-indigo-50 text-indigo-700 font-medium")}
-            >
-              <Monitor className="size-4 text-zinc-400" />
-              Desktop · Tự khớp chiều rộng
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => onViewportChange("tablet")}
-              className={cn(viewportPreset === "tablet" && "bg-indigo-50 text-indigo-700 font-medium")}
-            >
-              <Tablet className="size-4 text-zinc-400" />
-              Tablet · 820px
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => onViewportChange("mobile")}
-              className={cn(viewportPreset === "mobile" && "bg-indigo-50 text-indigo-700 font-medium")}
-            >
-              <Smartphone className="size-4 text-zinc-400" />
-              Mobile · 390px
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => onViewportChange("custom", 1024)}
-              className={cn(viewportPreset === "custom" && "bg-indigo-50 text-indigo-700 font-medium")}
-            >
-              <Monitor className="size-4 text-zinc-400" />
-              Tùy chỉnh · 1024px
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* Compare Dropdown */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className={cn(
-              "flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors",
-              compareSelection && "border-indigo-300 bg-indigo-50 text-indigo-700",
-            )}
-            aria-label="So sánh phiên bản"
+            <Monitor className="size-4 text-zinc-400" />
+            Desktop · Fit width
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => onViewportChange("tablet")}
+            className={cn(viewportPreset === "tablet" && "bg-[#EAF4FF] text-[#0055F4] font-semibold")}
           >
-            <span>Compare</span>
-            <ChevronDown className="size-3.5 text-zinc-400" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuLabel>Before / After (đề xuất)</DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() =>
-                onCompareSelect({ kind: "proposal", left: "Trước", right: "Sau (V2)" })
-              }
+            <Tablet className="size-4 text-zinc-400" />
+            Tablet · 820px
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() => onViewportChange("mobile")}
+            className={cn(viewportPreset === "mobile" && "bg-[#EAF4FF] text-[#0055F4] font-semibold")}
+          >
+            <Smartphone className="size-4 text-zinc-400" />
+            Mobile · 390px
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => onViewportChange("custom", 1024)}
+            className={cn(viewportPreset === "custom" && "bg-[#EAF4FF] text-[#0055F4] font-semibold")}
+          >
+            <Monitor className="size-4 text-zinc-400" />
+            Custom · 1024px
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {/* Compare Dropdown */}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors",
+            compareSelection && "border-[#087BFF]/40 bg-[#EAF4FF] text-[#0055F4]",
+          )}
+          aria-label="Compare versions"
+        >
+          <span>Compare</span>
+          <ChevronDown className="size-3.5 text-zinc-400" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-64">
+          <DropdownMenuLabel>Before / After (Proposals)</DropdownMenuLabel>
+          <DropdownMenuItem
+            onSelect={() =>
+              onCompareSelect({ kind: "proposal", left: "Before", right: "After (V2)" })
+            }
+          >
+            <GitCompareArrows className="size-4 text-zinc-400" />
+            Proposal: Change CTA button color
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>V1 / V2 (Versions)</DropdownMenuLabel>
+          <DropdownMenuItem
+            onSelect={() => onCompareSelect({ kind: "versions", left: "V1", right: "V2" })}
+          >
+            <GitCompareArrows className="size-4 text-zinc-400" />
+            V1 — Initial Delivery ↔ V2 — Client Revisions
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {/* Undo & Redo buttons */}
+      <div className="flex items-center gap-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              aria-label="Undo"
             >
-              <GitCompareArrows className="size-4 text-zinc-400" />
-              Đề xuất đổi màu nút mua
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>V1 / V2 (phiên bản)</DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => onCompareSelect({ kind: "versions", left: "V1", right: "V2" })}
+              <Undo2 className="size-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Undo</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              aria-label="Redo"
             >
-              <GitCompareArrows className="size-4 text-zinc-400" />
-              V1 — Bản giao đầu ↔ V2 — Sửa theo khách
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* Undo & Redo buttons */}
-        <div className="flex items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={onUndo}
-                disabled={!canUndo}
-                className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                aria-label="Hoàn tác"
-              >
-                <Undo2 className="size-4" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>Hoàn tác</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={onRedo}
-                disabled={!canRedo}
-                className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                aria-label="Làm lại"
-              >
-                <Redo2 className="size-4" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>Làm lại</TooltipContent>
-          </Tooltip>
-        </div>
-
-</div>;
+              <Redo2 className="size-4" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Redo</TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
 }
+
 export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "participants">) {
-const onlineCount = participants.filter(p => p.online).length;
-return <>        {/* Avatars + "3 online" */}
-        <Popover>
-          <PopoverTrigger
-            className="flex items-center gap-2 group cursor-pointer focus:outline-none rounded-lg p-1 hover:bg-zinc-50 transition-colors"
-            aria-label="Danh sách người tham gia"
-          >
-            <span className="flex -space-x-2 items-center">
-              {participants.slice(0, 3).map((p) => (
-                <span
-                  key={p.id}
-                  className="relative size-7 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
-                  title={`${p.name} (${p.role})`}
-                >
+  const onlineCount = participants.filter((p) => p.online).length;
+  return (
+    <>
+      {/* Avatars + online count */}
+      <Popover>
+        <PopoverTrigger
+          className="flex items-center gap-2 group cursor-pointer focus:outline-none rounded-lg p-1 hover:bg-zinc-50 transition-colors"
+          aria-label="Team and participants"
+        >
+          <span className="flex -space-x-2 items-center">
+            {participants.slice(0, 3).map((p) => (
+              <span
+                key={p.id}
+                className="relative size-7 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
+                title={`${p.name} (${p.role})`}
+              >
+                {p.avatar ? (
+                  <img src={p.avatar} alt={p.name} className="size-full object-cover" />
+                ) : (
+                  <span
+                    className="grid size-full place-items-center text-[10px] font-semibold text-white"
+                    style={{ backgroundColor: p.color }}
+                  >
+                    {p.name
+                      .split(" ")
+                      .map((w) => w[0])
+                      .slice(0, 2)
+                      .join("")}
+                  </span>
+                )}
+                {p.online && (
+                  <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                )}
+              </span>
+            ))}
+          </span>
+          <span className="text-xs text-zinc-600 font-normal select-none hidden sm:inline">
+            {onlineCount} online
+          </span>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-68 p-0 shadow-lg border-zinc-200">
+          <div className="border-b border-zinc-100 px-3.5 py-2.5 bg-zinc-50/60">
+            <p className="text-sm font-semibold text-zinc-900">Team & Reviewers</p>
+            <p className="text-xs text-zinc-500">{onlineCount} currently online</p>
+          </div>
+          <ul className="p-1.5 space-y-0.5">
+            {participants.map((p) => (
+              <li
+                key={p.id}
+                className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-50 transition-colors"
+              >
+                <div className="relative size-7 rounded-full overflow-hidden ring-1 ring-zinc-200 shrink-0">
                   {p.avatar ? (
                     <img src={p.avatar} alt={p.name} className="size-full object-cover" />
                   ) : (
@@ -401,60 +459,24 @@ return <>        {/* Avatars + "3 online" */}
                   {p.online && (
                     <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
                   )}
-                </span>
-              ))}
-            </span>
-            <span className="text-xs text-zinc-600 font-normal select-none hidden sm:inline">
-              {onlineCount} online
-            </span>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-68 p-0 shadow-lg border-zinc-200">
-            <div className="border-b border-zinc-100 px-3.5 py-2.5 bg-zinc-50/60">
-              <p className="text-sm font-semibold text-zinc-900">Thành viên</p>
-              <p className="text-xs text-zinc-500">{onlineCount} đang online</p>
-            </div>
-            <ul className="p-1.5 space-y-0.5">
-              {participants.map((p) => (
-                <li
-                  key={p.id}
-                  className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-50 transition-colors"
-                >
-                  <div className="relative size-7 rounded-full overflow-hidden ring-1 ring-zinc-200 shrink-0">
-                    {p.avatar ? (
-                      <img src={p.avatar} alt={p.name} className="size-full object-cover" />
-                    ) : (
-                      <span
-                        className="grid size-full place-items-center text-[10px] font-semibold text-white"
-                        style={{ backgroundColor: p.color }}
-                      >
-                        {p.name
-                          .split(" ")
-                          .map((w) => w[0])
-                          .slice(0, 2)
-                          .join("")}
-                      </span>
-                    )}
-                    {p.online && (
-                      <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-zinc-900">{p.name}</p>
-                    <p className="text-xs text-zinc-500">
-                      {p.role === "owner" ? "Chủ dự án" : p.role === "guest" ? "Khách" : "Người duyệt"}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "size-2 rounded-full",
-                      p.online ? "bg-emerald-500" : "bg-zinc-300",
-                    )}
-                  />
-                </li>
-              ))}
-            </ul>
-          </PopoverContent>
-        </Popover>
-
-</>;
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-zinc-900">{p.name}</p>
+                  <p className="text-xs text-zinc-500">
+                    {p.role === "owner" ? "Project Owner" : p.role === "guest" ? "Guest Reviewer" : "Approver"}
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    "size-2 rounded-full",
+                    p.online ? "bg-emerald-500" : "bg-zinc-300",
+                  )}
+                />
+              </li>
+            ))}
+          </ul>
+        </PopoverContent>
+      </Popover>
+    </>
+  );
 }

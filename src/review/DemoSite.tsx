@@ -13,7 +13,7 @@ interface DemoSiteProps {
   onNavigate: (route: DemoRoute) => void;
 }
 
-const PRODUCT_DETAIL = PRODUCTS[1]; /* Urban Walker làm trang chi tiết mẫu */
+const PRODUCT_DETAIL = PRODUCTS[1]; /* Urban Walker sample product detail */
 
 function ProductCard({
   product,
@@ -31,7 +31,7 @@ function ProductCard({
         type="button"
         className="relative block aspect-[4/3] overflow-hidden bg-zinc-100"
         onClick={() => onOpen(`/products/${product.id}`)}
-        aria-label={`Xem ${product.name}`}
+        aria-label={`View ${product.name}`}
       >
         <img
           src={product.image}
@@ -61,7 +61,7 @@ function ProductCard({
             className="rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-indigo-600 hover:text-white"
             data-demo="add-to-cart"
           >
-            Thêm vào giỏ
+            Add to cart
           </button>
         </div>
       </div>
@@ -72,7 +72,7 @@ function ProductCard({
 export default memo(function DemoSite({ route, onNavigate, headline, canEditText, onHeadlineChange }: DemoSiteProps) {
   return (
     <div className="demo-site min-h-full bg-white" data-demo-route={route}>
-      {/* Thanh điều hướng của website demo */}
+      {/* Demo site navigation bar */}
       <header className="sticky top-0 z-10 border-b border-zinc-100 bg-white/95 px-6 py-3.5 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
           <button
@@ -85,12 +85,12 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
             </span>
             Studio Shoes
           </button>
-          <nav className="flex items-center gap-1 text-sm" aria-label="Điều hướng website demo">
+          <nav className="flex items-center gap-1 text-sm" aria-label="Demo website navigation">
             {(
               [
-                ["Trang chủ", "/"],
-                ["Sản phẩm", "/products"],
-                ["Giới thiệu", "/about"],
+                ["Home", "/"],
+                ["Products", "/products"],
+                ["About", "/about"],
               ] as const
             ).map(([label, path]) => (
               <button
@@ -113,7 +113,7 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
             className="flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-sm font-medium text-zinc-700 transition-colors hover:border-indigo-300 hover:text-indigo-700"
           >
             <ShoppingBag className="size-4" />
-            Giỏ hàng
+            Cart
           </button>
         </div>
       </header>
@@ -125,11 +125,11 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
             <section className="demo-hero grid items-center gap-8 py-10">
               <div>
                 <p className="mb-3 inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
-                  Bộ sưu tập Thu — Đông 2026
+                  Fall — Winter 2026 Collection
                 </p>
                 <EditableHeadline value={headline} enabled={canEditText} onKeep={onHeadlineChange} />
                 <p className="mt-4 max-w-md text-base leading-relaxed text-zinc-600">
-                  Sneakers êm chân, bền màu, thiết kế tối giản cho mọi ngày dài của bạn.
+                  Comfort-first, durable sneakers with minimalist design for your daily journey.
                 </p>
                 <div className="mt-6 flex gap-3">
                   <button
@@ -137,39 +137,39 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
                     onClick={() => onNavigate("/products")}
                     className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
                   >
-                    Mua ngay <ArrowRight className="size-4" />
+                    Shop now <ArrowRight className="size-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => onNavigate("/about")}
                     className="rounded-lg border border-zinc-200 px-5 py-2.5 text-sm font-semibold text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50"
                   >
-                    Giới thiệu
+                    About us
                   </button>
                 </div>
               </div>
               <div className="overflow-hidden rounded-2xl border border-zinc-100 shadow-sm">
                 <img
                   src={HERO_IMAGE}
-                  alt="Hai người mang sneakers qua vạch đường"
+                  alt="Two people walking in lifestyle sneakers"
                   className="aspect-[4/3] w-full object-cover"
                 />
               </div>
             </section>
 
-            {/* Sản phẩm nổi bật */}
+            {/* Featured products */}
             <section className="py-6">
               <div className="mb-5 flex items-end justify-between">
                 <div>
-                  <h2 className="text-xl font-bold text-zinc-900">Sản phẩm nổi bật</h2>
-                  <p className="mt-1 text-sm text-zinc-500">Được yêu thích nhất tuần này</p>
+                  <h2 className="text-xl font-bold text-zinc-900">Featured Products</h2>
+                  <p className="mt-1 text-sm text-zinc-500">Most popular picks this week</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => onNavigate("/products")}
                   className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
                 >
-                  Xem tất cả →
+                  View all →
                 </button>
               </div>
               <div className="demo-products-grid grid grid-cols-1 gap-4">
@@ -179,15 +179,15 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
               </div>
             </section>
 
-            {/* Cam kết */}
+            {/* Benefits */}
             <section className="demo-benefits mt-8 grid grid-cols-1 gap-3">
               {[
-                [<Truck key="t" className="size-4" />, "Miễn phí giao hàng", "Đơn từ 1.000.000đ"],
-                [<RotateCcw key="r" className="size-4" />, "Đổi trả 30 ngày", "Hỗ trợ toàn quốc"],
+                [<Truck key="t" className="size-4" />, "Free standard shipping", "On orders over $75"],
+                [<RotateCcw key="r" className="size-4" />, "30-day easy returns", "Hassle-free guarantee"],
                 [
                   <ShieldCheck key="s" className="size-4" />,
-                  "Bảo hành 12 tháng",
-                  "Với mọi dòng sản phẩm",
+                  "12-month warranty",
+                  "Across all footwear styles",
                 ],
               ].map(([icon, title, sub], i) => (
                 <div key={i} className="flex items-start gap-3 rounded-xl bg-zinc-50 p-4">
@@ -206,8 +206,8 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
 
         {route === "/products" && (
           <section className="py-8">
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Tất cả sản phẩm</h1>
-            <p className="mt-1 text-sm text-zinc-500">6 mẫu sneakers đang bán</p>
+            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">All Footwear</h1>
+            <p className="mt-1 text-sm text-zinc-500">6 signature styles available</p>
             <div className="demo-products-grid mt-6 grid grid-cols-1 gap-4">
               {PRODUCTS.map((p) => (
                 <ProductCard key={p.id} product={p} onOpen={onNavigate} />
@@ -220,7 +220,7 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
           <section className="py-8">
             <nav className="mb-4 text-sm text-zinc-500" aria-label="Breadcrumb">
               <button type="button" onClick={() => onNavigate("/products")} className="hover:text-indigo-600">
-                Sản phẩm
+                Products
               </button>
               <span className="mx-1.5">/</span>
               <span className="text-zinc-900">{PRODUCT_DETAIL.name}</span>
@@ -239,8 +239,7 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
                 </h1>
                 <p className="mt-2 text-2xl font-semibold text-indigo-700">{PRODUCT_DETAIL.price}</p>
                 <p className="mt-4 leading-relaxed text-zinc-600">
-                  Đế giày êm, upper da tổng hợp thoáng khí, phù hợp đi lại hằng ngày và dạo phố
-                  cuối tuần. Có đủ size 36–43.
+                  Cushioned insole, breathable synthetic upper, engineered for everyday commutes and casual weekend strolls. Available in standard unisex sizing.
                 </p>
                 <div className="mt-5 flex items-center gap-2">
                   <span className="text-sm font-medium text-zinc-700">Size:</span>
@@ -259,11 +258,11 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
                     type="button"
                     className="rounded-lg bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
                   >
-                    Thêm vào giỏ — {PRODUCT_DETAIL.price}
+                    Add to cart — {PRODUCT_DETAIL.price}
                   </button>
                 </div>
                 <p className="mt-4 text-xs text-zinc-400">
-                  (Mẫu demo chưa có mục “Chính sách đổi trả” — xem góp ý #07.)
+                  (Demo site: Return policy section pending client review — see feedback #3.)
                 </p>
               </div>
             </div>
@@ -272,20 +271,18 @@ export default memo(function DemoSite({ route, onNavigate, headline, canEditText
 
         {route === "/about" && (
           <section className="py-10">
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Giới thiệu Studio Shoes</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-zinc-900">About Studio Shoes</h1>
             <div className="mt-4 space-y-3 text-sm leading-relaxed text-zinc-600">
               <p>
-                Studio Shoes là cửa hàng sneakers nhỏ tại Hà Nội, chọn từng mẫu theo độ êm và độ bền
-                thay vì chạy theo xu hướng ngắn hạn.
+                Studio Shoes is an independent footwear studio crafting high-comfort, durable sneakers designed to outlast fast-fashion trends.
               </p>
               <p>
-                Chúng mình tin rằng một đôi giày tốt là đôi giày bạn muốn mang mỗi ngày — vì vậy
-                mọi mẫu đều được thử đi tối thiểu hai tuần trước khi lên sàn.
+                We believe a great pair of shoes is the one you naturally reach for every morning — so every silhouette undergoes rigorous real-world wear testing before release.
               </p>
             </div>
             <div className="mt-6 rounded-xl bg-zinc-50 p-5 text-sm text-zinc-600">
-              <p className="font-semibold text-zinc-900">Cửa hàng</p>
-              <p className="mt-1">Số 12 phố Giày, Ba Đình, Hà Nội · Mở cửa 9:00–21:00</p>
+              <p className="font-semibold text-zinc-900">Flagship Store</p>
+              <p className="mt-1">124 Market Street, Suite 400 · Open daily 9:00 AM – 9:00 PM</p>
             </div>
           </section>
         )}

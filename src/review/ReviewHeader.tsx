@@ -41,9 +41,9 @@ export interface ReviewHeaderProps {
 }
 
 const MODES = [
-  { id: "browse", label: "Duyệt web", icon: Compass },
-  { id: "inspect", label: "Kiểm tra", icon: MousePointer2 },
-  { id: "comment", label: "Góp ý", icon: MessageSquare },
+  { id: "browse", label: "Browse", icon: Compass },
+  { id: "inspect", label: "Inspect", icon: MousePointer2 },
+  { id: "comment", label: "Comment", icon: MessageSquare },
 ] as const;
 
 export function ModeSwitch({
@@ -54,7 +54,7 @@ export function ModeSwitch({
   onModeChange: (m: AppMode) => void;
 }) {
   return (
-    <div className="header-modes shrink-0" role="group" aria-label="Chế độ review">
+    <div className="header-modes shrink-0" role="group" aria-label="Review mode">
       {MODES.map(({ id, label, icon: Icon }) => (
         <button
           key={id}
@@ -121,10 +121,10 @@ function WebsiteAddress({
         }}
         placeholder="https://example.com"
       />
-      <button type="button" onClick={cancel} aria-label="Hủy chỉnh URL">
+      <button type="button" onClick={cancel} aria-label="Cancel URL edit">
         <X size={14} />
       </button>
-      <button type="submit" disabled={!value.trim()} aria-label="Mở URL">
+      <button type="submit" disabled={!value.trim()} aria-label="Open URL">
         <ArrowRight size={14} />
       </button>
     </form>
@@ -133,7 +133,7 @@ function WebsiteAddress({
       type="button"
       className="header-address cursor-pointer"
       onClick={() => setEditing(true)}
-      aria-label="Nhập hoặc đổi Website URL"
+      aria-label="Enter or change website URL"
       title={websiteUrl}
     >
       <Globe size={14} />
@@ -170,19 +170,19 @@ function ShareButton() {
         type="button"
         onClick={share}
         className="header-share cursor-pointer"
-        aria-label="Chia sẻ link review"
+        aria-label="Share review link"
       >
         {state === "copied" ? <Check size={15} /> : <Link2 size={15} />}
-        <span>{state === "copied" ? "Đã sao chép" : "Chia sẻ"}</span>
+        <span>{state === "copied" ? "Copied" : "Share"}</span>
       </button>
       <span
         role="status"
         className={state === "error" ? "header-share-error" : "sr-only"}
       >
         {state === "error"
-          ? "Không thể sao chép. Hãy sao chép URL trên trình duyệt."
+          ? "Could not copy link. Please copy directly from your browser."
           : state === "copied"
-            ? "Đã sao chép link review"
+            ? "Review link copied"
             : ""}
       </span>
     </div>
@@ -232,12 +232,12 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
                   onClick={props.onUndo}
                   disabled={!props.canUndo}
                   className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
-                  aria-label="Hoàn tác"
+                  aria-label="Undo"
                 >
                   <Undo2 className="size-3.5" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>Hoàn tác</TooltipContent>
+              <TooltipContent>Undo</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -247,12 +247,12 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
                   onClick={props.onRedo}
                   disabled={!props.canRedo}
                   className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
-                  aria-label="Làm lại"
+                  aria-label="Redo"
                 >
                   <Redo2 className="size-3.5" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>Làm lại</TooltipContent>
+              <TooltipContent>Redo</TooltipContent>
             </Tooltip>
           </div>
 

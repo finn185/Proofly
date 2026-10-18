@@ -49,7 +49,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     if (now - recovery.current.startedAt >= 60_000) recovery.current = { startedAt: now, attempts: 0 };
     if (recovery.current.attempts >= 2) {
       setPhase("error");
-      setError("Gateway liên tục làm mất phiên xem trước. Hãy kiểm tra chỉ có một máy chủ gateway đang chạy rồi bấm Thử lại.");
+      setError("The gateway preview session was disconnected. Please ensure the server is running and try again.");
       return;
     }
     recovery.current.attempts++;
@@ -141,7 +141,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
 
   useEffect(() => {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(new Error("Website phản hồi quá chậm. Vui lòng kết nối lại.")), 35_000);
+    const timeout = window.setTimeout(() => controller.abort(new Error("Website response timed out. Please try reconnecting.")), 35_000);
     let id: string | undefined;
     let disposed = false;
     setSession(null); setPhase("connecting"); setError(""); setNotice("");
@@ -153,7 +153,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ projectId, websiteUrl, appOrigin: window.location.origin, ancestorOrigins }), signal: controller.signal,
         }));
-        if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Gateway trả về mã phiên không hợp lệ.");
+        if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Gateway returned an invalid session ID.");
         id = created.id;
         if (disposed) {
           void fetch(`${API}/${created.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
@@ -166,7 +166,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
             if (!disposed) { setSession(next); setPhase("loading"); }
             return;
           }
-          if (data.status !== "PROBING") throw new Error(data.error?.message ?? "Website này chưa tương thích với bản xem trước.");
+          if (data.status !== "PROBING") throw new Error(data.error?.message ?? "This website is not compatible with preview mode.");
           await new Promise<void>((resolve) => {
             const finish = () => { clearTimeout(timer); controller.signal.removeEventListener("abort", finish); resolve(); };
             const timer = window.setTimeout(finish, 200);
@@ -177,7 +177,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       } catch (failure) {
         if (!disposed) {
           if (isExpiredSession(failure)) recoverSession();
-          else { setPhase("error"); setError(failure instanceof Error ? failure.message : "Không tải được website qua gateway."); }
+          else { setPhase("error"); setError(failure instanceof Error ? failure.message : "Unable to load website through gateway."); }
         }
       } finally { clearTimeout(timeout); }
     }
@@ -222,14 +222,14 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
     const verify = () => { void verifySession(); };
     checkSession.current = verify;
     const diagnose = async () => {
-      let message = "Bản xem trước chưa tải xong. Hãy thử lại hoặc mở ứng dụng trong tab riêng của Bolt.";
+      let message = "Preview took too long to load. Please try again or open in a separate window.";
       try {
         const info = await readResponse(await fetch(`${API}/${session.id}?debug=1`, { cache: "no-store", signal: AbortSignal.any([diagnostics.signal, AbortSignal.timeout(5_000)]) }));
         const hits = Array.isArray(info.diagnostics) ? info.diagnostics as Array<{ status: number }> : [];
         console.warn("[proofly] preview handshake timed out", { sessionId: session.id, connected, diagnostics: hits });
         if (!connected) message = hits.length
-          ? "Gateway đã trả trang nhưng trình duyệt chưa chạy được bản xem trước. Hãy mở ứng dụng trong tab riêng của Bolt và thử lại."
-          : "Iframe chưa kết nối được tới gateway. Hãy khởi động lại máy chủ và thử lại.";
+          ? "Gateway responded but the browser could not initialize the preview. Please open in a new tab and try again."
+          : "Preview iframe failed to connect to the gateway. Please restart the dev server and try again.";
       } catch (failure) {
         if (!stopped && isExpiredSession(failure)) { reconnect(); return; }
       }
@@ -358,12 +358,12 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
   };
 
   return <div className="flex h-full flex-col bg-zinc-100">
-    {notice && <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="status">{notice}<button type="button" onClick={() => setNotice("")} aria-label="Đóng thông báo xem trước" className="ml-3 underline">Đóng</button></div>}
+    {notice && <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="status">{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss preview notice" className="ml-3 underline">Dismiss</button></div>}
     <div ref={container} className="relative flex flex-1 items-center justify-center overflow-hidden p-3">
       {phase === "error" ? <div className="max-w-lg rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm" role="alert">
-        <AlertCircle className="mx-auto mb-3 size-7 text-amber-600" /><h2 className="font-semibold text-zinc-900">Không thể mở bản xem trước</h2>
+        <AlertCircle className="mx-auto mb-3 size-7 text-amber-600" /><h2 className="font-semibold text-zinc-900">Unable to load preview</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-600">{error}</p>
-        <button type="button" onClick={() => { recovery.current = { startedAt: 0, attempts: 0 }; restartSession(); }} className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Thử lại</button>
+        <button type="button" onClick={() => { recovery.current = { startedAt: 0, attempts: 0 }; restartSession(); }} className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Try Again</button>
       </div> : <>
         {session && <ReviewSurface width={width} availableWidth={availableWidth}>
           <iframe ref={frame} src={session.previewUrl} title={name} className="block w-full border-0 bg-white"
@@ -376,7 +376,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
                 session.remote ? "*" : new URL(session.previewUrl).origin
               );
             }}
-            onError={() => { setPhase("error"); setError("Không kết nối được tới trang xem trước."); }} />
+            onError={() => { setPhase("error"); setError("Could not connect to preview page."); }} />
           {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: isBrowsing ? "none" : "auto" }}>
             <div style={{ position: "absolute", width: geometry.width, height: geometry.height, transform: `translate(${-geometry.x}px, ${-geometry.y}px)`, willChange: "transform" }}>
               <DocumentCoordinates.Provider value={geometry.height}><LegacyDocumentHeight.Provider value={height}>{children}</LegacyDocumentHeight.Provider></DocumentCoordinates.Provider>
@@ -417,7 +417,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
           )}
         </ReviewSurface>}
         {phase !== "live" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-100/95 text-center text-sm text-zinc-600" role="status">
-          <LoaderCircle className="size-7 animate-spin text-indigo-600" /><p>{phase === "connecting" ? "Đang kết nối tới website…" : "Đang tải nội dung và tài nguyên…"}</p>
+          <LoaderCircle className="size-7 animate-spin text-indigo-600" /><p>{phase === "connecting" ? "Connecting to website…" : "Loading page assets and scripts…"}</p>
         </div>}
       </>}
     </div>

@@ -15,7 +15,7 @@ export default function PanelShell({ className, title, description, count, onClo
   return (
     <section className={`review-panel ${className ?? ""}`} aria-label={title}>
       <header className="review-panel-header">
-        {onBack && <button type="button" className="panel-icon-button" onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft className="size-4" /></button>}
+        {onBack && <button type="button" className="panel-icon-button" onClick={onBack} aria-label="Back to list"><ArrowLeft className="size-4" /></button>}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-sm font-semibold text-zinc-900">{title}</h2>
@@ -23,7 +23,7 @@ export default function PanelShell({ className, title, description, count, onClo
           </div>
           <p className="mt-1 truncate text-[11px] text-zinc-500">{description}</p>
         </div>
-        {onClose && <button type="button" className="panel-icon-button" onClick={onClose} aria-label="Đóng panel" title="Đóng panel"><X className="size-4" /></button>}
+        {onClose && <button type="button" className="panel-icon-button" onClick={onClose} aria-label="Close panel" title="Close panel"><X className="size-4" /></button>}
       </header>
       {children}
     </section>

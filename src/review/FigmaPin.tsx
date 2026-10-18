@@ -101,7 +101,7 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
   const participant = PARTICIPANTS.find((p) => p.name === issue.author);
   const avatarUrl = participant?.avatar;
   const initial = (issue.author || "U").charAt(0).toUpperCase();
-  const themeColor = participant?.color || "#4f46e5";
+  const themeColor = participant?.color || "#087BFF";
   const isResolved = issue.status === "done";
   const commentCount = issue.comments?.length || 0;
 
@@ -143,7 +143,7 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
         type="button"
         className="figma-pin-button"
         onClick={(event) => { onClick(event); setPreviewOpen(true); }}
-        aria-label={`Góp ý ${issue.code}: ${issue.title}`}
+        aria-label={`Feedback ${issue.code}: ${issue.title}`}
         aria-pressed={isSelected}
         aria-controls={`review-pin-preview-${issue.id}`}
         aria-expanded={previewOpen && !isDragging}
@@ -195,13 +195,13 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
           </div>
 
           {/* Top-Right Badge: Issue Code (e.g. #1, #2) */}
-          <span className="figma-pin-code-badge" title={`Mã: ${issue.code}`}>
+          <span className="figma-pin-code-badge" title={`ID: ${issue.code}`}>
             {issue.code.replace("#", "")}
           </span>
 
           {/* Bottom-Right Resolved Checkmark Badge */}
           {isResolved && (
-            <span className="figma-pin-resolved-badge" title="Đã giải quyết">
+            <span className="figma-pin-resolved-badge" title="Resolved">
               <Check size={9} strokeWidth={3.5} />
             </span>
           )}
@@ -227,7 +227,7 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
         className={`figma-pin-tooltip placement-${placement.v} align-${placement.h}`}
         id={`review-pin-preview-${issue.id}`}
         role="group"
-        aria-label={`Xem trước góp ý ${issue.code}`}
+        aria-label={`Preview feedback ${issue.code}`}
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
       >
@@ -268,10 +268,18 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
         <div className="flex items-center justify-between pt-1 border-t border-zinc-100 text-[10px] text-zinc-500">
           <span className="flex items-center gap-1 text-zinc-500">
             <MessageSquare size={11} className="text-zinc-400" />
-            <b>{commentCount}</b> phản hồi
+            <b>{commentCount}</b> replies
           </span>
-          <button type="button" aria-label={`Mở góp ý ${issue.code}`} className="pin-open-issue text-indigo-600 font-semibold hover:underline flex items-center gap-0.5" onClick={() => { setPreviewOpen(false); onOpen(); }}>
-            Mở góp ý →
+          <button
+            type="button"
+            aria-label={`Open feedback ${issue.code}`}
+            className="pin-open-issue text-[#087BFF] font-semibold hover:underline flex items-center gap-0.5"
+            onClick={() => {
+              setPreviewOpen(false);
+              onOpen();
+            }}
+          >
+            Open feedback →
           </button>
         </div>
       </div>
@@ -280,13 +288,13 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
 });
 
 export function FigmaDraftPin({ x, y }: { x: number; y: number }) {
-  const lan = PARTICIPANTS.find((p) => p.name === "Lan");
+  const lan = PARTICIPANTS.find((p) => p.name === "Alex" || p.name === "Lan");
 
   return (
     <div
       className="figma-draft-pin"
       style={{ left: `${x}%`, top: `${y}%` }}
-      aria-label="Vị trí góp ý đang soạn"
+      aria-label="New comment pin location"
     >
       {/* Expanding Ripple Wave at the Tip */}
       <div className="figma-draft-ripple" />
@@ -359,8 +367,8 @@ export function FigmaAnnotationPin({ number }: { number: number | string }) {
              C 3.85 27.05 2 23.25 2 19
              C 2 9.611 9.611 2 19 2
              Z"
-          fill="#8b5cf6"
-          stroke="#7c3aed"
+          fill="#087BFF"
+          stroke="#0055F4"
           strokeWidth="1.5"
         />
       </svg>

@@ -31,12 +31,12 @@ export function previewAncestors(): string[] {
 export async function readPreviewResponse(response: Response) {
   if (!response.headers.get("content-type")?.includes("application/json")) {
     if (import.meta.env.PROD) {
-      throw new Error("Không kết nối được Gateway API: máy chủ đang trả HTML giao diện. Hãy kiểm tra biến môi trường VITE_GATEWAY_URL trỏ đúng tới backend Railway.");
+      throw new Error("Cannot connect to Gateway API: server returned HTML. Please check the VITE_GATEWAY_URL environment variable.");
     }
-    throw new Error("Gateway xem trước chưa chạy. Hãy chạy npm install rồi khởi động lại npm run dev hoặc npm run preview; host chỉ phục vụ dist không hỗ trợ gateway.");
+    throw new Error("Preview gateway is not running. Please run npm run dev or restart the development server.");
   }
   const data = await response.json();
-  if (!response.ok) throw new PreviewError(typeof data.message === "string" ? data.message : "Không kết nối được gateway.", data.error, response.status);
+  if (!response.ok) throw new PreviewError(typeof data.message === "string" ? data.message : "Could not connect to preview gateway.", data.error, response.status);
   return data;
 }
 
@@ -47,7 +47,7 @@ export async function preparePreviewSession(data: PreviewSession, id: string, an
   const local = preview.hostname === `${id}.localhost` && preview.protocol === "http:";
   if ((!local && !remote) || preview.username || preview.password || data.id !== id
     || !/^[a-f0-9]{40}$/.test(data.nonce) || !Number.isFinite(data.expiresAt)) {
-    throw new Error("Gateway trả về phiên xem trước không hợp lệ.");
+    throw new Error("Gateway returned an invalid preview session.");
   }
   if (resumePath) {
     const route = new URL(resumePath, "https://preview.invalid");
@@ -59,18 +59,18 @@ export async function preparePreviewSession(data: PreviewSession, id: string, an
   }
   if (remote) {
     const probe = await fetch(preview.href, { cache: "no-store", headers: { "x-proofly-probe": "1" }, signal });
-    if (probe.status === 410) throw new PreviewError("Phiên xem trước không còn hiệu lực.", "PROXY_SESSION_EXPIRED", 410);
+    if (probe.status === 410) throw new PreviewError("Preview session has expired.", "PROXY_SESSION_EXPIRED", 410);
     if (!probe.ok && probe.headers.get("content-type")?.includes("application/json")) await readPreviewResponse(probe);
     const html = await probe.text();
     const csp = probe.headers.get("content-security-policy") ?? "";
     const allowed = (/frame-ancestors\s+([^;]+)/i.exec(csp)?.[1] ?? "").trim().split(/\s+/);
     const missing = [window.location.origin, ...ancestors].filter(origin => !allowed.includes(origin));
     if (!probe.ok || !probe.headers.get("content-type")?.startsWith("text/html") || !html.includes("proofly-preview-v1")) {
-      throw new Error(`Gateway không trả về trang xem trước hợp lệ (HTTP ${probe.status}). Hãy khởi động lại máy chủ và thử lại.`);
+      throw new Error(`Gateway did not return a valid preview page (HTTP ${probe.status}). Please restart the server and try again.`);
     }
     if (missing.length || probe.headers.has("x-frame-options")) {
       console.error("[proofly] framing policy rejected", { missing, csp, frameOptions: probe.headers.get("x-frame-options") });
-      throw new Error("Chính sách nhúng của host đang chặn bản xem trước. Hãy khởi động lại máy chủ với cấu hình gateway mới.");
+      throw new Error("Host framing policy blocked the preview. Please restart the server with updated gateway configuration.");
     }
   }
   return { id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote };

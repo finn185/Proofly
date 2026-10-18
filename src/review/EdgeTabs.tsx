@@ -4,20 +4,61 @@ import type { PanelTab } from "@/review/types";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
 
 const TABS = [
-  { id: "feedback", label: "Feedback", caption: "Góp ý", icon: MessageSquare },
-  { id: "versions", label: "Versions", caption: "Phiên bản", icon: Clock },
-  { id: "pages", label: "Pages", caption: "Trang", icon: Files },
+  { id: "feedback", label: "Feedback", caption: "Feedback", icon: MessageSquare },
+  { id: "versions", label: "Versions", caption: "Versions", icon: Clock },
+  { id: "pages", label: "Pages", caption: "Pages", icon: Files },
 ] as const;
 
-export default function EdgeTabs({ active, onSelect, counts, collapsed, onToggle }: {
+export default function EdgeTabs({
+  active,
+  onSelect,
+  counts,
+  collapsed,
+  onToggle,
+}: {
   active: PanelTab | null;
   onSelect: (tab: PanelTab) => void;
   counts: Partial<Record<PanelTab, number>>;
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  return <nav className="management-rail pointer-events-auto" aria-label="Thanh quản lý">
-    {!collapsed && TABS.map(({ id, label, caption, icon: Icon }) => <Tooltip key={id}><TooltipTrigger asChild><button type="button" id={`review-tab-${id}`} aria-label={label} aria-controls={active === id ? `review-panel-${id}` : undefined} aria-expanded={active === id} onClick={() => onSelect(id)} className={cn("rail-button", active === id && "is-active")}><Icon size={22} strokeWidth={1.8} /><span className="rail-caption">{caption}</span>{(counts[id] ?? 0) > 0 && <span className="rail-badge">{counts[id]}</span>}</button></TooltipTrigger><TooltipContent side="left">{caption}</TooltipContent></Tooltip>)}
-    <Tooltip><TooltipTrigger asChild><button type="button" className="rail-button rail-toggle" onClick={onToggle} aria-label={collapsed ? "Mở thanh quản lý" : "Thu gọn thanh quản lý"} aria-expanded={!collapsed}>{collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}</button></TooltipTrigger><TooltipContent side="left">{collapsed ? "Mở thanh quản lý" : "Thu gọn"}</TooltipContent></Tooltip>
-  </nav>;
+  return (
+    <nav className="management-rail pointer-events-auto" aria-label="Side management rail">
+      {!collapsed &&
+        TABS.map(({ id, label, caption, icon: Icon }) => (
+          <Tooltip key={id}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                id={`review-tab-${id}`}
+                aria-label={label}
+                aria-controls={active === id ? `review-panel-${id}` : undefined}
+                aria-expanded={active === id}
+                onClick={() => onSelect(id)}
+                className={cn("rail-button", active === id && "is-active")}
+              >
+                <Icon size={22} strokeWidth={1.8} />
+                <span className="rail-caption">{caption}</span>
+                {(counts[id] ?? 0) > 0 && <span className="rail-badge">{counts[id]}</span>}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="left">{caption}</TooltipContent>
+          </Tooltip>
+        ))}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className="rail-button rail-toggle"
+            onClick={onToggle}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+          >
+            {collapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="left">{collapsed ? "Expand sidebar" : "Collapse"}</TooltipContent>
+      </Tooltip>
+    </nav>
+  );
 }

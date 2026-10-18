@@ -47,7 +47,7 @@ export function changeReply(issues: Issue[], issueId: string, replyId: string, p
     if (issue.id !== issueId || !issue.comments.some((reply) => reply.id === replyId)) return issue;
     changed = true;
     const comments = patch === null ? issue.comments.filter((reply) => reply.id !== replyId)
-      : issue.comments.map((reply) => reply.id === replyId ? { ...reply, ...patch, editedAt: "Vừa xong" } : reply);
+      : issue.comments.map((reply) => reply.id === replyId ? { ...reply, ...patch, editedAt: "Just now" } : reply);
     return { ...issue, comments };
   });
   return changed ? next : issues;

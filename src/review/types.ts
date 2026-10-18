@@ -1,4 +1,4 @@
-/* Dùng chung cho prototype Review Portal — data giả lập, chưa nối backend. */
+/* Common types for Proofly Review Portal */
 
 export type AppMode = "browse" | "inspect" | "comment";
 
@@ -14,14 +14,14 @@ export type MarkupToolId =
   | "highlight";
 
 export const MARKUP_COLORS = [
-  { id: "purple", value: "#8b5cf6", label: "Tím" },
-  { id: "red", value: "#ef4444", label: "Đỏ" },
-  { id: "orange", value: "#f97316", label: "Cam" },
-  { id: "yellow", value: "#eab308", label: "Vàng" },
-  { id: "green", value: "#10b981", label: "Xanh lá" },
-  { id: "blue", value: "#3b82f6", label: "Xanh dương" },
-  { id: "pink", value: "#ec4899", label: "Hồng" },
-  { id: "dark", value: "#18181b", label: "Đen" },
+  { id: "brand-blue", value: "#087BFF", label: "Proofly Blue" },
+  { id: "purple", value: "#8b5cf6", label: "Purple" },
+  { id: "pink", value: "#ec4899", label: "Pink" },
+  { id: "red", value: "#ef4444", label: "Red" },
+  { id: "orange", value: "#f97316", label: "Orange" },
+  { id: "yellow", value: "#eab308", label: "Yellow" },
+  { id: "green", value: "#10b981", label: "Green" },
+  { id: "dark", value: "#18181b", label: "Dark" },
 ] as const;
 
 export type MarkupColor = (typeof MARKUP_COLORS)[number]["value"];
@@ -160,11 +160,11 @@ export interface CompareSelection {
 }
 
 export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
-  new: "Mới",
-  "in-progress": "Đang xử lý",
-  "in-review": "Chờ duyệt",
-  done: "Hoàn thành",
-  reopened: "Mở lại",
+  new: "New",
+  "in-progress": "In Progress",
+  "in-review": "In Review",
+  done: "Resolved",
+  reopened: "Reopened",
 };
 
 export const ISSUE_STATUS_STYLE: Record<IssueStatus, string> = {

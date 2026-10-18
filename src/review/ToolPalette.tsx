@@ -37,24 +37,24 @@ function FigmaArrowIcon({ size = 18, className }: { size?: number; className?: s
 }
 
 const TOOLS = [
-  { id: "select", label: "Chọn và di chuyển (V)", icon: MousePointer2 },
-  { id: "comment", label: "Góp ý (C)", icon: MessageSquare },
-  { id: "markup", label: "Vẽ đánh dấu (M)", icon: Pencil },
-  { id: "edit-text", label: "Sửa văn bản (T)", icon: Type },
+  { id: "select", label: "Select & Move (V)", icon: MousePointer2 },
+  { id: "comment", label: "Comment (C)", icon: MessageSquare },
+  { id: "markup", label: "Draw Markup (M)", icon: Pencil },
+  { id: "edit-text", label: "Edit Copy (T)", icon: Type },
 ] as const;
 
 const MARKUP_SHAPES = [
-  { id: "arrow", label: "Mũi tên", shortcut: "A", icon: FigmaArrowIcon, hint: "Giữ Shift để khóa góc 45°/90°" },
-  { id: "rectangle", label: "Chữ nhật", shortcut: "R", icon: Square, hint: "Giữ Shift để vẽ hình vuông" },
-  { id: "circle", label: "Hình tròn", shortcut: "O", icon: Circle, hint: "Giữ Shift để vẽ hình tròn đều" },
-  { id: "pen", label: "Bút vẽ", shortcut: "P", icon: Pen, hint: "Giữ Shift để vẽ đường thẳng" },
-  { id: "highlight", label: "Tô sáng", shortcut: "H", icon: Highlighter, hint: "Đánh dấu vùng sáng" },
+  { id: "arrow", label: "Arrow", shortcut: "A", icon: FigmaArrowIcon, hint: "Hold Shift to lock 45°/90°" },
+  { id: "rectangle", label: "Rectangle", shortcut: "R", icon: Square, hint: "Hold Shift for square" },
+  { id: "circle", label: "Circle", shortcut: "O", icon: Circle, hint: "Hold Shift for circle" },
+  { id: "pen", label: "Pen", shortcut: "P", icon: Pen, hint: "Hold Shift for straight line" },
+  { id: "highlight", label: "Highlight", shortcut: "H", icon: Highlighter, hint: "Highlight area" },
 ] as const;
 
 export default function ToolPalette({
   activeTool,
   activeMarkup,
-  activeColor = "#8b5cf6",
+  activeColor = "#087BFF",
   onSelectTool,
   onSelectMarkup,
   onSelectColor,
@@ -74,7 +74,7 @@ export default function ToolPalette({
   const CurrentMarkupIcon = activeShape ? activeShape.icon : Pencil;
 
   return (
-    <div className="editing-tools" role="group" aria-label="Công cụ review">
+    <div className="editing-tools" role="group" aria-label="Review tools">
       {TOOLS.map(({ id, label, icon: Icon }) => {
         // If markup is active, display the currently selected markup tool icon (like Figma)
         const ToolIcon = id === "markup" && activeTool === "markup" ? CurrentMarkupIcon : Icon;
@@ -85,7 +85,7 @@ export default function ToolPalette({
             data-review-tool={id}
             type="button"
             className={cn("editing-tool", activeTool === id && "is-active", id === "markup" && "editing-tool-markup")}
-            aria-label={id === "markup" ? `Vẽ đánh dấu (${activeShape?.label || "Bút vẽ"})` : label}
+            aria-label={id === "markup" ? `Draw (${activeShape?.label || "Markup"})` : label}
             aria-pressed={activeTool === id}
             aria-expanded={id === "markup" ? markupOpen : undefined}
             aria-haspopup={id === "markup" ? "dialog" : undefined}
@@ -93,7 +93,6 @@ export default function ToolPalette({
             onClick={() => {
               if (id === "markup") {
                 if (activeTool === "markup") {
-                  // Toggle dropdown if already markup
                   setMarkupOpen((o) => !o);
                 } else {
                   onSelectTool("markup");
@@ -127,7 +126,7 @@ export default function ToolPalette({
                   <Tooltip>
                     <TooltipTrigger asChild>{button}</TooltipTrigger>
                     <TooltipContent side="top">
-                      Vẽ: {activeShape?.label || "Công cụ"} (M)
+                      Draw: {activeShape?.label || "Markup"} (M)
                     </TooltipContent>
                   </Tooltip>
                 </div>
@@ -139,7 +138,9 @@ export default function ToolPalette({
                 collisionPadding={12}
                 onOpenAutoFocus={(e) => e.preventDefault()}
                 onCloseAutoFocus={(e) => e.preventDefault()}
-                onEscapeKeyDown={() => { requestAnimationFrame(() => focusAfterDismiss(markupButton.current)); }}
+                onEscapeKeyDown={() => {
+                  requestAnimationFrame(() => focusAfterDismiss(markupButton.current));
+                }}
                 onInteractOutside={(event) => {
                   if ((event.target as Element | null)?.closest(".editing-tool-markup")) event.preventDefault();
                 }}
@@ -148,9 +149,9 @@ export default function ToolPalette({
                 aria-label="Markup tools"
               >
                 <div className="markup-popover-title">
-                  <span>ĐÁNH DẤU</span>
+                  <span>MARKUP</span>
                   <span className="markup-popover-hint">
-                    <kbd>Shift</kbd> khóa góc &amp; tỉ lệ
+                    <kbd>Shift</kbd> lock angle &amp; ratio
                   </span>
                 </div>
                 <div className="markup-options">
@@ -181,13 +182,13 @@ export default function ToolPalette({
                 {/* Color Palette Bar */}
                 <div className="markup-color-section">
                   <div className="markup-color-header">
-                    <span className="markup-color-label">MÀU NÉT VẼ</span>
+                    <span className="markup-color-label">STROKE COLOR</span>
                     <span className="markup-color-preview-tag" style={{ color: activeColor }}>
                       <span className="markup-color-preview-dot" style={{ backgroundColor: activeColor }} />
-                      {MARKUP_COLORS.find((c) => c.value === activeColor)?.label || "Tùy chọn"}
+                      {MARKUP_COLORS.find((c) => c.value === activeColor)?.label || "Custom"}
                     </span>
                   </div>
-                  <div className="markup-color-palette" role="radiogroup" aria-label="Chọn màu vẽ">
+                  <div className="markup-color-palette" role="radiogroup" aria-label="Choose stroke color">
                     {MARKUP_COLORS.map((c) => {
                       const isSelected = activeColor === c.value;
                       return (
@@ -219,11 +220,13 @@ export default function ToolPalette({
         return (
           <Tooltip key={id}>
             <TooltipTrigger asChild>{button}</TooltipTrigger>
-            <TooltipContent side="top">{label}{id === "edit-text" ? " · Bấm vào tiêu đề trang" : ""}</TooltipContent>
+            <TooltipContent side="top">
+              {label}
+              {id === "edit-text" ? " · Click on any headline" : ""}
+            </TooltipContent>
           </Tooltip>
         );
       })}
     </div>
   );
 }
-

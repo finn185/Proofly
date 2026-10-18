@@ -79,7 +79,7 @@ export default function ReviewPage() {
   const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
   const [activeTool, setActiveTool] = useState<ToolId | null>("select");
   const [activeMarkup, setActiveMarkup] = useState<MarkupToolId>("rectangle");
-  const [activeColor, setActiveColor] = useState<string>("#8b5cf6");
+  const [activeColor, setActiveColor] = useState<string>("#087BFF");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [headlines, setHeadlines] = useState<Record<string, string>>(() => {
     try { const saved = JSON.parse(localStorage.getItem("proofly-headlines-v1") ?? "{}"); if (saved && typeof saved === "object" && !Array.isArray(saved)) return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, string] => typeof entry[1] === "string")); } catch { /* Use default copy. */ }
@@ -101,7 +101,11 @@ export default function ReviewPage() {
       if (Array.isArray(saved) && saved.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.code === "string" && typeof item.pagePath === "string" && typeof item.versionId === "string" && typeof item.createdAtTimestamp === "number" && Array.isArray(item.comments))) {
         const mapped = saved.map((item) => {
           const fallback = ISSUES.find((d) => d.id === item.id);
-          return fallback ? { ...item, anchor: item.anchor ?? fallback.anchor, area: item.area ?? fallback.area } : item;
+          const base = fallback ? { ...item, anchor: item.anchor ?? fallback.anchor, area: item.area ?? fallback.area } : item;
+          if (base.area && (!base.area.color || base.area.color === "#8b5cf6" || base.area.color === "#7c3aed")) {
+            base.area = { ...base.area, color: fallback?.area?.color || "#087BFF" };
+          }
+          return base;
         });
 
         return mapped;
@@ -110,7 +114,14 @@ export default function ReviewPage() {
     return ISSUES;
   });
   const [annotations, setAnnotations] = useState<Annotation[]>(() => {
-    try { const saved = JSON.parse(localStorage.getItem("proofly-annotations-v1") ?? "[]"); if (Array.isArray(saved)) return saved.filter((item) => item && typeof item.id === "string" && typeof item.scope === "string" && ["arrow", "rectangle", "circle", "pen", "highlight"].includes(item.kind) && [item.x, item.y, item.w, item.h].every(Number.isFinite) && Array.isArray(item.points) && item.points.every((point: DocumentPoint) => Number.isFinite(point.x) && Number.isFinite(point.y))); } catch { /* Keep review usable when browser storage is unavailable. */ }
+    try {
+      const saved = JSON.parse(localStorage.getItem("proofly-annotations-v1") ?? "[]");
+      if (Array.isArray(saved)) {
+        return saved
+          .filter((item) => item && typeof item.id === "string" && typeof item.scope === "string" && ["arrow", "rectangle", "circle", "pen", "highlight"].includes(item.kind) && [item.x, item.y, item.w, item.h].every(Number.isFinite) && Array.isArray(item.points) && item.points.every((point: DocumentPoint) => Number.isFinite(point.x) && Number.isFinite(point.y)))
+          .map((item) => (item.color === "#8b5cf6" || item.color === "#7c3aed" ? { ...item, color: "#087BFF" } : item));
+      }
+    } catch { /* Keep review usable when browser storage is unavailable. */ }
     return [];
   });
   const annotationsRef = useRef(annotations);
@@ -153,12 +164,12 @@ export default function ReviewPage() {
   const handleUndo = useCallback(() => {
     const label = undo();
     invalidateUndo();
-    if (label) notify(`Đã hoàn tác: ${label.replace(/^Đã /, "").toLowerCase()}`);
+    if (label) notify(`Undone: ${label}`);
   }, [undo, notify, invalidateUndo]);
   const handleRedo = useCallback(() => {
     const label = redo();
     invalidateUndo();
-    if (label) notify(`Đã làm lại: ${label.replace(/^Đã /, "").toLowerCase()}`);
+    if (label) notify(`Redone: ${label}`);
   }, [redo, notify, invalidateUndo]);
   const issuesRef = useRef(issues);
   const nextIssueNumber = useRef(Math.max(0, ...issues.map((issue) => Number(issue.code.slice(1)) || 0)));
@@ -187,11 +198,11 @@ export default function ReviewPage() {
     recordAction({ label, undo: () => writeAnnotations(before), redo: () => writeAnnotations(next) });
   }, [writeAnnotations, recordAction]);
   useEffect(() => {
-    const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-annotations-v1", JSON.stringify(annotations)); } catch { notify("Không lưu được hình vẽ vào trình duyệt.", true); } }, 450);
+    const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-annotations-v1", JSON.stringify(annotations)); } catch { notify("Could not save markups to browser storage.", true); } }, 450);
     return () => clearTimeout(timer);
   }, [annotations, notify]);
   useEffect(() => {
-    const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-headlines-v1", JSON.stringify(headlines)); } catch { notify("Không lưu được văn bản vào trình duyệt.", true); } }, 450);
+    const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-headlines-v1", JSON.stringify(headlines)); } catch { notify("Could not save text edits to browser storage.", true); } }, 450);
     return () => clearTimeout(timer);
   }, [headlines, notify]);
   useEffect(() => {
@@ -199,7 +210,7 @@ export default function ReviewPage() {
     if (canvasIssueId && !issues.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection((previous) => previous === "issue" ? null : previous); }
   }, [issues, selectedIssueId, canvasIssueId]);
   useEffect(() => { clearHistory(); clearNotices(); }, [project.id, selectedVersionId, clearHistory, clearNotices]);
-  useEffect(() => { try { localStorage.setItem("proofly-current-project-v1", JSON.stringify(project)); } catch { notify("Không lưu được thông tin dự án.", true); } }, [project, notify]);
+  useEffect(() => { try { localStorage.setItem("proofly-current-project-v1", JSON.stringify(project)); } catch { notify("Could not save project information.", true); } }, [project, notify]);
 
   const selectedVersion: ReviewVersion =
     VERSIONS.find((v) => v.id === selectedVersionId) ?? VERSIONS[0];
@@ -253,7 +264,7 @@ export default function ReviewPage() {
     const targetIssueId = existing?.id ?? crypto.randomUUID();
     if (!existing) {
       const nextNum = ++nextIssueNumber.current;
-      commitIssues(`Đã tạo góp ý #${nextNum}`, (previous) => [
+      commitIssues(`Created feedback #${nextNum}`, (previous) => [
         ...previous,
         {
           id: targetIssueId,
@@ -266,12 +277,12 @@ export default function ReviewPage() {
           category: "content",
           versionId: selectedVersionId,
           author: "Lan",
-          createdAt: "Vừa xong",
+          createdAt: "Just now",
           createdAtTimestamp: now,
           comments: [],
           anchor: { x: draftX, y: draftY, viewportWidth: draftViewport, documentHeight: commentDraft.documentHeight },
           area: draftArea,
-          anchorLabel: draftArea ? "Vùng chọn" : "Ghim",
+          anchorLabel: draftArea ? "Area" : "Pin",
         },
       ], commentDraft.annotationId);
     }
@@ -294,7 +305,7 @@ export default function ReviewPage() {
     if (isHistory) return;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length) return;
-    const label = targets.length === 1 ? `Đã xóa góp ý ${targets[0].code}` : `Đã xóa ${targets.length} góp ý`;
+    const label = targets.length === 1 ? `Deleted feedback ${targets[0].code}` : `Deleted ${targets.length} comments`;
     commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
     if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
     if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
@@ -306,15 +317,15 @@ export default function ReviewPage() {
     if (isHistory) return false;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length || patch.title !== undefined && !patch.title.trim()) return false;
-    const change = patch.title !== undefined ? { ...patch, title: patch.title.trim(), editedAt: "Vừa xong" } : patch;
-    const action = patch.status === "done" ? "hoàn thành" : patch.status ? "đổi trạng thái" : "cập nhật";
-    return commitIssues(`Đã ${action} ${targets.length === 1 ? `góp ý ${targets[0].code}` : `${targets.length} góp ý`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
+    const change = patch.title !== undefined ? { ...patch, title: patch.title.trim(), editedAt: "Just now" } : patch;
+    const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
+    return commitIssues(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
   }
 
   function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null) {
     if (isHistory || !issuesRef.current.some((issue) => issue.id === issueId && issue.versionId === selectedVersionId)) return false;
     if (patch && !patch.body.trim() && !patch.attachments?.length) return false;
-    return commitIssues(patch ? "Đã sửa phản hồi" : "Đã xóa phản hồi", (previous) => changeReply(previous, issueId, replyId, patch));
+    return commitIssues(patch ? "Edited reply" : "Deleted reply", (previous) => changeReply(previous, issueId, replyId, patch));
   }
 
   const [issueFocusRequest, setIssueFocusRequest] = useState(0);
@@ -335,7 +346,7 @@ export default function ReviewPage() {
   const handleMoveIssue = useCallback((issueId: string, point: DocumentPoint, area?: IssueArea) => {
     const before = issuesRef.current.find((issue) => issue.id === issueId)?.area;
     const resizing = area && before && (area.w !== before.w || area.h !== before.h);
-    commitIssues(resizing ? "Đã đổi kích thước vùng góp ý" : "Đã điều chỉnh vị trí góp ý", (previous) =>
+    commitIssues(resizing ? "Resized feedback area" : "Repositioned feedback pin", (previous) =>
       previous.map((issue) =>
         issue.id === issueId
           ? {
@@ -361,7 +372,7 @@ export default function ReviewPage() {
 
   const canvasTargetWidth = viewportWidth(viewportPreset, customWidth, desktopWidth);
 
-  /* Theo dõi bề rộng canvas thật để scale viewport demo */
+  /* Track actual canvas width to scale demo viewport */
   useEffect(() => {
     const el = document.querySelector("[data-demo-scroll]") || document.getElementById("canvas-area");
     if (!el) return;
@@ -378,7 +389,7 @@ export default function ReviewPage() {
     return () => { ro.disconnect(); cancelAnimationFrame(frame); };
   }, []);
 
-  /* Tự động cuộn trang web đến pin / vùng góp ý khi được chọn */
+  /* Auto scroll page to selected pin or region */
   useEffect(() => {
     if (!selectedIssueId || project.isCustom) return;
     const issue = issues.find((i) => i.id === selectedIssueId);
@@ -473,7 +484,7 @@ export default function ReviewPage() {
     if (!canComment) return false;
     if (hasCommentDraft) {
       handleSelectTool("comment");
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Nội dung góp ý"]')?.focus());
+      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Comment content"]')?.focus());
       return false;
     }
     setCommentDrafts((previous) => ({ ...previous, [commentScope]: { ...point, area, annotationId, text: "", viewportWidth: canvasTargetWidth } }));
@@ -501,7 +512,7 @@ export default function ReviewPage() {
     setViewportPreset(preset);
     if (preset === "custom" && width) setCustomWidth(width);
     if (preset === previousPreset && (preset !== "custom" || width === previousWidth)) return;
-    recordAction({ label: "Đã đổi kích thước xem", undo: () => { setViewportPreset(previousPreset); setCustomWidth(previousWidth); }, redo: () => { setViewportPreset(preset); if (width) setCustomWidth(width); } });
+    recordAction({ label: "Changed viewport size", undo: () => { setViewportPreset(previousPreset); setCustomWidth(previousWidth); }, redo: () => { setViewportPreset(preset); if (width) setCustomWidth(width); } });
   }
 
   function handleCreateProject(newProj: { name: string; websiteUrl: string; isCustom: boolean }) {
@@ -521,7 +532,7 @@ export default function ReviewPage() {
       normalized = `https://${normalized}`;
     }
     let parsedUrl: URL;
-    try { parsedUrl = new URL(normalized); if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password || parsedUrl.port) throw new Error("protocol"); } catch { notify("Nhập URL website HTTPS công khai, không dùng cổng riêng hoặc thông tin đăng nhập.", true); return; }
+    try { parsedUrl = new URL(normalized); if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password || parsedUrl.port) throw new Error("protocol"); } catch { notify("Please enter a valid public HTTPS website URL without credentials or custom ports.", true); return; }
     const isCustom = !["studio-shoes.com", "www.studio-shoes.com"].includes(parsedUrl.hostname);
     let derivedName = project.name;
     try {
@@ -596,10 +607,10 @@ export default function ReviewPage() {
   const customCanvasRatio = fitViewport(canvasTargetWidth, customCanvasWidth).scale;
   const headlineKey = `${project.id}:${selectedVersionId}`;
   const handleHeadlineChange = useCallback((value: string) => {
-    const before = headlines[headlineKey] ?? "Bước từng bước nhẹ nhàng";
+    const before = headlines[headlineKey] ?? "Step into comfort & style";
     if (before === value) return;
     setHeadlines((previous) => ({ ...previous, [headlineKey]: value }));
-    recordAction({ label: "Đã sửa văn bản trên trang", undo: () => setHeadlines((previous) => ({ ...previous, [headlineKey]: before })), redo: () => setHeadlines((previous) => ({ ...previous, [headlineKey]: value })) });
+    recordAction({ label: "Edited page headline", undo: () => setHeadlines((previous) => ({ ...previous, [headlineKey]: before })), redo: () => setHeadlines((previous) => ({ ...previous, [headlineKey]: value })) });
   }, [headlineKey, headlines, recordAction]);
 
   const reviewLayers = <>
@@ -648,7 +659,7 @@ export default function ReviewPage() {
           participants={PARTICIPANTS}
         />
 
-        {/* Vùng nội dung: khi mở Feedback, canvas chừa chỗ cho panel để không bị che khuất */}
+        {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
             {project.isCustom ? (
@@ -659,7 +670,7 @@ export default function ReviewPage() {
             ) : (
               <ReviewSurface width={canvasTargetWidth} availableWidth={canvasWidth}>
                 <DemoSite route={route} onNavigate={setRoute}
-                  headline={headlines[headlineKey] ?? "Bước từng bước nhẹ nhàng"}
+                  headline={headlines[headlineKey] ?? "Step into comfort & style"}
                   canEditText={!isHistory && mode === "inspect" && activeTool === "edit-text"}
                   onHeadlineChange={handleHeadlineChange}
                 />
@@ -670,7 +681,7 @@ export default function ReviewPage() {
 
           {/* Compare overlay */}
           {compare && (
-            <CompareDialog selection={compare} versions={VERSIONS} issues={issuesForProject} changes={headlines[headlineKey] ? [{ id: "current-headline", title: "Thông điệp trang chủ vừa chỉnh sửa", before: "Bước từng bước nhẹ nhàng", after: headlines[headlineKey], versionId: selectedVersionId, pagePath: "/", kind: "text", status: "draft" }, ...changesForVersion] : changesForVersion} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
+            <CompareDialog selection={compare} versions={VERSIONS} issues={issuesForProject} changes={headlines[headlineKey] ? [{ id: "current-headline", title: "Updated homepage headline", before: "Step into comfort & style", after: headlines[headlineKey], versionId: selectedVersionId, pagePath: "/", kind: "text", status: "draft" }, ...changesForVersion] : changesForVersion} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
           )}
 
           {/* Vertical Tabs Dock & Sliding Panel */}
@@ -700,7 +711,7 @@ export default function ReviewPage() {
                     onSelectIssue={selectIssue}
                     onReply={(issueId, comment) => {
                       if (isHistory) return false;
-                      return commitIssues("Đã gửi phản hồi", (previous) => previous.map((issue) => issue.versionId === selectedVersionId && issue.id === issueId ? { ...issue, comments: [...issue.comments, comment] } : issue));
+                      return commitIssues("Posted reply", (previous) => previous.map((issue) => issue.versionId === selectedVersionId && issue.id === issueId ? { ...issue, comments: [...issue.comments, comment] } : issue));
                     }}
                     onClose={closePanel}
                   />
@@ -749,21 +760,21 @@ export default function ReviewPage() {
           />
           <ReviewNotice notices={notices.map((notice) => ({ ...notice, undo: notice.undo && canUndo }))} onUndo={handleUndo} onDismiss={dismissNotice} />
           {canComment && mode === "comment" && !commentDraft && <div className="comment-hint" role="status">
-            <span>Bấm để ghim hoặc kéo để khoanh vùng góp ý.</span>
-            <button type="button" onClick={() => placeComment({ x: 50, y: 20 })}>Góp ý trang này</button>
-            <button type="button" aria-label="Thoát công cụ góp ý" onClick={() => handleSelectTool("select")}><X size={14} /></button>
+            <span>Click to drop a pin or drag to select an area.</span>
+            <button type="button" onClick={() => placeComment({ x: 50, y: 20 })}>Comment on page</button>
+            <button type="button" aria-label="Exit comment tool" onClick={() => handleSelectTool("select")}><X size={14} /></button>
           </div>}
-          {storageError && <div className="feedback-storage-error" role="alert">Không lưu được vào trình duyệt. Góp ý chỉ được giữ trong phiên này.</div>}
+          {storageError && <div className="feedback-storage-error" role="alert">Could not save to browser storage. Changes will only persist for this session.</div>}
 
           {/* History read-only banner */}
           {isHistory && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 border-b border-amber-200 bg-amber-50/95 px-4 py-1.5 text-center text-xs font-medium text-amber-900">
-              Phiên bản chỉ xem — Website bên dưới chưa phải ảnh chụp của phiên bản này.
+              Read-only version — Live preview reflects current site.
             </div>
           )}
         </div>
 
-        {/* Modal tạo dự án mới với URL (P0 Create Project Flow) */}
+        {/* Create new project modal (P0 Create Project Flow) */}
         <NewProjectModal
           isOpen={isNewProjectModalOpen}
           onClose={closeNewProject}

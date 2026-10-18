@@ -24,8 +24,8 @@ function NoticeItem({ notice, onUndo, onDismiss, paused, covered, style, onMeasu
   return <div ref={card} className={`review-notice ${notice.error ? "is-error" : ""}`} style={style} data-covered={covered || undefined} aria-hidden={covered || undefined}>
     {notice.error ? <CircleAlert size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
     <span>{notice.message}</span>
-    {notice.undo && <button type="button" tabIndex={covered ? -1 : undefined} onClick={() => { onDismiss(notice.id); onUndo(); }}><RotateCcw size={14} />Hoàn tác</button>}
-    <button type="button" tabIndex={covered ? -1 : undefined} className="notice-close" aria-label={`Đóng thông báo: ${notice.message}`} onClick={() => onDismiss(notice.id)}><X size={14} /></button>
+    {notice.undo && <button type="button" tabIndex={covered ? -1 : undefined} onClick={() => { onDismiss(notice.id); onUndo(); }}><RotateCcw size={14} />Undo</button>}
+    <button type="button" tabIndex={covered ? -1 : undefined} className="notice-close" aria-label={`Dismiss notification: ${notice.message}`} onClick={() => onDismiss(notice.id)}><X size={14} /></button>
   </div>;
 }
 
@@ -53,7 +53,7 @@ export default function ReviewNotice({ notices, onUndo, onDismiss }: { notices: 
   useLayoutEffect(() => { if (expanded && stack.current) stack.current.scrollTop = stack.current.scrollHeight; }, [expanded]);
   return createPortal(<>
     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{notices[notices.length - 1]?.message}</span>
-    <section ref={stack} className={`review-notice-stack ${expanded ? "is-expanded" : ""}`} style={{ left: position.left, top: position.top, width: position.width, height: notices.length ? position.height : 0, visibility: position.deferred ? 'hidden' : 'visible', overflowY: expanded && position.height < height ? 'auto' : undefined, "--front-height": `${frontHeight}px` } as CSSProperties} tabIndex={notices.length > 1 ? 0 : undefined} aria-label={`Thông báo${notices.length > 1 ? ` (${notices.length}) — Rê chuột hoặc focus để xem tất cả` : ""}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+    <section ref={stack} className={`review-notice-stack ${expanded ? "is-expanded" : ""}`} style={{ left: position.left, top: position.top, width: position.width, height: notices.length ? position.height : 0, visibility: position.deferred ? 'hidden' : 'visible', overflowY: expanded && position.height < height ? 'auto' : undefined, "--front-height": `${frontHeight}px` } as CSSProperties} tabIndex={notices.length > 1 ? 0 : undefined} aria-label={`Notifications${notices.length > 1 ? ` (${notices.length}) — Hover or focus to view all` : ""}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
     <div className="review-notice-items" style={{ height }}>
     {notices.map((notice, index) => {
       const depth = notices.length - 1 - index;

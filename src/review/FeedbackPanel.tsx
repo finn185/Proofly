@@ -17,16 +17,57 @@ const EMPTY_ATTACHMENTS: CommentAttachment[] = [];
 function Avatar({ name }: { name: string }) {
   const person = PARTICIPANTS.find((participant) => participant.name === name);
   const [failed, setFailed] = useState(false);
-  return person?.avatar && !failed ? <img className="feedback-avatar" src={person.avatar} alt={name} onError={() => setFailed(true)} /> : <span className="feedback-avatar avatar-fallback" aria-label={name}>{name.slice(0, 1)}</span>;
+  return person?.avatar && !failed ? (
+    <img className="feedback-avatar" src={person.avatar} alt={name} onError={() => setFailed(true)} />
+  ) : (
+    <span className="feedback-avatar avatar-fallback" aria-label={name}>
+      {name.slice(0, 1)}
+    </span>
+  );
 }
-function pageName(path: string) { return path === "/" ? "Trang chủ" : path === "/products" ? "Sản phẩm" : path === "/about" ? "Giới thiệu" : "Chi tiết"; }
 
-export default function FeedbackPanel({ issues, selectedIssueId, hoveredIssueId, onHoverIssue, onSelectIssue, onReply, onStatusChange, onDeleteIssue, onDeleteIssues, onUpdateIssues, onChangeReply, onNotify, readOnly, visible, completionRevision, editRequest, onCreate, onClose }: {
-  issues: Issue[]; selectedIssueId: string | null; hoveredIssueId?: string | null; onHoverIssue?: (id: string | null) => void; onSelectIssue: (id: string | null) => void;
-  onReply: (issueId: string, comment: Comment) => boolean; onStatusChange: (issueId: string, status: IssueStatus) => void;
-  onDeleteIssue?: (issueId: string) => void; onDeleteIssues: (ids: string[]) => void; onUpdateIssues: (ids: string[], patch: IssuePatch) => boolean;
-  onChangeReply: (issueId: string, replyId: string, patch: ReplyPatch | null) => boolean; onNotify: (message: string, error?: boolean) => void;
-  readOnly: boolean; visible: boolean; completionRevision: number; editRequest?: { id: string; at: number } | null; onCreate: () => void; onClose?: () => void;
+function pageName(path: string) {
+  return path === "/" ? "Home" : path === "/products" ? "Products" : path === "/about" ? "About" : "Details";
+}
+
+export default function FeedbackPanel({
+  issues,
+  selectedIssueId,
+  hoveredIssueId,
+  onHoverIssue,
+  onSelectIssue,
+  onReply,
+  onStatusChange,
+  onDeleteIssue,
+  onDeleteIssues,
+  onUpdateIssues,
+  onChangeReply,
+  onNotify,
+  readOnly,
+  visible,
+  completionRevision,
+  editRequest,
+  onCreate,
+  onClose,
+}: {
+  issues: Issue[];
+  selectedIssueId: string | null;
+  hoveredIssueId?: string | null;
+  onHoverIssue?: (id: string | null) => void;
+  onSelectIssue: (id: string | null) => void;
+  onReply: (issueId: string, comment: Comment) => boolean;
+  onStatusChange: (issueId: string, status: IssueStatus) => void;
+  onDeleteIssue?: (issueId: string) => void;
+  onDeleteIssues: (ids: string[]) => void;
+  onUpdateIssues: (ids: string[], patch: IssuePatch) => boolean;
+  onChangeReply: (issueId: string, replyId: string, patch: ReplyPatch | null) => boolean;
+  onNotify: (message: string, error?: boolean) => void;
+  readOnly: boolean;
+  visible: boolean;
+  completionRevision: number;
+  editRequest?: { id: string; at: number } | null;
+  onCreate: () => void;
+  onClose?: () => void;
 }) {
   const [filter, setFilter] = useState<FeedbackFilter>("open");
   const [query, setQuery] = useState("");
@@ -52,106 +93,888 @@ export default function FeedbackPanel({ issues, selectedIssueId, hoveredIssueId,
   const chosen = selected.filter((id) => filtered.some((issue) => issue.id === id));
   const index = active ? filtered.findIndex((issue) => issue.id === active.id) : -1;
 
-  useEffect(() => { setError(""); setPicker(null); setEditing((previous) => previous?.kind === "issue" && previous.id === selectedIssueId ? previous : null); setSelected([]); setSelecting(false); }, [selectedIssueId]);
-  useEffect(() => { setSelected([]); }, [filter, query]);
-  useLayoutEffect(() => { setFilter("open"); }, [completionRevision]);
-  useEffect(() => { if (active && !filtered.some((issue) => issue.id === active.id)) { setFilter(active.status === "done" ? "resolved" : "open"); setQuery(""); } }, [active?.id, active?.status]);
-  useEffect(() => { if (editRequest && issues.some((issue) => issue.id === editRequest.id) && !readOnly) setEditing({ kind: "issue", id: editRequest.id }); }, [editRequest, readOnly]);
+  useEffect(() => {
+    setError("");
+    setPicker(null);
+    setEditing((previous) => (previous?.kind === "issue" && previous.id === selectedIssueId ? previous : null));
+    setSelected([]);
+    setSelecting(false);
+  }, [selectedIssueId]);
+
+  useEffect(() => {
+    setSelected([]);
+  }, [filter, query]);
+
+  useLayoutEffect(() => {
+    setFilter("open");
+  }, [completionRevision]);
+
+  useEffect(() => {
+    if (active && !filtered.some((issue) => issue.id === active.id)) {
+      setFilter(active.status === "done" ? "resolved" : "open");
+      setQuery("");
+    }
+  }, [active?.id, active?.status]);
+
+  useEffect(() => {
+    if (editRequest && issues.some((issue) => issue.id === editRequest.id) && !readOnly) {
+      setEditing({ kind: "issue", id: editRequest.id });
+    }
+  }, [editRequest, readOnly]);
+
   useEffect(() => {
     if (thread.current) {
       if (previousThread.current.id !== active?.id) thread.current.scrollTop = 0;
-      else if ((active?.comments.length ?? 0) > previousThread.current.count) thread.current.scrollTop = thread.current.scrollHeight;
+      else if ((active?.comments.length ?? 0) > previousThread.current.count) {
+        thread.current.scrollTop = thread.current.scrollHeight;
+      }
     }
     previousThread.current = { id: active?.id, count: active?.comments.length ?? 0 };
   }, [active?.id, active?.comments.length]);
-  useEscapeDismiss(visible && selecting, () => { setSelecting(false); setSelected([]); }, ESCAPE_PRIORITY.panelSelection);
 
-  function updateDraft(id: string, update: (previous: Draft) => Draft) { setDrafts((previous) => ({ ...previous, [id]: update(previous[id] ?? EMPTY_DRAFT) })); }
-  function editIssue(issue: Issue) { onSelectIssue(issue.id); setEditing({ kind: "issue", id: issue.id }); }
-  async function copyIssue(issue: Issue) {
-    try { await navigator.clipboard.writeText(`${issue.code} · ${pageName(issue.pagePath)}\n${issue.title}`); onNotify("Đã sao chép nội dung góp ý"); }
-    catch { onNotify("Không sao chép được. Vui lòng thử lại.", true); }
+  useEscapeDismiss(visible && selecting, () => {
+    setSelecting(false);
+    setSelected([]);
+  }, ESCAPE_PRIORITY.panelSelection);
+
+  function updateDraft(id: string, update: (previous: Draft) => Draft) {
+    setDrafts((previous) => ({ ...previous, [id]: update(previous[id] ?? EMPTY_DRAFT) }));
   }
-  function onPickerCloseAutoFocus(event: Event) { event.preventDefault(); if (restoreReplyFocus.current) { restoreReplyFocus.current = false; replyInput.current?.focus({ preventScroll: true }); } }
+
+  function editIssue(issue: Issue) {
+    onSelectIssue(issue.id);
+    setEditing({ kind: "issue", id: issue.id });
+  }
+
+  async function copyIssue(issue: Issue) {
+    try {
+      await navigator.clipboard.writeText(`${issue.code} · ${pageName(issue.pagePath)}\n${issue.title}`);
+      onNotify("Copied feedback to clipboard");
+    } catch {
+      onNotify("Could not copy. Please try again.", true);
+    }
+  }
+
+  function onPickerCloseAutoFocus(event: Event) {
+    event.preventDefault();
+    if (restoreReplyFocus.current) {
+      restoreReplyFocus.current = false;
+      replyInput.current?.focus({ preventScroll: true });
+    }
+  }
+
   function insertText(text: string) {
     if (!active || readOnly) return;
-    const start = replyInput.current?.selectionStart ?? draft.text.length; const end = replyInput.current?.selectionEnd ?? start;
-    updateDraft(active.id, (previous) => ({ ...previous, text: previous.text.slice(0, start) + text + previous.text.slice(end) })); setPicker(null);
-    requestAnimationFrame(() => { replyInput.current?.focus(); replyInput.current?.setSelectionRange(start + text.length, start + text.length); });
+    const start = replyInput.current?.selectionStart ?? draft.text.length;
+    const end = replyInput.current?.selectionEnd ?? start;
+    updateDraft(active.id, (previous) => ({
+      ...previous,
+      text: previous.text.slice(0, start) + text + previous.text.slice(end),
+    }));
+    setPicker(null);
+    requestAnimationFrame(() => {
+      replyInput.current?.focus();
+      replyInput.current?.setSelectionRange(start + text.length, start + text.length);
+    });
   }
+
   async function attachFiles(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []); event.target.value = "";
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
     if (!active || readOnly || !files.length || uploading) return;
     const id = active.id;
-    if (files.length + draft.attachments.length > 3) { setError("Mỗi phản hồi tối đa 3 ảnh."); return; }
-    if (files.some((file) => !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) || file.size > 4 * 1024 * 1024)) { setError("Chọn PNG, JPG, WebP hoặc GIF, tối đa 4 MB mỗi ảnh."); return; }
-    setUploading(true); setError("");
+    if (files.length + draft.attachments.length > 3) {
+      setError("Maximum 3 images per reply.");
+      return;
+    }
+    if (
+      files.some(
+        (file) => !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) || file.size > 4 * 1024 * 1024
+      )
+    ) {
+      setError("Choose PNG, JPG, WebP, or GIF, max 4 MB per image.");
+      return;
+    }
+    setUploading(true);
+    setError("");
     try {
-      const attachments = await Promise.all(files.map((file) => new Promise<CommentAttachment>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve({ id: crypto.randomUUID(), name: file.name, url: String(reader.result) }); reader.onerror = () => reject(new Error("read failed")); reader.readAsDataURL(file); })));
+      const attachments = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<CommentAttachment>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve({ id: crypto.randomUUID(), name: file.name, url: String(reader.result) });
+              reader.onerror = () => reject(new Error("read failed"));
+              reader.readAsDataURL(file);
+            })
+        )
+      );
       updateDraft(id, (previous) => ({ ...previous, attachments: [...previous.attachments, ...attachments] }));
-    } catch { setError("Không đọc được ảnh. Vui lòng thử lại."); } finally { setUploading(false); }
+    } catch {
+      setError("Could not read image. Please try again.");
+    } finally {
+      setUploading(false);
+    }
   }
+
   function sendReply() {
-    if (!active || readOnly || uploading || lastSent.current === draft || !draft.text.trim() && !draft.attachments.length) return;
-    if (!onReply(active.id, { id: crypto.randomUUID(), author: "Lan", authorRole: "owner", body: draft.text.trim(), createdAt: "Vừa xong", attachments: draft.attachments })) return;
-    lastSent.current = draft; updateDraft(active.id, () => EMPTY_DRAFT); setError(""); setPicker(null); requestAnimationFrame(() => replyInput.current?.focus());
+    if (!active || readOnly || uploading || lastSent.current === draft || (!draft.text.trim() && !draft.attachments.length))
+      return;
+    if (
+      !onReply(active.id, {
+        id: crypto.randomUUID(),
+        author: "Alex",
+        authorRole: "owner",
+        body: draft.text.trim(),
+        createdAt: "Just now",
+        attachments: draft.attachments,
+      })
+    )
+      return;
+    lastSent.current = draft;
+    updateDraft(active.id, () => EMPTY_DRAFT);
+    setError("");
+    setPicker(null);
+    requestAnimationFrame(() => replyInput.current?.focus());
   }
+
   function locate() {
     if (!active) return;
     onSelectIssue(active.id);
-
   }
-  function menu(issue: Issue) { return <IssueActions issue={issue} readOnly={readOnly} onEdit={() => editIssue(issue)} onResolve={() => onStatusChange(issue.id, issue.status === "done" ? "reopened" : "done")} onDelete={() => onDeleteIssue?.(issue.id)} onCopy={() => void copyIssue(issue)} />; }
 
-  return <section className="review-panel feedback-panel" aria-label="Feedback" onKeyDown={(event) => {
-    if (!visible || !selecting || event.nativeEvent.isComposing || (event.target as HTMLElement).closest('input:not([type="checkbox"]),textarea,select')) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") { event.preventDefault(); event.stopPropagation(); setSelected(filtered.map((issue) => issue.id)); }
-    if (!event.repeat && chosen.length && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); event.stopPropagation(); onDeleteIssues(chosen); setSelected([]); }
-  }}>
-    <header className="feedback-header">
-      {active && <button type="button" className="feedback-back panel-icon-button" aria-label="Quay lại danh sách" onClick={() => onSelectIssue(null)}><ArrowLeft size={16} /></button>}
-      <h2>{active ? `Góp ý ${active.code}` : "Feedback"}</h2>{!active && <span className="feedback-total">{filtered.length}</span>}{active?.status === "done" && <span className="feedback-status-pill done"><Check size={11} />Đã xong</span>}
-      {!active && !readOnly && <button type="button" className="feedback-create" onClick={onCreate}><Plus size={13} />Góp ý</button>}
-      <button type="button" className="panel-icon-button ml-auto" aria-label="Đóng Feedback" onClick={onClose}><X size={16} /></button>
-    </header>
-    {!active && <>
-      <div className="feedback-searchbar"><label><Search size={14} /><input aria-label="Tìm góp ý" placeholder="Tìm nội dung, mã hoặc người gửi…" value={query} onChange={(event) => setQuery(event.target.value)} />{query && <button type="button" aria-label="Xóa tìm kiếm góp ý" onClick={() => setQuery("")}><X size={13} /></button>}</label>{!readOnly && <button type="button" className={cn("feedback-select-mode", selecting && "is-active")} aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected([]); }}>{selecting ? "Hủy chọn" : "Chọn"}</button>}</div>
-      <div className="feedback-filterbar"><div className="feedback-tabs" aria-label="Lọc Feedback">{([["all", "Tất cả", issues.length], ["open", "Đang mở", issues.length - resolved], ["resolved", "Đã xong", resolved]] as const).map(([id, label, count]) => <button key={id} type="button" aria-pressed={filter === id} className={cn(filter === id && "is-active")} onClick={() => setFilter(id)}>{label}<span>{count}</span></button>)}</div><select aria-label="Sắp xếp Feedback" value={sort} onChange={(event) => setSort(event.target.value as "newest" | "oldest")}><option value="newest">Mới nhất</option><option value="oldest">Cũ nhất</option></select></div>
-      {selecting && <div className="feedback-bulk"><label><input type="checkbox" aria-label="Chọn tất cả góp ý đang hiển thị" checked={filtered.length > 0 && chosen.length === filtered.length} onChange={(event) => setSelected(event.target.checked ? filtered.map((issue) => issue.id) : [])} />{chosen.length ? `${chosen.length} đã chọn` : "Chọn góp ý"}</label><div><button type="button" title="Hoàn thành các góp ý đã chọn" aria-label="Hoàn thành góp ý đã chọn" disabled={!chosen.length} onClick={() => { onUpdateIssues(chosen, { status: "done" }); setSelected([]); }}><CheckCheck size={15} /></button><button type="button" title="Mở lại các góp ý đã chọn" aria-label="Mở lại góp ý đã chọn" disabled={!chosen.length} onClick={() => { onUpdateIssues(chosen, { status: "reopened" }); setSelected([]); }}><RotateCcw size={15} /></button><button type="button" className="is-danger" title="Xóa các góp ý đã chọn · Có thể hoàn tác" aria-label="Xóa góp ý đã chọn" disabled={!chosen.length} onClick={() => { onDeleteIssues(chosen); setSelected([]); }}><Trash2 size={15} /></button></div></div>}
-    </>}
-    <div className="feedback-body">{!active ? <aside className="feedback-list" aria-label="Danh sách góp ý">
-      {!filtered.length && <div className="feedback-empty"><MessageSquare size={28} /><strong>{query ? "Không tìm thấy góp ý" : filter === "resolved" ? "Chưa có góp ý đã hoàn thành" : filter === "open" ? "Không còn góp ý đang mở" : "Chưa có góp ý nào"}</strong><p>{query ? "Thử tìm theo mã #, nội dung hoặc tên người gửi." : filter !== "all" ? "Chọn Tất cả để xem các góp ý khác." : readOnly ? "Phiên bản này chỉ xem. Chuyển về phiên bản hiện tại để góp ý." : "Ghim một vị trí trên trang để bắt đầu trao đổi."}</p>{query || filter !== "all" ? <button type="button" onClick={() => { setQuery(""); setFilter("all"); }}>Xóa bộ lọc</button> : !readOnly && <button type="button" onClick={onCreate}><Plus size={14} />Tạo góp ý đầu tiên</button>}</div>}
-      {filtered.map((issue) => <article key={issue.id} className={cn("feedback-row", hoveredIssueId === issue.id && "is-hovered", chosen.includes(issue.id) && "is-checked")} onMouseEnter={() => onHoverIssue?.(issue.id)} onMouseLeave={() => onHoverIssue?.(null)}>
-        {selecting && <input className="feedback-row-check" type="checkbox" aria-label={`Chọn góp ý ${issue.code}`} checked={chosen.includes(issue.id)} onChange={(event) => setSelected((previous) => event.target.checked ? [...previous, issue.id] : previous.filter((id) => id !== issue.id))} />}
-        <button type="button" className="feedback-row-open" aria-label={`Xem chi tiết ${issue.code}: ${issue.title}`} onClick={() => onSelectIssue(issue.id)}><span className="feedback-row-main"><Avatar name={issue.author} /><span className="feedback-row-copy"><span className="feedback-byline"><strong>{issue.author}</strong><time>{issue.createdAt}</time></span><span className="feedback-row-title">{issue.title}</span></span></span><span className="feedback-row-meta">{issue.status === "done" ? <Check size={12} className="text-emerald-500" /> : issue.area ? <Crop size={12} /> : <MapPin size={12} />}<b>{issue.code}</b><span className="feedback-page-badge">{pageName(issue.pagePath)}</span>{issue.priority === "high" && <span className="feedback-priority-high">Ưu tiên cao</span>}<em>{issue.comments.length}</em></span></button>{menu(issue)}
-      </article>)}
-    </aside> : <div className="feedback-thread">
-      <div className="feedback-location-context"><div className="feedback-viewing"><span className="feedback-viewing-dot" /><span>{active.code} · {pageName(active.pagePath)}</span><b>{index + 1} / {filtered.length}</b></div><div className="feedback-location-actions"><button type="button" className="feedback-locate-btn" onClick={locate}><LocateFixed size={13} />Xem trên web</button><nav aria-label="Chuyển góp ý"><button type="button" aria-label="Góp ý trước" disabled={index <= 0} onClick={() => onSelectIssue(filtered[index - 1].id)}><ChevronLeft size={14} /></button><button type="button" aria-label="Góp ý sau" disabled={index < 0 || index >= filtered.length - 1} onClick={() => onSelectIssue(filtered[index + 1].id)}><ChevronRight size={14} /></button></nav></div></div>
-      <div className="feedback-thread-scroll" ref={thread}>
-        <div className="feedback-thread-author"><Avatar name={active.author} /><div className="min-w-0 flex-1"><strong>{active.author}</strong><time>{active.createdAt}{active.editedAt ? " · Đã chỉnh sửa" : ""}</time></div>{menu(active)}</div>
-        {editing?.kind === "issue" && editing.id === active.id ? <InlineEditor key={`issue-${active.id}`} visible={visible} label="Chỉnh sửa nội dung góp ý" text={active.title} onCancel={() => setEditing(null)} onSave={(text) => { onUpdateIssues([active.id], { title: text }); setEditing(null); }} /> : <p className="feedback-message">{active.title}</p>}
-        {!readOnly && <div className="feedback-primary-actions"><button type="button" className={cn("feedback-resolve-action", active.status === "done" && "is-done")} onClick={() => onStatusChange(active.id, active.status === "done" ? "reopened" : "done")}>{active.status === "done" ? <RotateCcw size={14} /> : <Check size={14} />}{active.status === "done" ? "Mở lại" : "Hoàn thành"}</button><button type="button" onClick={() => setEditing({ kind: "issue", id: active.id })}><Pencil size={13} />Chỉnh sửa</button><button type="button" className="is-danger" aria-label={`Xóa góp ý ${active.code}`} title="Xóa góp ý · Có thể hoàn tác" onClick={() => onDeleteIssue?.(active.id)}><Trash2 size={14} /></button></div>}
-        <div className="feedback-properties"><label>Trạng thái<select aria-label="Trạng thái góp ý" disabled={readOnly} value={active.status} onChange={(event) => onStatusChange(active.id, event.target.value as IssueStatus)}>{Object.entries(ISSUE_STATUS_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label>Ưu tiên<select aria-label="Ưu tiên góp ý" disabled={readOnly} value={active.priority} onChange={(event) => onUpdateIssues([active.id], { priority: event.target.value as Issue["priority"] })}><option value="low">Thấp</option><option value="medium">Bình thường</option><option value="high">Cao</option></select></label></div>
-        <div className="feedback-reply-count"><span>{active.comments.length} phản hồi</span><i /></div>{!active.comments.length && <p className="feedback-no-replies">Chưa có phản hồi. Viết câu trả lời đầu tiên bên dưới.</p>}
-        {active.comments.map((reply, replyIndex) => <article className="feedback-reply" key={reply.id}><Avatar name={reply.author} /><div className="feedback-reply-content"><div className="feedback-byline"><strong>{reply.author}</strong><time>{reply.createdAt}{reply.editedAt ? " · Đã sửa" : ""}</time>{!readOnly && <DropdownMenu><DropdownMenuTrigger className="panel-icon-button reply-menu" aria-label={`Tùy chọn phản hồi ${replyIndex + 1}`}><MoreHorizontal size={15} /></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => setEditing({ kind: "reply", id: reply.id })}><Pencil size={14} />Chỉnh sửa phản hồi</DropdownMenuItem><DropdownMenuItem className="text-rose-600 focus:text-rose-700" onSelect={() => onChangeReply(active.id, reply.id, null)}><Trash2 size={14} />Xóa phản hồi</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>{editing?.kind === "reply" && editing.id === reply.id ? <InlineEditor key={reply.id} visible={visible} label="Chỉnh sửa phản hồi" text={reply.body} attachments={reply.attachments} onCancel={() => setEditing(null)} onSave={(text, attachments) => { onChangeReply(active.id, reply.id, { body: text, attachments }); setEditing(null); }} /> : <>{reply.body && <p>{reply.body}</p>}{reply.attachments?.map((attachment) => <button type="button" key={attachment.id} className="reply-attachment" aria-label={`Xem ảnh ${attachment.name}`} onClick={() => setPreview(attachment)}><img src={attachment.url} alt={attachment.name} /><span>{attachment.name}</span></button>)}</>}</div></article>)}
+  function menu(issue: Issue) {
+    return (
+      <IssueActions
+        issue={issue}
+        readOnly={readOnly}
+        onEdit={() => editIssue(issue)}
+        onResolve={() => onStatusChange(issue.id, issue.status === "done" ? "reopened" : "done")}
+        onDelete={() => onDeleteIssue?.(issue.id)}
+        onCopy={() => void copyIssue(issue)}
+      />
+    );
+  }
+
+  return (
+    <section
+      className="review-panel feedback-panel"
+      aria-label="Feedback"
+      onKeyDown={(event) => {
+        if (
+          !visible ||
+          !selecting ||
+          event.nativeEvent.isComposing ||
+          (event.target as HTMLElement).closest('input:not([type="checkbox"]),textarea,select')
+        )
+          return;
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+          event.preventDefault();
+          event.stopPropagation();
+          setSelected(filtered.map((issue) => issue.id));
+        }
+        if (!event.repeat && chosen.length && (event.key === "Delete" || event.key === "Backspace")) {
+          event.preventDefault();
+          event.stopPropagation();
+          onDeleteIssues(chosen);
+          setSelected([]);
+        }
+      }}
+    >
+      <header className="feedback-header">
+        {active && (
+          <button
+            type="button"
+            className="feedback-back panel-icon-button"
+            aria-label="Back to feedback list"
+            onClick={() => onSelectIssue(null)}
+          >
+            <ArrowLeft size={16} />
+          </button>
+        )}
+        <h2>{active ? `Feedback ${active.code}` : "Feedback"}</h2>
+        {!active && <span className="feedback-total">{filtered.length}</span>}
+        {active?.status === "done" && (
+          <span className="feedback-status-pill done">
+            <Check size={11} />
+            Resolved
+          </span>
+        )}
+        {!active && !readOnly && (
+          <button type="button" className="feedback-create" onClick={onCreate}>
+            <Plus size={13} />
+            Comment
+          </button>
+        )}
+        <button
+          type="button"
+          className="panel-icon-button ml-auto"
+          aria-label="Close Feedback"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </header>
+
+      {!active && (
+        <>
+          <div className="feedback-searchbar">
+            <label>
+              <Search size={14} />
+              <input
+                aria-label="Search feedback"
+                placeholder="Search comments, #code, or author…"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {query && (
+                <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+            {!readOnly && (
+              <button
+                type="button"
+                className={cn("feedback-select-mode", selecting && "is-active")}
+                aria-pressed={selecting}
+                onClick={() => {
+                  setSelecting(!selecting);
+                  setSelected([]);
+                }}
+              >
+                {selecting ? "Cancel" : "Select"}
+              </button>
+            )}
+          </div>
+          <div className="feedback-filterbar">
+            <div className="feedback-tabs" aria-label="Filter feedback">
+              {(
+                [
+                  ["all", "All", issues.length],
+                  ["open", "Open", issues.length - resolved],
+                  ["resolved", "Resolved", resolved],
+                ] as const
+              ).map(([id, label, count]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={filter === id}
+                  className={cn(filter === id && "is-active")}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                  <span>{count}</span>
+                </button>
+              ))}
+            </div>
+            <select
+              aria-label="Sort feedback"
+              value={sort}
+              onChange={(event) => setSort(event.target.value as "newest" | "oldest")}
+            >
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+            </select>
+          </div>
+          {selecting && (
+            <div className="feedback-bulk">
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible feedback"
+                  checked={filtered.length > 0 && chosen.length === filtered.length}
+                  onChange={(event) =>
+                    setSelected(event.target.checked ? filtered.map((issue) => issue.id) : [])
+                  }
+                />
+                {chosen.length ? `${chosen.length} selected` : "Select feedback"}
+              </label>
+              <div>
+                <button
+                  type="button"
+                  title="Resolve selected feedback"
+                  aria-label="Resolve selected feedback"
+                  disabled={!chosen.length}
+                  onClick={() => {
+                    onUpdateIssues(chosen, { status: "done" });
+                    setSelected([]);
+                  }}
+                >
+                  <CheckCheck size={15} />
+                </button>
+                <button
+                  type="button"
+                  title="Reopen selected feedback"
+                  aria-label="Reopen selected feedback"
+                  disabled={!chosen.length}
+                  onClick={() => {
+                    onUpdateIssues(chosen, { status: "reopened" });
+                    setSelected([]);
+                  }}
+                >
+                  <RotateCcw size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="is-danger"
+                  title="Delete selected feedback · Can be undone"
+                  aria-label="Delete selected feedback"
+                  disabled={!chosen.length}
+                  onClick={() => {
+                    onDeleteIssues(chosen);
+                    setSelected([]);
+                  }}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      <div className="feedback-body">
+        {!active ? (
+          <aside className="feedback-list" aria-label="Feedback list">
+            {!filtered.length && (
+              <div className="feedback-empty">
+                <MessageSquare size={28} />
+                <strong>
+                  {query
+                    ? "No feedback found"
+                    : filter === "resolved"
+                      ? "No resolved feedback yet"
+                      : filter === "open"
+                        ? "No open feedback remaining"
+                        : "No feedback yet"}
+                </strong>
+                <p>
+                  {query
+                    ? "Try searching by #code, keyword, or author name."
+                    : filter !== "all"
+                      ? "Select 'All' to view other feedback."
+                      : readOnly
+                        ? "This version is read-only. Switch to the current milestone to add comments."
+                        : "Click or drag on the page to drop your first comment."}
+                </p>
+                {query || filter !== "all" ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setFilter("all");
+                    }}
+                  >
+                    Clear filters
+                  </button>
+                ) : (
+                  !readOnly && (
+                    <button type="button" onClick={onCreate}>
+                      <Plus size={14} />
+                      Create first comment
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+            {filtered.map((issue) => (
+              <article
+                key={issue.id}
+                className={cn(
+                  "feedback-row",
+                  hoveredIssueId === issue.id && "is-hovered",
+                  chosen.includes(issue.id) && "is-checked"
+                )}
+                onMouseEnter={() => onHoverIssue?.(issue.id)}
+                onMouseLeave={() => onHoverIssue?.(null)}
+              >
+                {selecting && (
+                  <input
+                    className="feedback-row-check"
+                    type="checkbox"
+                    aria-label={`Select feedback ${issue.code}`}
+                    checked={chosen.includes(issue.id)}
+                    onChange={(event) =>
+                      setSelected((previous) =>
+                        event.target.checked ? [...previous, issue.id] : previous.filter((id) => id !== issue.id)
+                      )
+                    }
+                  />
+                )}
+                <button
+                  type="button"
+                  className="feedback-row-open"
+                  aria-label={`View feedback ${issue.code}: ${issue.title}`}
+                  onClick={() => onSelectIssue(issue.id)}
+                >
+                  <span className="feedback-row-main">
+                    <Avatar name={issue.author} />
+                    <span className="feedback-row-copy">
+                      <span className="feedback-byline">
+                        <strong>{issue.author}</strong>
+                        <time>{issue.createdAt}</time>
+                      </span>
+                      <span className="feedback-row-title">{issue.title}</span>
+                    </span>
+                  </span>
+                  <span className="feedback-row-meta">
+                    {issue.status === "done" ? (
+                      <Check size={12} className="text-emerald-500" />
+                    ) : issue.area ? (
+                      <Crop size={12} />
+                    ) : (
+                      <MapPin size={12} />
+                    )}
+                    <b>{issue.code}</b>
+                    <span className="feedback-page-badge">{pageName(issue.pagePath)}</span>
+                    {issue.priority === "high" && <span className="feedback-priority-high">High</span>}
+                    <em>{issue.comments.length}</em>
+                  </span>
+                </button>
+                {menu(issue)}
+              </article>
+            ))}
+          </aside>
+        ) : (
+          <div className="feedback-thread">
+            <div className="feedback-location-context">
+              <div className="feedback-viewing">
+                <span className="feedback-viewing-dot" />
+                <span>
+                  {active.code} · {pageName(active.pagePath)}
+                </span>
+                <b>
+                  {index + 1} / {filtered.length}
+                </b>
+              </div>
+              <div className="feedback-location-actions">
+                <button type="button" className="feedback-locate-btn" onClick={locate}>
+                  <LocateFixed size={13} />
+                  Locate on page
+                </button>
+                <nav aria-label="Navigate feedback">
+                  <button
+                    type="button"
+                    aria-label="Previous comment"
+                    disabled={index <= 0}
+                    onClick={() => onSelectIssue(filtered[index - 1].id)}
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next comment"
+                    disabled={index < 0 || index >= filtered.length - 1}
+                    onClick={() => onSelectIssue(filtered[index + 1].id)}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </nav>
+              </div>
+            </div>
+
+            <div className="feedback-thread-scroll" ref={thread}>
+              <div className="feedback-thread-author">
+                <Avatar name={active.author} />
+                <div className="min-w-0 flex-1">
+                  <strong>{active.author}</strong>
+                  <time>
+                    {active.createdAt}
+                    {active.editedAt ? " · Edited" : ""}
+                  </time>
+                </div>
+                {menu(active)}
+              </div>
+
+              {editing?.kind === "issue" && editing.id === active.id ? (
+                <InlineEditor
+                  key={`issue-${active.id}`}
+                  visible={visible}
+                  label="Edit comment title"
+                  text={active.title}
+                  onCancel={() => setEditing(null)}
+                  onSave={(text) => {
+                    onUpdateIssues([active.id], { title: text });
+                    setEditing(null);
+                  }}
+                />
+              ) : (
+                <p className="feedback-message">{active.title}</p>
+              )}
+
+              {!readOnly && (
+                <div className="feedback-primary-actions">
+                  <button
+                    type="button"
+                    className={cn("feedback-resolve-action", active.status === "done" && "is-done")}
+                    onClick={() =>
+                      onStatusChange(active.id, active.status === "done" ? "reopened" : "done")
+                    }
+                  >
+                    {active.status === "done" ? <RotateCcw size={14} /> : <Check size={14} />}
+                    {active.status === "done" ? "Reopen" : "Resolve"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditing({ kind: "issue", id: active.id })}
+                  >
+                    <Pencil size={13} />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="is-danger"
+                    aria-label={`Delete feedback ${active.code}`}
+                    title="Delete feedback · Can be undone"
+                    onClick={() => onDeleteIssue?.(active.id)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              )}
+
+              <div className="feedback-properties">
+                <label>
+                  Status
+                  <select
+                    aria-label="Feedback status"
+                    disabled={readOnly}
+                    value={active.status}
+                    onChange={(event) => onStatusChange(active.id, event.target.value as IssueStatus)}
+                  >
+                    {Object.entries(ISSUE_STATUS_LABEL).map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Priority
+                  <select
+                    aria-label="Feedback priority"
+                    disabled={readOnly}
+                    value={active.priority}
+                    onChange={(event) =>
+                      onUpdateIssues([active.id], { priority: event.target.value as Issue["priority"] })
+                    }
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Normal</option>
+                    <option value="high">High</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="feedback-reply-count">
+                <span>{active.comments.length} replies</span>
+                <i />
+              </div>
+              {!active.comments.length && (
+                <p className="feedback-no-replies">No replies yet. Be the first to leave a response below.</p>
+              )}
+
+              {active.comments.map((reply, replyIndex) => (
+                <article className="feedback-reply" key={reply.id}>
+                  <Avatar name={reply.author} />
+                  <div className="feedback-reply-content">
+                    <div className="feedback-byline">
+                      <strong>{reply.author}</strong>
+                      <time>
+                        {reply.createdAt}
+                        {reply.editedAt ? " · Edited" : ""}
+                      </time>
+                      {!readOnly && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            className="panel-icon-button reply-menu"
+                            aria-label={`Options for reply ${replyIndex + 1}`}
+                          >
+                            <MoreHorizontal size={15} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => setEditing({ kind: "reply", id: reply.id })}>
+                              <Pencil size={14} />
+                              Edit reply
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="text-rose-600 focus:text-rose-700"
+                              onSelect={() => onChangeReply(active.id, reply.id, null)}
+                            >
+                              <Trash2 size={14} />
+                              Delete reply
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </div>
+                    {editing?.kind === "reply" && editing.id === reply.id ? (
+                      <InlineEditor
+                        key={reply.id}
+                        visible={visible}
+                        label="Edit reply"
+                        text={reply.body}
+                        attachments={reply.attachments}
+                        onCancel={() => setEditing(null)}
+                        onSave={(text, attachments) => {
+                          onChangeReply(active.id, reply.id, { body: text, attachments });
+                          setEditing(null);
+                        }}
+                      />
+                    ) : (
+                      <>
+                        {reply.body && <p>{reply.body}</p>}
+                        {reply.attachments?.map((attachment) => (
+                          <button
+                            type="button"
+                            key={attachment.id}
+                            className="reply-attachment"
+                            aria-label={`View image ${attachment.name}`}
+                            onClick={() => setPreview(attachment)}
+                          >
+                            <img src={attachment.url} alt={attachment.name} />
+                            <span>{attachment.name}</span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {readOnly ? (
+              <div className="feedback-readonly">Read-only milestone · Cannot edit historical versions</div>
+            ) : (
+              <form
+                className="feedback-composer"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  sendReply();
+                }}
+              >
+                <textarea
+                  ref={replyInput}
+                  aria-label="Reply to thread"
+                  placeholder="Write a reply…"
+                  rows={2}
+                  maxLength={4000}
+                  value={draft.text}
+                  onChange={(event) =>
+                    updateDraft(active.id, (previous) => ({ ...previous, text: event.target.value }))
+                  }
+                  onKeyDown={(event) => {
+                    if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      sendReply();
+                    }
+                  }}
+                />
+                {!!draft.attachments.length && (
+                  <div className="feedback-attachments">
+                    {draft.attachments.map((attachment) => (
+                      <div key={attachment.id}>
+                        <img src={attachment.url} alt={attachment.name} />
+                        <button
+                          type="button"
+                          aria-label={`Remove image ${attachment.name}`}
+                          onClick={() =>
+                            updateDraft(active.id, (previous) => ({
+                              ...previous,
+                              attachments: previous.attachments.filter((image) => image.id !== attachment.id),
+                            }))
+                          }
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {error && (
+                  <p className="feedback-error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <div className="feedback-composer-actions">
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    multiple
+                    hidden
+                    onChange={attachFiles}
+                  />
+                  <button
+                    type="button"
+                    className="composer-action"
+                    disabled={uploading}
+                    aria-label="Attach images"
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    <Paperclip size={15} />
+                  </button>
+                  <Popover
+                    open={picker === "mention"}
+                    onOpenChange={(open) => setPicker(open ? "mention" : null)}
+                  >
+                    <PopoverTrigger asChild>
+                      <button type="button" className="composer-action" aria-label="Mention teammate">
+                        <AtSign size={15} />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      side="top"
+                      align="start"
+                      className="w-40 p-1"
+                      onEscapeKeyDown={() => {
+                        restoreReplyFocus.current = true;
+                      }}
+                      onCloseAutoFocus={onPickerCloseAutoFocus}
+                    >
+                      {PARTICIPANTS.map((person) => (
+                        <button
+                          type="button"
+                          className="mention-option"
+                          key={person.id}
+                          onClick={() => insertText(`@${person.name} `)}
+                        >
+                          <Avatar name={person.name} />
+                          {person.name}
+                        </button>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
+                  <Popover
+                    open={picker === "emoji"}
+                    onOpenChange={(open) => setPicker(open ? "emoji" : null)}
+                  >
+                    <PopoverTrigger asChild>
+                      <button type="button" className="composer-action" aria-label="Insert emoji">
+                        <Smile size={15} />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      side="top"
+                      align="start"
+                      className="flex p-1"
+                      onEscapeKeyDown={() => {
+                        restoreReplyFocus.current = true;
+                      }}
+                      onCloseAutoFocus={onPickerCloseAutoFocus}
+                    >
+                      {["👍", "❤️", "😊", "🎉", "✅"].map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          className="p-2 rounded hover:bg-zinc-100"
+                          onClick={() => insertText(emoji)}
+                          aria-label={`Insert ${emoji}`}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
+                  <span className="feedback-send-hint" role="status">
+                    {uploading ? "Loading images…" : "Ctrl/⌘ + Enter"}
+                  </span>
+                  <button
+                    type="submit"
+                    className="feedback-send"
+                    aria-label="Send reply"
+                    disabled={uploading || (!draft.text.trim() && !draft.attachments.length)}
+                  >
+                    <ArrowUp size={16} />
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
       </div>
-      {readOnly ? <div className="feedback-readonly">Chỉ xem · Không thể sửa phiên bản này</div> : <form className="feedback-composer" onSubmit={(event) => { event.preventDefault(); sendReply(); }}>
-        <textarea ref={replyInput} aria-label="Reply to thread" placeholder="Viết phản hồi…" rows={2} maxLength={4000} value={draft.text} onChange={(event) => updateDraft(active.id, (previous) => ({ ...previous, text: event.target.value }))} onKeyDown={(event) => { if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.stopPropagation(); sendReply(); } }} />
-        {!!draft.attachments.length && <div className="feedback-attachments">{draft.attachments.map((attachment) => <div key={attachment.id}><img src={attachment.url} alt={attachment.name} /><button type="button" aria-label={`Bỏ ảnh ${attachment.name}`} onClick={() => updateDraft(active.id, (previous) => ({ ...previous, attachments: previous.attachments.filter((image) => image.id !== attachment.id) }))}><X size={11} /></button></div>)}</div>}{error && <p className="feedback-error" role="alert">{error}</p>}
-        <div className="feedback-composer-actions"><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={attachFiles} /><button type="button" className="composer-action" disabled={uploading} aria-label="Đính kèm ảnh" onClick={() => fileInput.current?.click()}><Paperclip size={15} /></button>
-          <Popover open={picker === "mention"} onOpenChange={(open) => setPicker(open ? "mention" : null)}><PopoverTrigger asChild><button type="button" className="composer-action" aria-label="Nhắc tên"><AtSign size={15} /></button></PopoverTrigger><PopoverContent side="top" align="start" className="w-40 p-1" onEscapeKeyDown={() => { restoreReplyFocus.current = true; }} onCloseAutoFocus={onPickerCloseAutoFocus}>{PARTICIPANTS.map((person) => <button type="button" className="mention-option" key={person.id} onClick={() => insertText(`@${person.name} `)}><Avatar name={person.name} />{person.name}</button>)}</PopoverContent></Popover>
-          <Popover open={picker === "emoji"} onOpenChange={(open) => setPicker(open ? "emoji" : null)}><PopoverTrigger asChild><button type="button" className="composer-action" aria-label="Chọn emoji"><Smile size={15} /></button></PopoverTrigger><PopoverContent side="top" align="start" className="flex p-1" onEscapeKeyDown={() => { restoreReplyFocus.current = true; }} onCloseAutoFocus={onPickerCloseAutoFocus}>{["👍", "❤️", "😊", "🎉", "✅"].map((emoji) => <button key={emoji} type="button" className="p-2 rounded hover:bg-zinc-100" onClick={() => insertText(emoji)} aria-label={`Chèn ${emoji}`}>{emoji}</button>)}</PopoverContent></Popover>
-          <span className="feedback-send-hint" role="status">{uploading ? "Đang đọc ảnh…" : "Ctrl/⌘ + Enter"}</span><button type="submit" className="feedback-send" aria-label="Gửi phản hồi" disabled={uploading || !draft.text.trim() && !draft.attachments.length}><ArrowUp size={16} /></button>
-        </div>
-      </form>}
-    </div>}</div>
-    {preview && visible && <AttachmentPreview attachment={preview} onClose={() => setPreview(null)} />}
-  </section>;
+      {preview && visible && <AttachmentPreview attachment={preview} onClose={() => setPreview(null)} />}
+    </section>
+  );
 }
 
-function InlineEditor({ text, attachments = EMPTY_ATTACHMENTS, label, visible, onSave, onCancel }: { text: string; attachments?: CommentAttachment[]; label: string; visible: boolean; onSave: (text: string, attachments: CommentAttachment[]) => void; onCancel: () => void }) {
-  const [value, setValue] = useState(text); const [images, setImages] = useState(attachments); const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { input.current?.focus(); input.current?.setSelectionRange(text.length, text.length); }, []);
+function InlineEditor({
+  text,
+  attachments = EMPTY_ATTACHMENTS,
+  label,
+  visible,
+  onSave,
+  onCancel,
+}: {
+  text: string;
+  attachments?: CommentAttachment[];
+  label: string;
+  visible: boolean;
+  onSave: (text: string, attachments: CommentAttachment[]) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(text);
+  const [images, setImages] = useState(attachments);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.setSelectionRange(text.length, text.length);
+  }, []);
+
   useEscapeDismiss(visible, onCancel, ESCAPE_PRIORITY.editor);
-  return <form className="feedback-inline-editor" onSubmit={(event) => { event.preventDefault(); if (value.trim() || images.length) onSave(value.trim(), images); }}><textarea ref={input} aria-label={label} value={value} maxLength={4000} rows={3} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />{!!images.length && <div className="feedback-attachments">{images.map((image) => <div key={image.id}><img src={image.url} alt={image.name} /><button type="button" aria-label={`Bỏ ảnh ${image.name}`} onClick={() => setImages((previous) => previous.filter((item) => item.id !== image.id))}><X size={11} /></button></div>)}</div>}<footer><button type="button" onClick={onCancel}>Hủy</button><button type="submit" disabled={!value.trim() && !images.length || value.trim() === text && images === attachments}>Lưu thay đổi</button></footer></form>;
+
+  return (
+    <form
+      className="feedback-inline-editor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (value.trim() || images.length) onSave(value.trim(), images);
+      }}
+    >
+      <textarea
+        ref={input}
+        aria-label={label}
+        value={value}
+        maxLength={4000}
+        rows={3}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }}
+      />
+      {!!images.length && (
+        <div className="feedback-attachments">
+          {images.map((image) => (
+            <div key={image.id}>
+              <img src={image.url} alt={image.name} />
+              <button
+                type="button"
+                aria-label={`Remove image ${image.name}`}
+                onClick={() => setImages((previous) => previous.filter((item) => item.id !== image.id))}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <footer>
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={(!value.trim() && !images.length) || (value.trim() === text && images === attachments)}
+        >
+          Save changes
+        </button>
+      </footer>
+    </form>
+  );
 }

@@ -33,5 +33,5 @@ export default function CanvasToolbar({ annotation, layerRef, children }: { anno
     window.addEventListener('scroll', schedule, true); window.addEventListener('resize', schedule);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); window.removeEventListener('scroll', schedule, true); window.removeEventListener('resize', schedule); };
   }, [layerRef, update]);
-  return createPortal(<div ref={toolbar} className="annotation-actions" role="toolbar" aria-label="Thao tác hình vẽ đã chọn" data-canvas-controls style={{ position: "fixed", left: position.left, top: position.top, transform: "none", visibility: position.visible ? "visible" : "hidden" }} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>{children}</div>, document.body);
+  return createPortal(<div ref={toolbar} className="annotation-actions" role="toolbar" aria-label="Selected markup actions" data-canvas-controls style={{ position: "fixed", left: position.left, top: position.top, transform: "none", visibility: position.visible ? "visible" : "hidden" }} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>{children}</div>, document.body);
 }

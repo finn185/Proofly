@@ -9,23 +9,23 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Trang chủ / Giới thiệu */}
+        {/* Landing Page */}
         <Route path="/" element={<LandingPage />} />
 
-        {/* Trang xác thực / Tài khoản */}
+        {/* Authentication */}
         <Route path="/login" element={<AuthPage mode="login" />} />
         <Route path="/register" element={<AuthPage mode="register" />} />
 
-        {/* Trang quản lý của người dùng / Dashboard */}
+        {/* User Dashboard */}
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/projects" element={<Navigate to="/dashboard" replace />} />
 
-        {/* Trang Review Client (cho khách qua token hoặc truy cập trực tiếp) */}
+        {/* Client Review Portal */}
         <Route path="/r/:token" element={<ReviewPage />} />
         <Route path="/review" element={<ReviewPage />} />
         <Route path="/project/:projectId" element={<ReviewPage />} />
 
-        {/* 404 Trang không tồn tại */}
+        {/* 404 Not Found */}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>

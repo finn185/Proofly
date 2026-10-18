@@ -83,7 +83,7 @@ export function CommentLayer({
     return () => observer.disconnect();
   }, []);
 
-  // Drag-to-select (Khoanh vùng) state
+  // Drag-to-select area state
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const [dragBox, setDragBox] = useState<DragBox | null>(null);
   const selectionBounds = useRef<DOMRect | null>(null);
@@ -170,7 +170,7 @@ export function CommentLayer({
     }
 
     if (finalBox && bounds && finalBox.w * bounds.width / 100 >= 6 && finalBox.h * bounds.height / 100 >= 6) {
-      // User dragged a Khoanh Vùng area!
+      // User dragged a selection box area!
       onPlace({
         x: Math.min(96, finalBox.x + finalBox.w),
         y: finalBox.y,
@@ -180,6 +180,7 @@ export function CommentLayer({
           w: finalBox.w,
           h: finalBox.h,
           kind: "rectangle",
+          color: "#087BFF",
         },
       });
       setDragBox(null);
@@ -393,7 +394,7 @@ export function CommentLayer({
 
   function resizeHandles(issue: Issue) {
     if (selectedId !== issue.id || !onMoveIssue || !issue.area) return null;
-    return (["nw", "ne", "sw", "se"] as const).map((corner) => <button key={corner} type="button" className={`figma-area-handle handle-${corner}`} style={{ pointerEvents: "auto" }} aria-label={`Đổi kích thước vùng góp ý ${issue.code} ${corner}`} onPointerDown={(event) => startItemDrag(event, issue, corner)} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+    return (["nw", "ne", "sw", "se"] as const).map((corner) => <button key={corner} type="button" className={`figma-area-handle handle-${corner}`} style={{ pointerEvents: "auto" }} aria-label={`Resize comment region ${issue.code} ${corner}`} onPointerDown={(event) => startItemDrag(event, issue, corner)} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
       event.preventDefault(); const rect = containerRef.current?.getBoundingClientRect(); if (!rect || !issue.anchor) return;
       const step = event.shiftKey ? 10 : 1;
@@ -406,14 +407,14 @@ export function CommentLayer({
     <div
       ref={containerRef}
       className={`comment-layer ${placing ? "is-placing" : ""} ${drawing ? "is-markup" : ""} ${selectedId ? "has-selection" : ""} ${!onMoveIssue ? "is-readonly" : ""}`}
-      aria-label="Vị trí góp ý"
+      aria-label="Comment pins and annotations"
       data-review-gesturing={activeDrag !== null || dragBox !== null ? "true" : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={cancelSelection}
     >
-      {/* Live Dragging Selection Box (Khoanh vùng đang kéo) */}
+      {/* Live Dragging Selection Box */}
       {dragBox && (
         <div
           className="figma-drag-selection-box"
@@ -444,7 +445,7 @@ export function CommentLayer({
       {issues.filter((issue) => issue.area?.kind === "arrow" || issue.area?.kind === "pen").map((issue) => {
         const area = activeDrag?.id === issue.id && activeDrag.area ? activeDrag.area : issue.area!;
         const points = area.points?.length ? area.points : [{ x: area.x, y: area.y }, { x: area.x + area.w, y: area.y + area.h }];
-        const color = area.color ?? "#8b5cf6";
+        const color = (area.color && area.color !== "#8b5cf6") ? area.color : "#087BFF";
         const path = points.map((point) => `${(point.x - area.x) / Math.max(.1, area.w) * 100},${(point.y - area.y) / Math.max(.1, area.h) * 100}`).join(" ");
         return <div key={`vector-${issue.id}`} className={`figma-linked-vector ${selectedId === issue.id ? "is-selected" : ""}`} style={{ position: "absolute", left: `${area.x}%`, top: `${area.y}%`, width: `${area.w}%`, height: `${area.h}%`, pointerEvents: "none" }}>
           {area.kind === "arrow" ? <FigmaVectorArrow start={points[0]} end={points[points.length - 1]} box={area} layerW={layerSize.width} layerH={layerSize.height} isSelected={selectedId === issue.id} color={color} canSelect onPointerDown={(event) => startItemDrag(event as PointerEvent<HTMLElement>, issue, "area")} onClick={(event) => { event.stopPropagation(); selectPin(issue.id); }} /> : <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="linked-pen-svg"><polyline points={path} fill="none" stroke={color} strokeWidth="2.5" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /><polyline points={path} fill="none" stroke="transparent" strokeWidth="18" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "stroke", cursor: onMoveIssue ? "grab" : "pointer" }} onPointerDown={(event) => startItemDrag(event as unknown as PointerEvent<HTMLElement>, issue, "area")} onClick={(event) => { event.stopPropagation(); selectPin(issue.id); }} /></svg>}
@@ -472,12 +473,12 @@ export function CommentLayer({
                 width: `${area.w}%`,
                 height: `${area.h}%`,
                 borderRadius: area.kind === "circle" ? "50%" : "10px",
-                borderColor: area.color,
+                borderColor: (area.color && area.color !== "#8b5cf6") ? area.color : "#087BFF",
                 pointerEvents: "none",
               }}
               onMouseEnter={() => onHover?.(issue.id)}
               onMouseLeave={() => onHover?.(null)}
-              title={`Góp ý ${issue.code}: ${issue.title} (Nhấn giữ & kéo viền để di chuyển)`}
+              title={`Feedback ${issue.code}: ${issue.title} (Drag border to move)`}
             >
               {/* 4 border hit strips: border is draggable, center is hollow */}
               <div
@@ -667,7 +668,7 @@ export function CommentComposer({
         overflowY: "auto",
         zIndex: 60,
       }}
-      aria-label="Tạo góp ý mới"
+      aria-label="Create new comment"
       onClick={(e) => e.stopPropagation()}
       onSubmit={(event) => {
         event.preventDefault();
@@ -700,24 +701,24 @@ export function CommentComposer({
           <div>
             <div className="flex items-center gap-1.5">
               <strong className="text-xs font-semibold text-zinc-900 block leading-tight">
-                Góp ý mới
+                New Comment
               </strong>
               {draft.area && (
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium border border-indigo-200 inline-flex items-center gap-1">
                   <Crop size={10} />
-                  Khu vực
+                  Area
                 </span>
               )}
             </div>
             <span className="text-[10px] text-zinc-400 block leading-tight">
-              {pagePath === "/" ? "Trang chủ" : pagePath === "/products" ? "Sản phẩm" : pagePath === "/about" ? "Giới thiệu" : pagePath}
+              {pagePath === "/" ? "Home" : pagePath === "/products" ? "Products" : pagePath === "/about" ? "About" : pagePath}
             </span>
           </div>
         </div>
         <button
           type="button"
-          aria-label="Đóng góp ý đang soạn"
-          title="Đóng và giữ bản nháp (Esc)"
+          aria-label="Close comment draft"
+          title="Close and keep draft (Esc)"
           onClick={onDismiss}
           className="size-6 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 grid place-items-center cursor-pointer transition-colors"
         >
@@ -727,17 +728,17 @@ export function CommentComposer({
 
       <textarea
         ref={input}
-        aria-label="Nội dung góp ý"
+        aria-label="Comment content"
         placeholder={
           draft.area
-            ? "Nhận xét về vùng bạn vừa khoanh... (nhấn @ để nhắc tên)"
-            : "Viết góp ý của bạn tại vị trí này... (nhấn @ để nhắc tên)"
+            ? "Leave feedback on this selected area... (type @ to mention)"
+            : "Leave your comment at this point... (type @ to mention)"
         }
         maxLength={2000}
         rows={3}
         value={draft.text}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full mt-2.5 p-2 text-xs text-zinc-800 placeholder:text-zinc-400 bg-zinc-50/70 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#0d99ff] focus:ring-2 focus:ring-[#0d99ff]/20 focus:bg-white resize-none transition-all"
+        className="w-full mt-2.5 p-2 text-xs text-zinc-800 placeholder:text-zinc-400 bg-zinc-50/70 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#087BFF] focus:ring-2 focus:ring-[#087BFF]/20 focus:bg-white resize-none transition-all"
         onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
             event.preventDefault();
@@ -757,15 +758,15 @@ export function CommentComposer({
             onClick={onCancel}
             className="px-2.5 py-1.5 text-zinc-500 hover:text-zinc-800 hover:bg-zinc-100 rounded-md font-medium cursor-pointer transition-colors"
           >
-            Hủy
+            Cancel
           </button>
           <button
             type="submit"
             disabled={!draft.text.trim()}
-            className="flex items-center gap-1 px-3 py-1.5 bg-[#0d99ff] hover:bg-[#0284c7] disabled:opacity-40 text-white rounded-md font-medium cursor-pointer shadow-sm transition-all disabled:cursor-not-allowed"
+            className="flex items-center gap-1 px-3 py-1.5 bg-[#087BFF] hover:bg-[#0055F4] disabled:opacity-40 text-white rounded-md font-medium cursor-pointer shadow-sm transition-all disabled:cursor-not-allowed"
           >
             <Send size={11} />
-            <span>Gửi góp ý</span>
+            <span>Post comment</span>
           </button>
         </div>
       </footer>
