@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import {
-  ArrowDown, ArrowRight, ArrowUpRight, Check, CheckCheck, CheckCircle2,
+  ArrowRight, ArrowUpRight, Check, CheckCheck, CheckCircle2,
   ChevronRight, Circle, Globe2, Link2, LockKeyhole, MessageSquare,
   MousePointer2, RotateCcw, ShoppingBag,
 } from "lucide-react";
