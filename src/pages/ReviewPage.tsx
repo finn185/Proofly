@@ -1,4 +1,6 @@
 import type { DocumentPoint } from "@/review/documentCoordinates";
+import { useNavigate } from "react-router-dom";
+import { createProject, updateProject } from "@/workspace/store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -57,8 +59,10 @@ const DEFAULT_PROJECT: ProjectData = {
   isCustom: false,
 };
 
-export default function ReviewPage() {
+export default function ReviewPage({ initialProject }: { initialProject?: ProjectData } = {}) {
+  const navigate = useNavigate();
   const [project, setProject] = useState<ProjectData>(() => {
+    if (initialProject) return initialProject;
     try { const saved = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null"); if (saved && typeof saved.id === "string" && typeof saved.name === "string" && typeof saved.websiteUrl === "string" && typeof saved.isCustom === "boolean" && ["http:", "https:"].includes(new URL(saved.websiteUrl).protocol)) return saved; } catch { /* Start with demo. */ }
     return DEFAULT_PROJECT;
   });
@@ -515,15 +519,9 @@ export default function ReviewPage() {
     recordAction({ label: "Changed viewport size", undo: () => { setViewportPreset(previousPreset); setCustomWidth(previousWidth); }, redo: () => { setViewportPreset(preset); if (width) setCustomWidth(width); } });
   }
 
-  function handleCreateProject(newProj: { name: string; websiteUrl: string; isCustom: boolean }) {
-    setSelectedIssueId(null); setCanvasIssueId(null); setCanvasSelection(null); setActivePanel(null); setCompare(null);
-    setProject({
-      id: newProj.isCustom ? `proj_${Date.now()}` : DEFAULT_PROJECT.id,
-      name: newProj.name,
-      websiteUrl: newProj.websiteUrl,
-      isCustom: newProj.isCustom,
-    });
-    setRoute("/");
+  function handleCreateProject(newProj: { name: string; websiteUrl: string; isCustom: boolean; slug: string }) {
+    const created = createProject(newProj);
+    navigate(`/projects/${created.id}/created`);
   }
 
   function handleUrlChange(newUrl: string) {
@@ -534,6 +532,14 @@ export default function ReviewPage() {
     let parsedUrl: URL;
     try { parsedUrl = new URL(normalized); if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password || parsedUrl.port) throw new Error("protocol"); } catch { notify("Please enter a valid public HTTPS website URL without credentials or custom ports.", true); return; }
     const isCustom = !["studio-shoes.com", "www.studio-shoes.com"].includes(parsedUrl.hostname);
+    if (initialProject) {
+      try {
+        updateProject(project.id, { websiteUrl: parsedUrl.href, isCustom, status: "PROBING", checkMessage: "", checkedAt: undefined });
+        setProject(previous => ({ ...previous, websiteUrl: parsedUrl.href, isCustom }));
+        setRoute("/");
+      } catch { notify("Could not save website URL.", true); }
+      return;
+    }
     let derivedName = project.name;
     try {
       const parsed = new URL(normalized);
@@ -554,6 +560,7 @@ export default function ReviewPage() {
   }
 
   function handleResetToDemo() {
+    if (initialProject) { navigate("/review"); return; }
     clearHistory();
     setProject(DEFAULT_PROJECT);
     setSelectedIssueId(null); setCanvasIssueId(null); setCanvasSelection(null); setActivePanel(null); setCompare(null);
