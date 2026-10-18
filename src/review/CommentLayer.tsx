@@ -1,0 +1,775 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
+import { Send, X, CornerDownLeft, Crop } from "lucide-react";
+import { FigmaPin, FigmaDraftPin } from "./FigmaPin";
+import { PARTICIPANTS } from "./mockData";
+import type { Issue, IssueArea } from "./types";
+import { resizeIssueArea, type Corner } from "./geometry";
+import { IssueQuickActions } from "./IssueActions";
+import { FigmaVectorArrow } from "./AnnotationLayer";
+import { useDocumentHeight, useLegacyDocumentHeight, projectPoint, projectArea, type DocumentPoint } from "./documentCoordinates";
+import { useReviewSurfaceScale } from "./ReviewSurface";
+
+type ItemDragMode = "pin" | "area" | Corner;
+
+export type CommentDraft = {
+  documentHeight?: number;
+  annotationId?: string;
+  x: number;
+  y: number;
+  text: string;
+  viewportWidth: number;
+  area?: IssueArea;
+};
+
+type DragBox = { x: number; y: number; w: number; h: number };
+
+export function CommentLayer({
+  placing,
+  drawing = false,
+  issues: storedIssues,
+  selectedId,
+  hoveredId,
+  draft: storedDraft,
+  onPlace: savePlace,
+  onSelect,
+  onOpenIssue,
+  onHover,
+  onMoveIssue: saveMoveIssue,
+  onDeleteIssue,
+  onEditIssue,
+  onResolveIssue,
+  pagePath,
+  onDraftChange,
+  onDraftCancel,
+  onDraftDismiss,
+  onDraftSubmit,
+}: {
+  placing: boolean;
+  drawing?: boolean;
+  issues: Issue[];
+  selectedId: string | null;
+  hoveredId?: string | null;
+  draft?: CommentDraft;
+  onPlace: (point: DocumentPoint & { area?: IssueArea }) => void;
+  onSelect: (id: string | null) => void;
+  onOpenIssue: (id: string) => void;
+  onHover?: (id: string | null) => void;
+  onMoveIssue?: (issueId: string, point: DocumentPoint, area?: IssueArea) => void;
+  onDeleteIssue?: (id: string) => void;
+  onEditIssue?: (id: string) => void;
+  onResolveIssue?: (id: string, done: boolean) => void;
+  pagePath?: string;
+  onDraftChange?: (text: string) => void;
+  onDraftCancel?: () => void;
+  onDraftDismiss?: () => void;
+  onDraftSubmit?: () => void;
+}) {
+  const documentHeight = useDocumentHeight();
+  const legacyHeight = useLegacyDocumentHeight();
+  const issues = storedIssues.map(issue => ({ ...issue, anchor: issue.anchor ? projectPoint({ ...issue.anchor, documentHeight: issue.anchor.documentHeight ?? legacyHeight }, documentHeight) : undefined, area: issue.area ? projectArea(issue.area, issue.anchor?.documentHeight ?? legacyHeight, documentHeight) : undefined }));
+  const draft = storedDraft ? { ...projectPoint({ ...storedDraft, documentHeight: storedDraft.documentHeight ?? legacyHeight }, documentHeight), area: storedDraft.area ? projectArea(storedDraft.area, storedDraft.documentHeight ?? legacyHeight, documentHeight) : undefined } : undefined;
+  const onPlace = (point: DocumentPoint & { area?: IssueArea }) => savePlace({ ...point, documentHeight });
+  const moveIssue = useCallback((id: string, point: DocumentPoint, area?: IssueArea) => saveMoveIssue?.(id, { ...point, documentHeight }, area), [saveMoveIssue, documentHeight]);
+  const onMoveIssue = saveMoveIssue ? moveIssue : undefined;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const displayScale = useReviewSurfaceScale();
+  const [layerSize, setLayerSize] = useState({ width: 1000, height: 700 });
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const observer = new ResizeObserver(([entry]) => setLayerSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  // Drag-to-select (Khoanh vùng) state
+  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const [dragBox, setDragBox] = useState<DragBox | null>(null);
+  const selectionBounds = useRef<DOMRect | null>(null);
+  const selectionBox = useRef<DragBox | null>(null);
+  const selectionFrame = useRef<number | null>(null);
+  const selectionPointer = useRef<number | null>(null);
+
+  function cancelSelection() {
+    if (selectionFrame.current !== null) cancelAnimationFrame(selectionFrame.current);
+    selectionFrame.current = null;
+    selectionBox.current = null;
+    selectionBounds.current = null;
+    dragOrigin.current = null;
+    const pointer = selectionPointer.current;
+    selectionPointer.current = null;
+    if (pointer !== null && containerRef.current?.hasPointerCapture(pointer)) containerRef.current.releasePointerCapture(pointer);
+    setDragBox(null);
+  }
+
+  function getPercentCoords(event: PointerEvent<HTMLDivElement>) {
+    const rect = selectionBounds.current ?? containerRef.current!.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100)),
+      y: Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100)),
+    };
+  }
+
+  function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (!placing || event.button !== 0) return;
+    if (event.target !== event.currentTarget) return;
+
+    selectionBounds.current = containerRef.current!.getBoundingClientRect();
+    selectionPointer.current = event.pointerId;
+    const coords = getPercentCoords(event);
+    dragOrigin.current = coords;
+    selectionBox.current = null;
+    setDragBox(null);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (!dragOrigin.current) return;
+    const current = getPercentCoords(event);
+    const bounds = selectionBounds.current;
+
+    let w = Math.abs(current.x - dragOrigin.current.x);
+    let h = Math.abs(current.y - dragOrigin.current.y);
+
+    if (event.shiftKey && bounds && bounds.width > 0 && bounds.height > 0) {
+      // Constrain to 1:1 square in pixel space when holding Shift
+      const dxPx = (w / 100) * bounds.width;
+      const dyPx = (h / 100) * bounds.height;
+      const sizePx = Math.max(dxPx, dyPx);
+      w = (sizePx / bounds.width) * 100;
+      h = (sizePx / bounds.height) * 100;
+    }
+
+    const minX = current.x < dragOrigin.current.x ? Math.max(0, dragOrigin.current.x - w) : dragOrigin.current.x;
+    const minY = current.y < dragOrigin.current.y ? Math.max(0, dragOrigin.current.y - h) : dragOrigin.current.y;
+
+    if (bounds && (w * bounds.width / 100 > 6 || h * bounds.height / 100 > 6)) {
+      selectionBox.current = { x: minX, y: minY, w: Math.min(w, 100 - minX), h: Math.min(h, 100 - minY) };
+    } else {
+      selectionBox.current = null;
+    }
+    if (selectionFrame.current === null) {
+      selectionFrame.current = requestAnimationFrame(() => {
+        selectionFrame.current = null;
+        setDragBox(selectionBox.current);
+      });
+    }
+  }
+
+  function handlePointerUp(event: PointerEvent<HTMLDivElement>) {
+    if (!dragOrigin.current) return;
+    const origin = dragOrigin.current;
+    handlePointerMove(event);
+    const finalBox = selectionBox.current;
+    const bounds = selectionBounds.current;
+    cancelSelection();
+
+    if (containerRef.current?.hasPointerCapture(event.pointerId)) {
+      containerRef.current.releasePointerCapture(event.pointerId);
+    }
+
+    if (finalBox && bounds && finalBox.w * bounds.width / 100 >= 6 && finalBox.h * bounds.height / 100 >= 6) {
+      // User dragged a Khoanh Vùng area!
+      onPlace({
+        x: Math.min(96, finalBox.x + finalBox.w),
+        y: finalBox.y,
+        area: {
+          x: finalBox.x,
+          y: finalBox.y,
+          w: finalBox.w,
+          h: finalBox.h,
+          kind: "rectangle",
+        },
+      });
+      setDragBox(null);
+    } else {
+      // Single click -> drop pin at point
+      onPlace({
+        x: Math.max(2, Math.min(98, origin.x)),
+        y: Math.max(0, Math.min(100, origin.y)),
+      });
+      setDragBox(null);
+    }
+  }
+
+  // Transient drag updates stay local; commit to App only after pointerup.
+  const [activeDrag, setActiveDrag] = useState<{
+    id: string;
+    type: ItemDragMode;
+    anchorX: number;
+    anchorY: number;
+    area?: IssueArea;
+  } | null>(null);
+
+  const dragRaf = useRef<number | null>(null);
+  const itemDragCleanup = useRef<(() => void) | null>(null);
+  const suppressClick = useRef<string | null>(null);
+  const draggedIssueId = useRef<string | null>(null);
+  const pendingCoords = useRef<{
+    id: string;
+    anchorX: number;
+    anchorY: number;
+    area?: IssueArea;
+  } | null>(null);
+
+  useEffect(() => () => {
+    itemDragCleanup.current?.();
+    if (dragRaf.current !== null) cancelAnimationFrame(dragRaf.current);
+    if (selectionFrame.current !== null) cancelAnimationFrame(selectionFrame.current);
+  }, []);
+
+  useEffect(() => {
+    function abortItemDrag() {
+      cancelSelection();
+      itemDragCleanup.current?.();
+      pendingCoords.current = null;
+      setActiveDrag(null);
+    }
+    abortItemDrag();
+    window.addEventListener("blur", abortItemDrag);
+    return () => { window.removeEventListener("blur", abortItemDrag); itemDragCleanup.current?.(); };
+  }, [pagePath, displayScale]);
+
+  useEscapeDismiss(true, () => {
+    if (!dragOrigin.current && !itemDragCleanup.current) return false;
+    suppressClick.current = draggedIssueId.current;
+    cancelSelection();
+    itemDragCleanup.current?.();
+    pendingCoords.current = null;
+    setActiveDrag(null);
+  }, ESCAPE_PRIORITY.gesture);
+
+  useEffect(() => { if (!placing) cancelSelection(); }, [placing]);
+
+  const selectPin = useCallback((id: string) => {
+    if (suppressClick.current === id) {
+      suppressClick.current = null;
+      return;
+    }
+    onSelect(id);
+  }, [onSelect]);
+
+  const startItemDrag = useCallback((
+    e: PointerEvent<HTMLElement>,
+    issue: Issue,
+    type: ItemDragMode
+  ) => {
+    if (e.button !== 0 || !onMoveIssue) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    itemDragCleanup.current?.();
+    suppressClick.current = null;
+    draggedIssueId.current = issue.id;
+
+    const targetElement = e.currentTarget as HTMLElement | null;
+    const pointerId = e.pointerId;
+    try {
+      targetElement?.setPointerCapture?.(pointerId);
+    } catch {
+      // ignore
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialAnchor = { x: issue.anchor?.x ?? 0, y: issue.anchor?.y ?? 0 };
+    const initialArea = issue.area ? { ...issue.area } : undefined;
+    const rectWidth = rect.width;
+    const rectHeight = rect.height;
+
+    let hasMoved = false;
+
+    // Set initial drag state
+    setActiveDrag({
+      id: issue.id,
+      type,
+      anchorX: initialAnchor.x,
+      anchorY: initialAnchor.y,
+      area: initialArea,
+    });
+
+    function onPointerMove(moveEvent: globalThis.PointerEvent) {
+      if (moveEvent.pointerId !== e.pointerId) return;
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+
+      if (!hasMoved && Math.hypot(dx, dy) >= 2) {
+        hasMoved = true;
+      }
+
+      if (!hasMoved) return;
+
+      const dxPct = (dx / rectWidth) * 100;
+      const dyPct = (dy / rectHeight) * 100;
+
+      let newAnchorX = Math.max(1, Math.min(99, (initialAnchor.x + dxPct)));
+      let newAnchorY = Math.max(0, Math.min(100, (initialAnchor.y + dyPct)));
+
+      let newArea: IssueArea | undefined = undefined;
+      if (initialArea && type !== "pin" && type !== "area") {
+        const resized = resizeIssueArea(initialArea, initialAnchor, type, dxPct, dyPct, rectWidth, rectHeight, moveEvent.shiftKey);
+        newArea = resized.area; newAnchorX = resized.anchor.x; newAnchorY = resized.anchor.y;
+      } else if (initialArea) {
+        const newAreaX = Math.max(0, Math.min(100 - initialArea.w, (initialArea.x + dxPct)));
+        const newAreaY = Math.max(0, Math.min(100 - initialArea.h, (initialArea.y + dyPct)));
+        newArea = { ...initialArea, x: newAreaX, y: newAreaY, points: initialArea.points?.map((point) => ({ x: point.x + newAreaX - initialArea.x, y: point.y + newAreaY - initialArea.y })) };
+        newAnchorX = Math.max(1, Math.min(99, initialAnchor.x + newAreaX - initialArea.x));
+        newAnchorY = Math.max(0, Math.min(100, initialAnchor.y + newAreaY - initialArea.y));
+      }
+
+      pendingCoords.current = {
+        id: issue.id,
+        anchorX: newAnchorX,
+        anchorY: newAnchorY,
+        area: newArea,
+      };
+
+      if (dragRaf.current === null) {
+        dragRaf.current = requestAnimationFrame(() => {
+          dragRaf.current = null;
+          if (pendingCoords.current) {
+            setActiveDrag({
+              id: pendingCoords.current.id,
+              type,
+              anchorX: pendingCoords.current.anchorX,
+              anchorY: pendingCoords.current.anchorY,
+              area: pendingCoords.current.area,
+            });
+          }
+        });
+      }
+    }
+
+    function cleanup() {
+      try {
+        if (targetElement?.hasPointerCapture?.(pointerId)) {
+          targetElement.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      if (dragRaf.current !== null) {
+        cancelAnimationFrame(dragRaf.current);
+        dragRaf.current = null;
+      }
+      itemDragCleanup.current = null;
+    }
+
+    function onPointerUp(event: globalThis.PointerEvent) {
+      if (event.pointerId !== e.pointerId) return;
+      if (event.type !== "pointercancel") onPointerMove(event);
+      cleanup();
+
+      const final = pendingCoords.current;
+      pendingCoords.current = null;
+      setActiveDrag(null);
+
+      if (hasMoved) suppressClick.current = issue.id;
+      if (event.type !== "pointercancel" && hasMoved && final) {
+        onMoveIssue?.(
+          final.id,
+          { x: final.anchorX, y: final.anchorY },
+          final.area
+        );
+      }
+    }
+
+    window.addEventListener("pointermove", onPointerMove, { passive: false });
+    window.addEventListener("pointerup", onPointerUp, { passive: false });
+    window.addEventListener("pointercancel", onPointerUp, { passive: false });
+    itemDragCleanup.current = cleanup;
+  }, [onMoveIssue]);
+
+  function quickActions(issue: Issue) {
+    if (!onMoveIssue) return null;
+    return <IssueQuickActions issue={issue} onEdit={() => onEditIssue?.(issue.id)} onDelete={() => onDeleteIssue?.(issue.id)} onResolve={() => onResolveIssue?.(issue.id, issue.status !== "done")} />;
+  }
+
+  function resizeHandles(issue: Issue) {
+    if (selectedId !== issue.id || !onMoveIssue || !issue.area) return null;
+    return (["nw", "ne", "sw", "se"] as const).map((corner) => <button key={corner} type="button" className={`figma-area-handle handle-${corner}`} style={{ pointerEvents: "auto" }} aria-label={`Đổi kích thước vùng góp ý ${issue.code} ${corner}`} onPointerDown={(event) => startItemDrag(event, issue, corner)} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault(); const rect = containerRef.current?.getBoundingClientRect(); if (!rect || !issue.anchor) return;
+      const step = event.shiftKey ? 10 : 1;
+      const result = resizeIssueArea(issue.area!, issue.anchor, corner, (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) * displayScale / rect.width * 100, (event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0) * displayScale / rect.height * 100, rect.width / displayScale, rect.height / displayScale);
+      onMoveIssue?.(issue.id, result.anchor, result.area);
+    }} />);
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className={`comment-layer ${placing ? "is-placing" : ""} ${drawing ? "is-markup" : ""} ${selectedId ? "has-selection" : ""} ${!onMoveIssue ? "is-readonly" : ""}`}
+      aria-label="Vị trí góp ý"
+      data-review-gesturing={activeDrag !== null || dragBox !== null ? "true" : undefined}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={cancelSelection}
+    >
+      {/* Live Dragging Selection Box (Khoanh vùng đang kéo) */}
+      {dragBox && (
+        <div
+          className="figma-drag-selection-box"
+          style={{
+            left: `${dragBox.x}%`,
+            top: `${dragBox.y}%`,
+            width: `${dragBox.w}%`,
+            height: `${dragBox.h}%`,
+          }}
+        />
+      )}
+
+      {/* Draft Area Box if current comment has an area (never over arrows or pen strokes) */}
+      {draft?.area && draft.area.kind !== "arrow" && draft.area.kind !== "pen" && (
+        <div
+          className="figma-draft-area"
+          style={{
+            left: `${draft.area.x}%`,
+            top: `${draft.area.y}%`,
+            width: `${draft.area.w}%`,
+            height: `${draft.area.h}%`,
+            borderRadius: draft.area.kind === "circle" ? "50%" : "10px",
+          }}
+        />
+      )}
+
+      {/* Linked Areas for Existing Issues (never over arrows or pen strokes) */}
+      {issues.filter((issue) => issue.area?.kind === "arrow" || issue.area?.kind === "pen").map((issue) => {
+        const area = activeDrag?.id === issue.id && activeDrag.area ? activeDrag.area : issue.area!;
+        const points = area.points?.length ? area.points : [{ x: area.x, y: area.y }, { x: area.x + area.w, y: area.y + area.h }];
+        const color = area.color ?? "#8b5cf6";
+        const path = points.map((point) => `${(point.x - area.x) / Math.max(.1, area.w) * 100},${(point.y - area.y) / Math.max(.1, area.h) * 100}`).join(" ");
+        return <div key={`vector-${issue.id}`} className={`figma-linked-vector ${selectedId === issue.id ? "is-selected" : ""}`} style={{ position: "absolute", left: `${area.x}%`, top: `${area.y}%`, width: `${area.w}%`, height: `${area.h}%`, pointerEvents: "none" }}>
+          {area.kind === "arrow" ? <FigmaVectorArrow start={points[0]} end={points[points.length - 1]} box={area} layerW={layerSize.width} layerH={layerSize.height} isSelected={selectedId === issue.id} color={color} canSelect onPointerDown={(event) => startItemDrag(event as PointerEvent<HTMLElement>, issue, "area")} onClick={(event) => { event.stopPropagation(); selectPin(issue.id); }} /> : <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="linked-pen-svg"><polyline points={path} fill="none" stroke={color} strokeWidth="2.5" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" /><polyline points={path} fill="none" stroke="transparent" strokeWidth="18" vectorEffect="non-scaling-stroke" style={{ pointerEvents: "stroke", cursor: onMoveIssue ? "grab" : "pointer" }} onPointerDown={(event) => startItemDrag(event as unknown as PointerEvent<HTMLElement>, issue, "area")} onClick={(event) => { event.stopPropagation(); selectPin(issue.id); }} /></svg>}
+          {resizeHandles(issue)}
+        </div>;
+      })}
+      {issues
+        .filter((issue) => issue.area && issue.area.kind !== "arrow" && issue.area.kind !== "pen")
+        .map((issue) => {
+          const isSelected = selectedId === issue.id;
+          const isHovered = hoveredId === issue.id;
+          const isAreaDragged = activeDrag?.id === issue.id && activeDrag.area;
+          const area = isAreaDragged ? activeDrag.area! : issue.area!;
+
+          return (
+            <div
+              key={`area-${issue.id}`}
+              id={`figma-area-${issue.id}`}
+              className={`figma-linked-area ${isSelected ? "is-selected" : ""} ${
+                isHovered ? "is-hovered" : ""
+              } ${isAreaDragged ? "is-dragging" : ""}`}
+              style={{
+                left: `${area.x}%`,
+                top: `${area.y}%`,
+                width: `${area.w}%`,
+                height: `${area.h}%`,
+                borderRadius: area.kind === "circle" ? "50%" : "10px",
+                borderColor: area.color,
+                pointerEvents: "none",
+              }}
+              onMouseEnter={() => onHover?.(issue.id)}
+              onMouseLeave={() => onHover?.(null)}
+              title={`Góp ý ${issue.code}: ${issue.title} (Nhấn giữ & kéo viền để di chuyển)`}
+            >
+              {/* 4 border hit strips: border is draggable, center is hollow */}
+              <div
+                className="figma-area-edge-hit"
+                style={{ position: "absolute", top: -8, left: -8, right: -8, height: 16, cursor: "grab", pointerEvents: "auto" }}
+                onPointerDown={(e) => startItemDrag(e, issue, "area")}
+                onClick={() => selectPin(issue.id)}
+              />
+              <div
+                className="figma-area-edge-hit"
+                style={{ position: "absolute", bottom: -8, left: -8, right: -8, height: 16, cursor: "grab", pointerEvents: "auto" }}
+                onPointerDown={(e) => startItemDrag(e, issue, "area")}
+                onClick={() => selectPin(issue.id)}
+              />
+              <div
+                className="figma-area-edge-hit"
+                style={{ position: "absolute", top: -8, bottom: -8, left: -8, width: 16, cursor: "grab", pointerEvents: "auto" }}
+                onPointerDown={(e) => startItemDrag(e, issue, "area")}
+                onClick={() => selectPin(issue.id)}
+              />
+              <div
+                className="figma-area-edge-hit"
+                style={{ position: "absolute", top: -8, bottom: -8, right: -8, width: 16, cursor: "grab", pointerEvents: "auto" }}
+                onPointerDown={(e) => startItemDrag(e, issue, "area")}
+                onClick={() => selectPin(issue.id)}
+              />
+
+              {(isSelected || isHovered) && (
+                <span
+                  className={`figma-linked-area-tag ${area.y < 3.5 ? "tag-below" : ""}`}
+                  style={{ pointerEvents: "auto", cursor: "grab" }}
+                  onPointerDown={(e) => startItemDrag(e, issue, "area")}
+                  onClick={() => selectPin(issue.id)}
+                >
+                  <span className="font-bold">{issue.code}</span>
+                  <span className="truncate max-w-[120px]">{issue.title}</span>
+                  {isSelected && quickActions(issue)}
+                </span>
+              )}
+              {resizeHandles(issue)}
+            </div>
+          );
+        })}
+
+      {/* Draft Pin & its Floating Popover Composer */}
+      {draft && (
+        <>
+          <FigmaDraftPin x={draft.x} y={draft.y} />
+          {pagePath && onDraftChange && onDraftCancel && onDraftDismiss && onDraftSubmit && (
+            <CommentComposer
+              draft={draft}
+              layerRef={containerRef}
+              pagePath={pagePath}
+              onChange={onDraftChange}
+              onCancel={onDraftCancel}
+              onDismiss={onDraftDismiss}
+              onSubmit={onDraftSubmit}
+            />
+          )}
+        </>
+      )}
+
+      {/* Existing Anchored Issue Pins */}
+      {issues
+        .filter((issue) => issue.anchor)
+        .map((issue) => {
+          const isPinDragged = activeDrag?.id === issue.id;
+          const anchor = isPinDragged
+            ? { x: activeDrag.anchorX, y: activeDrag.anchorY, viewportWidth: issue.anchor?.viewportWidth ?? 1440 }
+            : issue.anchor;
+
+          return (
+              <CommentPin
+              key={issue.id}
+              issue={isPinDragged ? { ...issue, anchor } : issue}
+              isSelected={selectedId === issue.id}
+              isDragging={isPinDragged}
+              onHover={onHover}
+              onStartDrag={startItemDrag}
+              onSelect={selectPin}
+              onOpenIssue={onOpenIssue}
+              actions={selectedId === issue.id && (!issue.area || issue.area.kind === "arrow" || issue.area.kind === "pen") ? quickActions(issue) : undefined}
+            />
+          );
+        })}
+    </div>
+  );
+}
+
+const CommentPin = memo(function CommentPin({ issue, isSelected, isDragging, onHover, onStartDrag, onSelect, onOpenIssue, actions }: {
+  issue: Issue;
+  isSelected: boolean;
+  isDragging: boolean;
+  onHover?: (id: string | null) => void;
+  onStartDrag: (event: PointerEvent<HTMLElement>, issue: Issue, type: ItemDragMode) => void;
+  onSelect: (id: string) => void;
+  onOpenIssue: (id: string) => void;
+  actions?: React.ReactNode;
+}) {
+  return <FigmaPin issue={issue} isSelected={isSelected} isDragging={isDragging} onHover={onHover} actions={actions} onOpen={() => onOpenIssue(issue.id)}
+    onPointerDown={(event) => onStartDrag(event, issue, "pin")}
+    onClick={(event) => { event.stopPropagation(); onSelect(issue.id); }} />;
+});
+
+export function CommentComposer({
+  draft,
+  layerRef,
+  pagePath,
+  onChange,
+  onCancel,
+  onDismiss,
+  onSubmit,
+}: {
+  draft: CommentDraft;
+  layerRef: RefObject<HTMLDivElement>;
+  pagePath: string;
+  onChange: (text: string) => void;
+  onCancel: () => void;
+  onDismiss: () => void;
+  onSubmit: () => void;
+}) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const lan = PARTICIPANTS.find((p) => p.name === "Lan");
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+  useEscapeDismiss(true, onDismiss, ESCAPE_PRIORITY.composer);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 760px)");
+    const update = () => setCompact(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  const isRightSide = draft.x > 56;
+  const isBottomSide = draft.y > 62;
+  const isTopSide = draft.y < 12;
+
+  const [position, setPosition] = useState({ left: 12, top: 100, width: 340, maxHeight: window.innerHeight - 180 });
+  const form = useRef<HTMLFormElement>(null);
+  const updatePosition = useCallback(() => {
+    const bounds = layerRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const canvas = layerRef.current?.closest('[data-demo-scroll]')?.getBoundingClientRect();
+    const width = Math.min(340, window.innerWidth - 24, canvas ? canvas.width - 24 : 340);
+    const maxHeight = Math.max(80, window.innerHeight - (compact ? 120 + Math.max(80, canvas?.top ?? 80) + 12 : 92));
+    const height = Math.min(form.current?.offsetHeight ?? 210, maxHeight);
+    const x = bounds.left + draft.x / 100 * bounds.width;
+    const y = bounds.top + draft.y / 100 * bounds.height;
+    const left = compact ? 12 : Math.max((canvas?.left ?? 0) + 12, Math.min((canvas?.right ?? window.innerWidth) - width - 12, isRightSide ? x - width - 18 : x + 48));
+    const top = compact ? Math.max((canvas?.top ?? 80) + 12, window.innerHeight - height - 120) : Math.max(80, Math.min(window.innerHeight - height - 12, isBottomSide ? y - height + 32 : y - 34));
+    setPosition((previous) => previous.left === left && previous.top === top && previous.width === width && previous.maxHeight === maxHeight ? previous : { left, top, width, maxHeight });
+  }, [layerRef, draft.x, draft.y, compact, isRightSide, isBottomSide]);
+  // Panel changes alter the screen transform without changing logical document size.
+  useLayoutEffect(updatePosition, [updatePosition]);
+  useEffect(() => {
+    let frame = 0;
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(updatePosition); };
+    const observer = new ResizeObserver(schedule);
+    if (form.current) observer.observe(form.current);
+    if (layerRef.current) { observer.observe(layerRef.current); const canvas = layerRef.current.closest('[data-demo-scroll]'); if (canvas) observer.observe(canvas); }
+    window.addEventListener('scroll', schedule, true); window.addEventListener('resize', schedule);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); window.removeEventListener('scroll', schedule, true); window.removeEventListener('resize', schedule); };
+  }, [layerRef, updatePosition]);
+
+  const isSubmitting = useRef(false);
+
+  function handleFormSubmit() {
+    if (isSubmitting.current || !draft.text.trim()) return;
+    isSubmitting.current = true;
+    onSubmit();
+  }
+
+  const composer = (
+    <form
+      ref={form}
+      className="figma-composer-floating"
+      style={{
+        position: "fixed",
+        left: position.left,
+        top: position.top,
+        width: position.width,
+        maxHeight: position.maxHeight,
+        overflowY: "auto",
+        zIndex: 60,
+      }}
+      aria-label="Tạo góp ý mới"
+      onClick={(e) => e.stopPropagation()}
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        handleFormSubmit();
+      }}
+    >
+      {/* Callout Arrow pointing back to the Pin */}
+      <div
+        className={`figma-composer-arrow ${isRightSide ? "is-right" : "is-left"}`}
+        style={{
+          top: isBottomSide ? "calc(100% - 32px)" : isTopSide ? "16px" : "24px",
+        }}
+        aria-hidden="true"
+      />
+
+      <header className="flex items-center justify-between pb-2 border-b border-zinc-100">
+        <div className="flex items-center gap-2">
+          {lan?.avatar ? (
+            <img
+              src={lan.avatar}
+              alt="Lan"
+              className="size-6 rounded-full object-cover ring-1 ring-zinc-200"
+            />
+          ) : (
+            <span className="size-6 rounded-full bg-indigo-600 text-white font-bold text-[10px] grid place-items-center">
+              L
+            </span>
+          )}
+          <div>
+            <div className="flex items-center gap-1.5">
+              <strong className="text-xs font-semibold text-zinc-900 block leading-tight">
+                Góp ý mới
+              </strong>
+              {draft.area && (
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium border border-indigo-200 inline-flex items-center gap-1">
+                  <Crop size={10} />
+                  Khu vực
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] text-zinc-400 block leading-tight">
+              {pagePath === "/" ? "Trang chủ" : pagePath === "/products" ? "Sản phẩm" : pagePath === "/about" ? "Giới thiệu" : pagePath}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Đóng góp ý đang soạn"
+          title="Đóng và giữ bản nháp (Esc)"
+          onClick={onDismiss}
+          className="size-6 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 grid place-items-center cursor-pointer transition-colors"
+        >
+          <X size={15} />
+        </button>
+      </header>
+
+      <textarea
+        ref={input}
+        aria-label="Nội dung góp ý"
+        placeholder={
+          draft.area
+            ? "Nhận xét về vùng bạn vừa khoanh... (nhấn @ để nhắc tên)"
+            : "Viết góp ý của bạn tại vị trí này... (nhấn @ để nhắc tên)"
+        }
+        maxLength={2000}
+        rows={3}
+        value={draft.text}
+        onChange={(event) => onChange(event.target.value)}
+        className="w-full mt-2.5 p-2 text-xs text-zinc-800 placeholder:text-zinc-400 bg-zinc-50/70 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#0d99ff] focus:ring-2 focus:ring-[#0d99ff]/20 focus:bg-white resize-none transition-all"
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            handleFormSubmit();
+          }
+        }}
+      />
+
+      <footer className="flex items-center justify-between mt-2.5 pt-1.5 border-t border-zinc-100 text-[10px]">
+        <span className="text-zinc-400 flex items-center gap-1 font-mono">
+          <CornerDownLeft size={11} /> ⌘/Ctrl + Enter
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-2.5 py-1.5 text-zinc-500 hover:text-zinc-800 hover:bg-zinc-100 rounded-md font-medium cursor-pointer transition-colors"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={!draft.text.trim()}
+            className="flex items-center gap-1 px-3 py-1.5 bg-[#0d99ff] hover:bg-[#0284c7] disabled:opacity-40 text-white rounded-md font-medium cursor-pointer shadow-sm transition-all disabled:cursor-not-allowed"
+          >
+            <Send size={11} />
+            <span>Gửi góp ý</span>
+          </button>
+        </div>
+      </footer>
+    </form>
+  );
+  return createPortal(composer, document.body);
+}

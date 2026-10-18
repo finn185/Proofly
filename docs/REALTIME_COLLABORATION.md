@@ -1,31 +1,18 @@
 # Proofly — Cộng tác trực tiếp và giao diện review gọn
 
+> **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
+
 [← README](../README.md) · [Full Portal](REVIEW_PORTAL_FULL_SPEC.md) · [Versions](VERSIONING.md)
 
 > Thiết kế ngày 17/10/2026, chưa triển khai. Cộng tác trực tiếp là P1 ưu tiên kế tiếp sau core/version, trước Assets. Mục tiêu là nhiều người review cùng lúc với cảm giác cùng làm trên một canvas; không tuyên bố parity với mọi tính năng của Figma. Các quyết định layout dưới đây thay thế full rail 10 tab trước đây.
 
-## 1. Bố cục được chốt
+## 1. Layout hiện hành
 
-**Sáu tab dọc:** Tools / Feedback / Changes / Versions / Pages / Activity. P0 có bốn tab đầu; Pages/Activity P1. Team chuyển lên avatar stack ở header. Không có tab Properties, Assets hoặc Compare.
+Rail Feedback / Versions / Pages thu gọn. Footer chứa Version/Compare và toolbar Select/Comment/Markup/Edit Text. Người tham gia qua avatars ở header; không có presence text ở footer. Chi tiết tại [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md).
 
-- **Tools:** chọn/vẽ/sửa chữ/đo; chọn Style mở popover Properties bên cạnh phần tử, có “Chi tiết” khi cần. Giữ chức năng style, bỏ tab riêng. Popover tránh che caret/selection và có thể kéo/đổi cạnh.
-- **Feedback:** vấn đề và hội thoại; badge số chưa đọc được server tính trong scope, không tự tăng bằng presence events.
-- **Changes:** draft và đề xuất trước/sau; chấm nhỏ báo draft chưa gửi, badge không nhập nhằng với feedback chưa đọc.
-- **Versions:** V1/V2/V3, notes và lịch sử; header selector đổi version nhanh.
-- **Pages:** chuyển trang; route hiện tại luôn có trên header ngay cả khi tab chưa triển khai.
-- **Activity:** các sự kiện đã lưu; cursor/hover không làm ngập timeline.
-- **Compare trên header:** nút Compare ▾ có “Before / After” cho proposal được chọn và “V1 / V2” cho phiên bản. Chọn cặp trong popover rồi mở vùng so sánh theo yêu cầu, Close quay về canvas. Không tạo tab riêng, không tự mở đồng thời nhiều panel. Evidence nâng cao vẫn chỉ bật khi có dữ liệu.
-- **Assets hoãn:** không có tab hoặc nút giả trong UI hiện tại. Replace image/library/reference upload là backlog; ảnh đính kèm/video evidence trong feedback là khả năng độc lập, không đòi một asset library đầy đủ.
-- **Người tham gia:** header hiển thị tối đa 4 avatar + “+N”, số online và Share. Bấm mở popover “People” gồm ai đang ở trang/version nào, Follow và quyền nếu actor có quyền quản lý. Invite/roles nằm tại đây, không có Team tab.
+## 2. Panel và canvas
 
-## 2. Thiết kế thanh dọc
-
-- Gắn nổi sát mép phải, không chiếm chiều rộng iframe; nền trắng, border nhẹ, shadow mỏng, góc bo 12px. Sáu nhóm có khoảng cách rõ, không xếp mười nhãn dài.
-- Rail thu gọn rộng khoảng 48px, icon outline đồng bộ, nhãn ngắn đọc ngang dưới icon bằng cỡ chữ dễ đọc. Không xoay chữ dài 90 độ; tooltip và accessible name đầy đủ. Target tối thiểu 44px.
-- Active tab có nền indigo nhạt và vạch nhấn cạnh, badge rõ nghĩa. Tách Tools khỏi nhóm làm việc Feedback/Changes và nhóm điều hướng Versions/Pages/Activity bằng divider nhẹ.
-- Mở panel overlay 320–360px có title, close và action chính; chỉ một panel lớn tại một thời điểm. Không backdrop che website; mở/đóng không đổi breakpoint/viewport hoặc xóa draft.
-- Nếu thiếu chiều cao, dùng More cho Activity/Pages, giữ bốn tab cốt lõi; mobile dùng dock icon + bottom sheet. Hover không phải cách duy nhất mở control.
-- Toolbar inline ngắn: Edit text · Style · Comment; Measure trong Tools. Người mới chỉ cần chọn vùng rồi thao tác, không phải hiểu DOM inspector.
+Panel là overlay, không đổi viewport của website. Feedback list gọn trước, mở hai cột khi chọn thread; mobile có back. Chỉ một panel quản lý mở. Các mục cộng tác P1 bên dưới là thiết kế tương lai, chưa phải chức năng realtime trong demo.
 
 ## 3. Cộng tác P1 — trải nghiệm đầy đủ
 

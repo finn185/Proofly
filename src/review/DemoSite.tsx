@@ -1,9 +1,14 @@
+import { memo } from "react";
 import { ArrowRight, ShoppingBag, Truck, RotateCcw, ShieldCheck } from "lucide-react";
+import EditableHeadline from "@/review/EditableHeadline";
 import { cn } from "@/lib/utils";
 import { HERO_IMAGE, PRODUCTS, type DemoProduct } from "@/review/demoSiteData";
 import type { DemoRoute } from "@/review/types";
 
 interface DemoSiteProps {
+  headline: string;
+  canEditText: boolean;
+  onHeadlineChange: (value: string) => void;
   route: DemoRoute;
   onNavigate: (route: DemoRoute) => void;
 }
@@ -64,9 +69,9 @@ function ProductCard({
   );
 }
 
-export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
+export default memo(function DemoSite({ route, onNavigate, headline, canEditText, onHeadlineChange }: DemoSiteProps) {
   return (
-    <div className="min-h-full bg-white" data-demo-route={route}>
+    <div className="demo-site min-h-full bg-white" data-demo-route={route}>
       {/* Thanh điều hướng của website demo */}
       <header className="sticky top-0 z-10 border-b border-zinc-100 bg-white/95 px-6 py-3.5 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
@@ -117,14 +122,12 @@ export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
         {route === "/" && (
           <>
             {/* Hero */}
-            <section className="grid items-center gap-8 py-10 md:grid-cols-2 md:py-14">
+            <section className="demo-hero grid items-center gap-8 py-10">
               <div>
                 <p className="mb-3 inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
                   Bộ sưu tập Thu — Đông 2026
                 </p>
-                <h1 className="text-4xl font-bold leading-tight tracking-tight text-zinc-900 md:text-5xl">
-                  Bước từng bước nhẹ nhàng
-                </h1>
+                <EditableHeadline value={headline} enabled={canEditText} onKeep={onHeadlineChange} />
                 <p className="mt-4 max-w-md text-base leading-relaxed text-zinc-600">
                   Sneakers êm chân, bền màu, thiết kế tối giản cho mọi ngày dài của bạn.
                 </p>
@@ -169,7 +172,7 @@ export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
                   Xem tất cả →
                 </button>
               </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="demo-products-grid grid grid-cols-1 gap-4">
                 {PRODUCTS.slice(0, 3).map((p) => (
                   <ProductCard key={p.id} product={p} onOpen={onNavigate} />
                 ))}
@@ -177,7 +180,7 @@ export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
             </section>
 
             {/* Cam kết */}
-            <section className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <section className="demo-benefits mt-8 grid grid-cols-1 gap-3">
               {[
                 [<Truck key="t" className="size-4" />, "Miễn phí giao hàng", "Đơn từ 1.000.000đ"],
                 [<RotateCcw key="r" className="size-4" />, "Đổi trả 30 ngày", "Hỗ trợ toàn quốc"],
@@ -205,7 +208,7 @@ export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
           <section className="py-8">
             <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Tất cả sản phẩm</h1>
             <p className="mt-1 text-sm text-zinc-500">6 mẫu sneakers đang bán</p>
-            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="demo-products-grid mt-6 grid grid-cols-1 gap-4">
               {PRODUCTS.map((p) => (
                 <ProductCard key={p.id} product={p} onOpen={onNavigate} />
               ))}
@@ -222,7 +225,7 @@ export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
               <span className="mx-1.5">/</span>
               <span className="text-zinc-900">{PRODUCT_DETAIL.name}</span>
             </nav>
-            <div className="grid gap-8 md:grid-cols-2">
+            <div className="demo-product-detail grid gap-8">
               <div className="overflow-hidden rounded-2xl border border-zinc-100">
                 <img
                   src={PRODUCT_DETAIL.image}
@@ -289,4 +292,4 @@ export default function DemoSite({ route, onNavigate }: DemoSiteProps) {
       </main>
     </div>
   );
-}
+});

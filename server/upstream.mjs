@@ -1,0 +1,70 @@
+import https from 'node:https';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { publicAddress, publicUrl, ProxyError } from './policy.mjs';
+
+const MAX_BYTES = 12 * 1024 * 1024;
+let active = 0;
+
+// DNS is validated for every hop, then the TLS connection is pinned to that IP.
+// No incoming cookie, authorization, Origin, Referer or arbitrary headers are forwarded.
+export async function fetchPublic(input, { method = 'GET', allowRedirect = () => false } = {}) {
+  if (++active > 64) { active--; throw new ProxyError('RATE_LIMITED', 'Gateway đang bận. Vui lòng thử lại.', 429); }
+  const signal = AbortSignal.timeout(20_000);
+  try {
+    let url = publicUrl(input);
+    for (let hop = 0; hop < 6; hop++) {
+      const address = await publicAddress(url.hostname, signal);
+      const response = await new Promise((resolve, reject) => {
+        const request = https.request(url, {
+          method, signal, agent: false,
+          servername: url.hostname,
+          lookup: (_hostname, options, callback) => callback(null, options.all ? [address] : address.address, address.family),
+          headers: {
+            'user-agent': 'Mozilla/5.0 (compatible; ProoflyPreview/0.1)',
+            accept: '*/*', 'accept-encoding': 'gzip, deflate, br',
+          },
+        }, resolve);
+        request.on('error', reject);
+        request.end();
+      });
+      const status = response.statusCode ?? 502;
+      if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+        response.destroy();
+        const next = publicUrl(new URL(response.headers.location, url).href);
+        if (next.origin !== url.origin && !allowRedirect(next, url)) {
+          throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Website chuyển hướng ra ngoài phạm vi được phép.');
+        }
+        url = next;
+        continue;
+      }
+      if (method === 'HEAD' || status === 204 || status === 304) {
+        response.destroy();
+        return { url, status, headers: response.headers, body: Buffer.alloc(0) };
+      }
+      const declared = Number(response.headers['content-length'] ?? 0);
+      if (declared > MAX_BYTES) { response.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Tài nguyên vượt giới hạn 12 MB.'); }
+      const encoding = response.headers['content-encoding'];
+      const decoder = encoding === 'gzip' ? createGunzip() : encoding === 'br' ? createBrotliDecompress() : encoding === 'deflate' ? createInflate() : null;
+      if (encoding && encoding !== 'identity' && !decoder) {
+        response.destroy(); throw new ProxyError('REWRITE_UNSUPPORTED', 'Website dùng kiểu nén chưa hỗ trợ.');
+      }
+      let wireBytes = 0;
+      response.on('data', (chunk) => { wireBytes += chunk.length; if (wireBytes > MAX_BYTES) response.destroy(new Error('size')); });
+      if (decoder) response.on('error', (error) => decoder.destroy(error));
+      const stream = decoder ? response.pipe(decoder) : response;
+      const chunks = []; let size = 0;
+      try {
+        for await (const chunk of stream) {
+          size += chunk.length;
+          if (size > MAX_BYTES) { response.destroy(); stream.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Nội dung giải nén vượt giới hạn 12 MB.'); }
+          chunks.push(chunk);
+        }
+      } finally { response.destroy(); }
+      return { url, status, headers: response.headers, body: Buffer.concat(chunks) };
+    }
+    throw new ProxyError('REWRITE_UNSUPPORTED', 'Website chuyển hướng quá nhiều lần.');
+  } catch (error) {
+    if (signal.aborted) throw new ProxyError('UPSTREAM_TIMEOUT', 'Website phản hồi quá chậm. Vui lòng thử lại.', 504);
+    throw error;
+  } finally { active--; }
+}

@@ -1,5 +1,12 @@
 # Proofly — Changelog
 
+## Local reverse proxy preview — 18/10/2026
+
+- Replaced direct upstream iframe embedding with a Node gateway started by Vite dev/preview, scoped expiring sessions and isolated localhost preview hosts.
+- Added parsed HTML/CSS/module URL rewriting, a constrained runtime bridge, public HTTPS/DNS/TLS/redirect checks, request limits and read-only transport without upstream credentials.
+- Added loading/connection failure/reconnect UI and documented the current local-only deployment scope. Remote Inspect/Comment and production backend remain unimplemented.
+- Verified Automation Exercise renders despite upstream framing denial and supports internal Products navigation. Build passed; no test cases/files were added.
+
 ## Compact UI + live collaboration — 17/10/2026
 
 - Reduced rail to Tools/Feedback/Changes/Versions/Pages/Activity. Properties is contextual, Compare lives in header, Team opens from avatars; Assets library/replacement deferred.
@@ -49,3 +56,10 @@ All 20 Markdown files have been generated and internally checked for link integr
 ## v3.0
 
 Previously required domain-ownership verification; replaced by this v4 design.
+
+## UI revision — 18/10/2026
+
+- Version/Compare ở footer; toolbar Select/Comment/Markup/Edit Text; bỏ Style, Measure, Text Note và Record chưa hoạt động.
+- Pin dùng chung luồng Comment; thêm đặt pin, composer, tạo issue, chọn đúng page/thread, resolve/reopen và lưu feedback localStorage.
+- UI preview ngoài demo không còn tự xưng LIVE DOM READY; history ghi rõ chưa có snapshot.
+- REVIEW_UI_CURRENT là nguồn chuẩn UI; thay thế đặc tả Inspect cũ và đánh dấu phần layout đã lỗi thời trong các spec liên quan.

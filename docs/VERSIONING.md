@@ -1,5 +1,7 @@
 # Proofly — Versions: quản lý phiên bản review
 
+> **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
+
 [← README](../README.md) · [Full Portal](REVIEW_PORTAL_FULL_SPEC.md) · [API](API_SPEC.md) · [Schema](DATABASE_SCHEMA.md)
 
 > Đặc tả bổ sung ngày 17/10/2026, chưa triển khai. **Version là chức năng P0 riêng**, không chỉ một filter Activity hoặc mục Compare P1. Lưu ảnh evidence và so sánh ảnh nâng cao vẫn P1. Tài liệu này thay các mô tả trước chỉ gọi version là “review round” chưa có lifecycle.

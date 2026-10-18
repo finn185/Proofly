@@ -1,0 +1,180 @@
+import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { publicUrl, ProxyError, safeError } from './policy.mjs';
+import { fetchPublic } from './upstream.mjs';
+import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs';
+
+const SESSION_TTL = 20 * 60_000;
+const API = '/api/preview-sessions';
+const json = (response, status, body) => {
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  response.end(JSON.stringify(body));
+};
+const wwwRedirect = (next, previous) => next.hostname.replace(/^www\./, '') === previous.hostname.replace(/^www\./, '');
+const text = (result) => {
+  const charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(result.headers['content-type'] ?? '')?.[1] ?? 'utf-8';
+  try { return new TextDecoder(charset).decode(result.body); }
+  catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Website dùng bảng mã chưa hỗ trợ.'); }
+};
+
+export async function createGateway() {
+  const sessions = new Map();
+  let creationWindow = 0;
+  let creations = 0;
+  const gateway = createServer((request, response) => {
+    void servePreview(request, response).catch((error) => {
+      if (!response.headersSent) json(response, safeError(error).status, { error: safeError(error).code, message: safeError(error).message });
+      else response.destroy();
+    });
+  });
+  gateway.requestTimeout = 25_000;
+  gateway.headersTimeout = 10_000;
+  gateway.maxConnections = 64;
+  gateway.on('upgrade', (_request, socket) => socket.destroy());
+  await new Promise((resolve, reject) => { gateway.once('error', reject); gateway.listen(0, '127.0.0.1', resolve); });
+  const port = gateway.address().port;
+  const sweep = setInterval(() => {
+    for (const [id, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(id);
+  }, 60_000);
+  sweep.unref();
+
+  async function prepare(session) {
+    try {
+      const result = await fetchPublic(session.websiteUrl, { allowRedirect: wwwRedirect });
+      if (result.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website trả về lỗi HTTP ${result.status}. Trang có thể yêu cầu đăng nhập hoặc chặn truy cập tự động.`, 502);
+      if (!/^text\/html\b/i.test(result.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL cần trỏ tới một trang HTML công khai.');
+      session.origin = result.url.origin;
+      session.entry = result.url.pathname + result.url.search + result.url.hash;
+      session.initialHtml = await rewriteHtml(text(result), result.url.href, session);
+      // This is preview availability, not the product's full review READY contract.
+      session.status = 'PREVIEW_AVAILABLE';
+    } catch (error) {
+      const failure = safeError(error);
+      session.status = failure.status >= 500 ? 'TEMPORARY_ERROR' : 'UNSUPPORTED';
+      session.error = { code: failure.code, message: failure.message };
+    }
+  }
+
+  async function servePreview(request, response) {
+    const id = /^([a-f0-9]{40})\.localhost:\d+$/.exec(request.headers.host ?? '')?.[1];
+    const session = sessions.get(id);
+    if (!session || request.headers.host !== new URL(session.previewOrigin).host || session.expiresAt <= Date.now()) {
+      throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy quay lại Proofly và kết nối lại.', 410);
+    }
+    if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Bản xem trước chỉ hỗ trợ GET/HEAD, không hỗ trợ Service Worker.', 405);
+    if (session.status !== 'PREVIEW_AVAILABLE') throw new ProxyError('PROXY_PROBING', 'Website chưa sẵn sàng để xem trước.', 409);
+    if (Date.now() - session.window > 60_000) { session.window = Date.now(); session.requests = 0; }
+    if (++session.requests > 900 || session.active >= 40) throw new ProxyError('RATE_LIMITED', 'Quá nhiều yêu cầu xem trước. Vui lòng thử lại.', 429);
+    session.active++;
+    try {
+      const url = new URL(request.url, session.previewOrigin);
+      if (url.origin !== session.previewOrigin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Địa chỉ không nằm trong phiên xem trước.');
+      let target;
+      const resource = /^\/__proofly__\/resource\/([0-9]+)(\/.*)$/.exec(url.pathname);
+      if (url.pathname.startsWith('/__proofly__/') && !resource) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Tài nguyên không thuộc phiên xem trước.');
+      if (resource) {
+        const origin = [...session.resources].find(([, value]) => value === resource[1])?.[0];
+        if (!origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Nguồn tài nguyên không được phép.');
+        target = origin + resource[2] + url.search;
+      } else target = session.origin + url.pathname + url.search;
+      if (/(?:^|\/)(?:logout|signout|checkout|payment|delete|remove|add_to_cart|delete_cart)(?:\/|$)/i.test(new URL(target).pathname)) {
+        throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Thao tác tài khoản, giỏ hàng và thanh toán chưa được hỗ trợ.');
+      }
+      const securityHeaders = {
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()',
+        'content-security-policy': `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors ${session.appOrigin}; sandbox allow-scripts allow-same-origin`,
+      };
+      if (!resource && url.pathname + url.search === session.entry.split('#')[0] && session.initialHtml) {
+        const initialHtml = session.initialHtml;
+        if (request.method === 'GET') session.initialHtml = null;
+        response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
+        response.end(request.method === 'HEAD' ? undefined : initialHtml);
+        return;
+      }
+      const result = await fetchPublic(target, { method: request.method, allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) });
+      if (result.url.href !== target) {
+        response.writeHead(302, { ...securityHeaders, location: result.url.origin === session.origin
+          ? session.previewOrigin + result.url.pathname + result.url.search
+          : session.previewOrigin + RESOURCE_PREFIX + session.resources.get(result.url.origin) + result.url.pathname + result.url.search });
+        response.end(); return;
+      }
+      if (request.method === 'HEAD') {
+        response.writeHead(result.status, { ...securityHeaders, 'content-type': result.headers['content-type'] ?? 'application/octet-stream' });
+        response.end(); return;
+      }
+      let type = result.headers['content-type'] ?? 'application/octet-stream';
+      let body = result.body;
+      if (/^(?:text\/html|application\/xhtml\+xml)\b/i.test(type)) {
+        if (resource) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Không cho phép điều hướng tới trang HTML từ nguồn tài nguyên phụ.');
+        body = await rewriteHtml(text(result), result.url.href, session); type = 'text/html; charset=utf-8';
+      } else if (/^text\/css\b/i.test(type)) {
+        body = rewriteCss(text(result), result.url.href, session); type = 'text/css; charset=utf-8';
+      } else if (/^(?:text|application)\/(?:javascript|ecmascript|x-javascript)\b/i.test(type)) {
+        body = await rewriteJs(text(result), result.url.href, session); type = 'application/javascript; charset=utf-8';
+      } else if (!/^(?:image\/|font\/|audio\/|video\/|text\/plain\b|application\/(?:json|[^;]+\+json|octet-stream|wasm|vnd\.ms-fontobject|x-font-))/i.test(type)) {
+        throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Loại tài nguyên này chưa được hỗ trợ.');
+      }
+      response.writeHead(result.status, { ...securityHeaders, 'content-type': type });
+      response.end(request.method === 'HEAD' ? undefined : body);
+    } finally { session.active--; }
+  }
+
+  async function handleApi(request, response) {
+    const host = request.headers.host ?? '';
+    // The current application has no account auth. Restrict this gateway to local
+    // development/preview; it must not become a publicly accessible fetch service.
+    if (!/^(?:127\.0\.0\.1|localhost):\d+$/.test(host) || request.headers['sec-fetch-site'] === 'cross-site') throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway hiện chỉ chạy từ ứng dụng trên 127.0.0.1 hoặc localhost.', 403);
+    const appOrigin = `http://${host}`;
+    const path = new URL(request.url, appOrigin).pathname;
+    if (request.method === 'POST' && path === API) {
+      if (request.headers.origin !== appOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
+      if (Date.now() - creationWindow > 60_000) { creationWindow = Date.now(); creations = 0; }
+      if (++creations > 20 || sessions.size >= 80) throw new ProxyError('RATE_LIMITED', 'Bạn tạo quá nhiều phiên xem trước. Vui lòng thử lại sau.', 429);
+      let raw = '';
+      for await (const chunk of request) {
+        raw += chunk;
+        if (raw.length > 8192) throw new ProxyError('INVALID_REQUEST', 'Yêu cầu vượt giới hạn.', 413);
+      }
+      let input;
+      try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
+      if (typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
+      const websiteUrl = publicUrl(input.websiteUrl);
+      // Replacing a target revokes previous sessions for this project.
+      for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === appOrigin) sessions.delete(id);
+      const id = randomBytes(20).toString('hex');
+      const session = {
+        id, nonce: randomBytes(20).toString('hex'), projectId: input.projectId,
+        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin,
+        previewOrigin: `http://${id}.localhost:${port}`, resources: new Map(),
+        status: 'PROBING', expiresAt: Date.now() + SESSION_TTL,
+        requests: 0, window: Date.now(), active: 0,
+      };
+      sessions.set(id, session);
+      json(response, 201, { id, status: session.status, expiresAt: session.expiresAt });
+      void prepare(session);
+    } else {
+      const id = new RegExp(`^${API}/([a-f0-9]{40})$`).exec(path)?.[1];
+      const session = sessions.get(id);
+      if (!session || session.appOrigin !== appOrigin || session.expiresAt <= Date.now()) throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
+      if (request.method === 'DELETE') { sessions.delete(id); response.writeHead(204); response.end(); return; }
+      if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Phương thức không hỗ trợ.', 405);
+      json(response, 200, { id, status: session.status, error: session.error, expiresAt: session.expiresAt,
+        ...(session.status === 'PREVIEW_AVAILABLE' ? { previewUrl: session.previewOrigin + session.entry, nonce: session.nonce } : {}),
+      });
+    }
+  }
+
+  return {
+    middleware(request, response, next) {
+      if (!request.url?.startsWith(API)) return next();
+      void handleApi(request, response).catch((error) => {
+        const failure = safeError(error);
+        if (!response.headersSent) json(response, failure.status, { error: failure.code, message: failure.message });
+      });
+    },
+    close() { clearInterval(sweep); sessions.clear(); gateway.closeAllConnections(); gateway.close(); },
+  };
+}

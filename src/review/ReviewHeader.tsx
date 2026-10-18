@@ -1,409 +1,264 @@
+import { useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Globe,
+  Link2,
+  X,
+  Compass,
   MousePointer2,
-  Crosshair,
   MessageSquare,
-  Monitor,
-  Tablet,
-  Smartphone,
-  RotateCcw,
-  RotateCw,
-  GitCompareArrows,
-  Share2,
-  ChevronDown,
-  Eye,
-  History,
-  Loader2,
+  Undo2,
+  Redo2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { VIEWPORT_PRESETS } from "@/review/types";
-import type {
-  AppMode,
-  CompareSelection,
-  DemoRoute,
-  Participant,
-  ReviewVersion,
-  ViewportPresetId,
-} from "@/review/types";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/menu";
+import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
+import type { AppMode, DemoRoute, Participant, ViewportPresetId } from "@/review/types";
+import { PeopleControl, ProjectControls, ViewportControl } from "./HeaderControls";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
 
-interface ReviewHeaderProps {
+export interface ReviewHeaderProps {
   projectName: string;
+  websiteUrl: string;
+  onOpenNewProject: () => void;
+  onUrlChange: (newUrl: string) => void;
+  onResetToDemo?: () => void;
+  isCustomProject?: boolean;
   route: DemoRoute;
   mode: AppMode;
   onModeChange: (m: AppMode) => void;
-  versions: ReviewVersion[];
-  selectedVersionId: string;
-  onSelectVersion: (id: string) => void;
   viewportPreset: ViewportPresetId;
   customWidth: number;
+  desktopWidth: number;
+  previewScale: number;
   onViewportChange: (preset: ViewportPresetId, customWidth?: number) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
   participants: Participant[];
-  onCompareSelect: (sel: CompareSelection) => void;
-  compareSelection: CompareSelection | null;
-  connectionStatus: "loading" | "live";
 }
 
-const MODES: { id: AppMode; label: string; icon: typeof MousePointer2 }[] = [
-  { id: "browse", label: "Browse", icon: MousePointer2 },
-  { id: "inspect", label: "Inspect", icon: Crosshair },
-  { id: "comment", label: "Comment", icon: MessageSquare },
-];
+const MODES = [
+  { id: "browse", label: "Duyệt web", icon: Compass },
+  { id: "inspect", label: "Kiểm tra", icon: MousePointer2 },
+  { id: "comment", label: "Góp ý", icon: MessageSquare },
+] as const;
 
-const VERSION_STATE_LABEL: Record<ReviewVersion["state"], string> = {
-  draft: "Nháp",
-  "in-review": "Đang review",
-  closed: "Đã đóng",
-  archived: "Lưu trữ",
-};
+export function ModeSwitch({
+  mode,
+  onModeChange,
+}: {
+  mode: AppMode;
+  onModeChange: (m: AppMode) => void;
+}) {
+  return (
+    <div className="header-modes shrink-0" role="group" aria-label="Chế độ review">
+      {MODES.map(({ id, label, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={mode === id}
+          onClick={() => onModeChange(id)}
+          className={cn("header-mode cursor-pointer", mode === id && "is-active")}
+        >
+          <Icon size={14} />
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
-export default function ReviewHeader(props: ReviewHeaderProps) {
-  const {
-    projectName,
-    route,
-    mode,
-    onModeChange,
-    versions,
-    selectedVersionId,
-    onSelectVersion,
-    viewportPreset,
-    customWidth,
-    onViewportChange,
-    canUndo,
-    canRedo,
-    onUndo,
-    onRedo,
-    participants,
-    onCompareSelect,
-    compareSelection,
-    connectionStatus,
-  } = props;
+function WebsiteAddress({
+  websiteUrl,
+  route,
+  isCustomProject,
+  onUrlChange,
+}: Pick<ReviewHeaderProps, "websiteUrl" | "route" | "isCustomProject" | "onUrlChange">) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(websiteUrl);
+  const input = useRef<HTMLInputElement>(null);
 
-  const selectedVersion = versions.find((v) => v.id === selectedVersionId) ?? versions[0];
-  const isHistory = !selectedVersion.isCurrent;
-  const onlineCount = participants.filter((p) => p.online).length;
+  useEffect(() => {
+    setValue(websiteUrl);
+  }, [websiteUrl]);
+
+  useEffect(() => {
+    if (editing) input.current?.select();
+  }, [editing]);
+
+  function cancel() {
+    setValue(websiteUrl);
+    setEditing(false);
+  }
+  useEscapeDismiss(editing, cancel, ESCAPE_PRIORITY.editor);
+
+  return editing ? (
+    <form
+      className="header-address is-editing"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (value.trim()) {
+          onUrlChange(value.trim());
+          setEditing(false);
+        }
+      }}
+    >
+      <Globe size={14} />
+      <input
+        ref={input}
+        aria-label="Website URL"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing && !e.repeat) {
+            e.preventDefault();
+            e.stopPropagation();
+            cancel();
+          }
+        }}
+        placeholder="https://example.com"
+      />
+      <button type="button" onClick={cancel} aria-label="Hủy chỉnh URL">
+        <X size={14} />
+      </button>
+      <button type="submit" disabled={!value.trim()} aria-label="Mở URL">
+        <ArrowRight size={14} />
+      </button>
+    </form>
+  ) : (
+    <button
+      type="button"
+      className="header-address cursor-pointer"
+      onClick={() => setEditing(true)}
+      aria-label="Nhập hoặc đổi Website URL"
+      title={websiteUrl}
+    >
+      <Globe size={14} />
+      <span>
+        {websiteUrl}
+        {!isCustomProject && route !== "/" ? route : ""}
+      </span>
+      <ChevronRight size={13} />
+    </button>
+  );
+}
+
+function ShareButton() {
+  const [state, setState] = useState<"idle" | "copied" | "error">("idle");
+
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = window.setTimeout(() => setState("idle"), 2500);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+
+  async function share() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setState("copied");
+    } catch {
+      setState("error");
+    }
+  }
 
   return (
-    <header className="z-30 flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3">
-      {/* Logo + project */}
-      <div className="flex items-center gap-2">
-        <span className="grid size-6 place-items-center rounded-md bg-indigo-600 text-[11px] font-bold text-white">
-          P
-        </span>
-        <span className="hidden text-sm font-semibold text-zinc-900 sm:inline">Proofly</span>
-        <span className="hidden text-zinc-300 sm:inline">/</span>
-        <span className="max-w-[10rem] truncate text-sm font-medium text-zinc-700">
-          {projectName}
-        </span>
-      </div>
-
-      {/* Version dropdown */}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className={cn(
-            "ml-1 flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
-            isHistory
-              ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-              : "border-zinc-200 text-zinc-700 hover:bg-zinc-50",
-          )}
-        >
-          {isHistory ? <History className="size-3.5" /> : <Eye className="size-3.5" />}
-          <span className="max-w-[11rem] truncate">
-            {selectedVersion.title.split("—")[0].trim()}
-          </span>
-          <span
-            className={cn(
-              "rounded px-1 py-px text-[10px] font-semibold",
-              isHistory ? "bg-amber-200/70 text-amber-900" : "bg-emerald-100 text-emerald-700",
-            )}
-          >
-            {isHistory ? "History" : "Current"}
-          </span>
-          <ChevronDown className="size-3 text-zinc-400" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72">
-          <DropdownMenuLabel>Phiên bản review</DropdownMenuLabel>
-          {versions.map((v) => (
-            <DropdownMenuItem
-              key={v.id}
-              onSelect={() => onSelectVersion(v.id)}
-              className={cn("flex-col items-start gap-0.5", v.id === selectedVersionId && "bg-zinc-50")}
-            >
-              <span className="flex w-full items-center justify-between gap-2">
-                <span className="text-sm font-medium text-zinc-900">
-                  {v.title.split("—")[0].trim()}
-                  <span className="ml-1.5 font-normal text-zinc-500">{v.title.split("—")[1]}</span>
-                </span>
-                {v.isCurrent ? (
-                  <span className="rounded bg-emerald-100 px-1 py-px text-[10px] font-semibold text-emerald-700">
-                    Current
-                  </span>
-                ) : (
-                  <span className="text-[10px] font-medium text-zinc-400">
-                    {VERSION_STATE_LABEL[v.state]}
-                  </span>
-                )}
-              </span>
-              <span className="text-xs text-zinc-500">{v.notes}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      {isHistory && (
-        <span className="hidden items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 lg:flex">
-          <History className="size-3" /> Bản lịch sử — chỉ xem
-        </span>
-      )}
-
-      {/* Route */}
-      <div className="ml-1 hidden min-w-0 items-center rounded-md bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-600 md:flex">
-        <span className="truncate font-mono">{route === "/" ? "studio-shoes.com" : `studio-shoes.com${route}`}</span>
-      </div>
-
-      {/* Connection */}
-      <span
-        className={cn(
-          "hidden items-center gap-1.5 text-xs font-medium lg:flex",
-          connectionStatus === "live" ? "text-emerald-600" : "text-amber-600",
-        )}
+    <div className="header-share-wrap">
+      <button
+        type="button"
+        onClick={share}
+        className="header-share cursor-pointer"
+        aria-label="Chia sẻ link review"
       >
-        {connectionStatus === "live" ? (
-          <>
-            <span className="size-1.5 rounded-full bg-emerald-500" /> Live
-          </>
-        ) : (
-          <>
-            <Loader2 className="size-3 animate-spin" /> Đang kết nối…
-          </>
-        )}
+        {state === "copied" ? <Check size={15} /> : <Link2 size={15} />}
+        <span>{state === "copied" ? "Đã sao chép" : "Chia sẻ"}</span>
+      </button>
+      <span
+        role="status"
+        className={state === "error" ? "header-share-error" : "sr-only"}
+      >
+        {state === "error"
+          ? "Không thể sao chép. Hãy sao chép URL trên trình duyệt."
+          : state === "copied"
+            ? "Đã sao chép link review"
+            : ""}
       </span>
+    </div>
+  );
+}
 
-      <div className="ml-auto flex items-center gap-1">
-        {/* Modes */}
-        <div className="flex items-center rounded-lg bg-zinc-100 p-0.5" role="tablist" aria-label="Chế độ xem">
-          {MODES.map(({ id, label, icon: Icon }) => (
-            <Tooltip key={id}>
+export default function ReviewHeader(props: ReviewHeaderProps) {
+  return (
+    <header className="review-header">
+      <div className="header-top-row">
+        <div className="header-context">
+        <ProjectControls
+          projectName={props.projectName}
+          onResetToDemo={props.onResetToDemo}
+          isCustomProject={props.isCustomProject}
+          onOpenNewProject={props.onOpenNewProject}
+        />
+        </div>
+
+        {/* Center: Mode Switch + Viewport Resolution + URL Address */}
+        <div className="header-navigation flex items-center gap-2.5 min-w-0">
+          <ModeSwitch mode={props.mode} onModeChange={props.onModeChange} />
+          <ViewportControl
+            viewportPreset={props.viewportPreset}
+            customWidth={props.customWidth}
+            desktopWidth={props.desktopWidth}
+            previewScale={props.previewScale}
+            onViewportChange={props.onViewportChange}
+          />
+          <div className="header-address-slot hidden md:block">
+            <WebsiteAddress
+              websiteUrl={props.websiteUrl}
+              route={props.route}
+              isCustomProject={props.isCustomProject}
+              onUrlChange={props.onUrlChange}
+            />
+          </div>
+        </div>
+
+        {/* Right: Undo/Redo + People + Share */}
+        <div className="header-team">
+          <div className="flex items-center gap-1">
+            <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={mode === id}
-                  onClick={() => onModeChange(id)}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                    mode === id
-                      ? "bg-white text-indigo-700 shadow-sm"
-                      : "text-zinc-500 hover:text-zinc-800",
-                  )}
+                  onClick={props.onUndo}
+                  disabled={!props.canUndo}
+                  className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                  aria-label="Hoàn tác"
                 >
-                  <Icon className="size-3.5" />
-                  <span className="hidden xl:inline">{label}</span>
+                  <Undo2 className="size-3.5" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>{label}</TooltipContent>
+              <TooltipContent>Hoàn tác</TooltipContent>
             </Tooltip>
-          ))}
-        </div>
 
-        {/* Viewport */}
-        <DropdownMenu>
-          <DropdownMenuTrigger className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-zinc-100">
-            {viewportPreset === "desktop" ? (
-              <Monitor className="size-4" />
-            ) : viewportPreset === "tablet" ? (
-              <Tablet className="size-4" />
-            ) : viewportPreset === "mobile" ? (
-              <Smartphone className="size-4" />
-            ) : (
-              <Monitor className="size-4" />
-            )}
-            <span className="hidden lg:inline">
-              {viewportPreset === "custom" ? `${customWidth}px` : VIEWPORT_PRESETS.find((v) => v.id === viewportPreset)?.width + "px"}
-            </span>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>Kích thước xem</DropdownMenuLabel>
-            {VIEWPORT_PRESETS.map((p) => (
-              <DropdownMenuItem
-                key={p.id}
-                onSelect={() => onViewportChange(p.id)}
-                className={cn(viewportPreset === p.id && "bg-indigo-50 text-indigo-700")}
-              >
-                {p.id === "desktop" ? (
-                  <Monitor className="size-4 text-zinc-400" />
-                ) : p.id === "tablet" ? (
-                  <Tablet className="size-4 text-zinc-400" />
-                ) : (
-                  <Smartphone className="size-4 text-zinc-400" />
-                )}
-                {p.label} · {p.width}px
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => onViewportChange("custom", 1024)}
-              className={cn(viewportPreset === "custom" && "bg-indigo-50 text-indigo-700")}
-            >
-              <Monitor className="size-4 text-zinc-400" /> Tùy chỉnh · 1024px
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* Undo/Redo */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-30 disabled:hover:bg-transparent"
-              aria-label="Hoàn tác"
-            >
-              <RotateCcw className="size-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>Hoàn tác (Ctrl+Z)</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!canRedo}
-              className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-30 disabled:hover:bg-transparent"
-              aria-label="Làm lại"
-            >
-              <RotateCw className="size-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>Làm lại (Ctrl+Y)</TooltipContent>
-        </Tooltip>
-
-        {/* Compare */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className={cn(
-              "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-              compareSelection
-                ? "bg-indigo-50 text-indigo-700"
-                : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-800",
-            )}
-          >
-            <GitCompareArrows className="size-4" />
-            <span className="hidden lg:inline">Compare</span>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuLabel>Before / After (đề xuất)</DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() =>
-                onCompareSelect({ kind: "proposal", left: "Trước", right: "Sau (V2)" })
-              }
-            >
-              <GitCompareArrows className="size-4 text-zinc-400" />
-              Đề xuất đổi màu nút mua
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>V1 / V2 (phiên bản)</DropdownMenuLabel>
-            <DropdownMenuItem
-              onSelect={() => onCompareSelect({ kind: "versions", left: "V1", right: "V2" })}
-            >
-              <GitCompareArrows className="size-4 text-zinc-400" />
-              V1 — Bản giao đầu ↔ V2 — Sửa theo khách
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* Avatars + People */}
-        <Popover>
-          <PopoverTrigger className="ml-1 flex items-center rounded-full border border-zinc-200 bg-white p-0.5 transition-colors hover:border-indigo-300">
-            <span className="flex -space-x-1.5">
-              {participants.slice(0, 4).map((p) => (
-                <span
-                  key={p.id}
-                  className="relative grid size-6 place-items-center rounded-full text-[10px] font-semibold text-white ring-2 ring-white"
-                  style={{ backgroundColor: p.color }}
-                  title={p.name}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={props.onRedo}
+                  disabled={!props.canRedo}
+                  className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                  aria-label="Làm lại"
                 >
-                  {p.name
-                    .split(" ")
-                    .map((w) => w[0])
-                    .slice(0, 2)
-                    .join("")}
-                  {p.online && (
-                    <span className="absolute -bottom-px -right-px size-2 rounded-full bg-emerald-500 ring-2 ring-white" />
-                  )}
-                </span>
-              ))}
-            </span>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-64 p-0">
-            <div className="border-b border-zinc-100 px-3 py-2.5">
-              <p className="text-sm font-semibold text-zinc-900">People</p>
-              <p className="text-xs text-zinc-500">{onlineCount} đang online (mô phỏng)</p>
-            </div>
-            <ul className="p-1">
-              {participants.map((p) => (
-                <li key={p.id} className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
-                  <span
-                    className="grid size-7 place-items-center rounded-full text-[11px] font-semibold text-white"
-                    style={{ backgroundColor: p.color }}
-                  >
-                    {p.name
-                      .split(" ")
-                      .map((w) => w[0])
-                      .slice(0, 2)
-                      .join("")}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-zinc-900">{p.name}</p>
-                    <p className="text-xs text-zinc-500">
-                      {p.role === "owner" ? "Owner" : p.role === "guest" ? "Khách" : "Người duyệt"}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "size-2 rounded-full",
-                      p.online ? "bg-emerald-500" : "bg-zinc-300",
-                    )}
-                  />
-                </li>
-              ))}
-            </ul>
-          </PopoverContent>
-        </Popover>
+                  <Redo2 className="size-3.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Làm lại</TooltipContent>
+            </Tooltip>
+          </div>
 
-        {/* Share (chưa hỗ trợ) */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              disabled
-              className="ml-1 flex items-center gap-1.5 rounded-lg bg-zinc-100 px-2.5 py-1.5 text-xs font-medium text-zinc-400"
-              aria-label="Share (chưa khả dụng ở bản demo)"
-            >
-              <Share2 className="size-3.5" />
-              <span className="hidden lg:inline">Share</span>
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>Chưa khả dụng ở bản demo</TooltipContent>
-        </Tooltip>
+          <PeopleControl participants={props.participants} />
+          <ShareButton />
+        </div>
       </div>
     </header>
   );

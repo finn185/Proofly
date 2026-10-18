@@ -1,5 +1,7 @@
 # Proofly — Full Review Portal: chức năng từ prompt UI
 
+> **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
+
 [← README](../README.md) · [Inspect Studio](INSPECT_STUDIO.md) · [Scope](PRODUCT_SCOPE.md) · [Tests](TEST_PLAN.md)
 
 > Đối chiếu và bổ sung ngày 17/10/2026. Đây là đặc tả sản phẩm, chưa phải chức năng đã chạy. P0 = bản đầu; P1 = bản mở rộng đã lên phạm vi. Prompt full UI thể hiện đích P0 + P1; không tự chuyển toàn bộ P1 thành chức năng đã triển khai. Tài liệu này là nguồn chuẩn cho cấu trúc 6 tab; INSPECT_STUDIO giữ chi tiết công cụ và thao tác canvas.

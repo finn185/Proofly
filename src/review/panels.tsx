@@ -1,383 +1,42 @@
 import { useState } from "react";
-import {
-  Search,
-  Filter,
-  ChevronLeft,
-  MessageSquare,
-  ArrowLeftRight,
-  Plus,
-  Layers,
-  FileText,
-  Activity as ActivityIcon,
-  CircleAlert,
-  Inbox,
-} from "lucide-react";
+import { Check, MessageSquare, Search, FileText, Clock, GitBranch } from "lucide-react";
 import { cn } from "@/lib/utils";
-import {
-  ISSUE_STATUS_LABEL,
-  ISSUE_STATUS_STYLE,
-  type ActivityEvent,
-  type ChangeDraft,
-  type DemoPage,
-  type Issue,
-  type ReviewVersion,
-} from "@/review/types";
+import PanelShell, { PanelEmpty } from "@/review/PanelShell";
+import type { ActivityEvent, ChangeDraft, DemoPage, ReviewVersion } from "@/review/types";
 
-/* ===== Feedback ===== */
+function Avatar({ name }: { name: string }) {
+  return <span className="panel-avatar" aria-label={name}>{name.slice(0, 2).toUpperCase()}</span>;
+}
 
-export function FeedbackPanel({
-  issues,
-  selectedIssueId,
-  onSelectIssue,
-}: {
-  issues: Issue[];
-  selectedIssueId: string | null;
-  onSelectIssue: (id: string) => void;
-}) {
+export { default as FeedbackPanel } from "@/review/FeedbackPanel";
+
+export function ActivityPanel({ events, onClose }: { events: ActivityEvent[]; onClose?: () => void }) {
+  const [filter, setFilter] = useState("all");
+  const filtered = events.filter((event) => filter === "all" || (filter === "comments" ? event.kind === "comment" || event.kind === "issue-created" : filter === "edits" ? event.kind === "proposal" : event.kind === "version" || event.kind === "approval" || event.kind === "status"));
+  return <PanelShell title="Activity" description="Theo dõi các cập nhật của nhóm" count={events.length} onClose={onClose}>
+    <div className="panel-toolbar"><div className="panel-filters">{[["all", "Tất cả"], ["comments", "Góp ý"], ["edits", "Chỉnh sửa"], ["system", "Hệ thống"]].map(([id, label]) => <button key={id} type="button" className={cn("panel-filter", filter === id && "is-active")} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}</div></div>
+    <div className="panel-content p-4">{filtered.length === 0 && <PanelEmpty>Chưa có hoạt động trong mục này.</PanelEmpty>}{filtered.map((event) => <div key={event.id} className="flex gap-3 border-b border-zinc-100 py-4 first:pt-0 last:border-0"><Avatar name={event.actor} /><div className="min-w-0"><p className="text-xs leading-5"><span className="font-semibold">{event.actor}</span> <span className="text-zinc-600">{event.summary}</span></p>{event.detail && <p className="mt-1 text-[11px] leading-5 text-zinc-500">{event.detail}</p>}<p className="mt-2 text-[10px] text-zinc-400">{event.at}</p></div></div>)}</div>
+  </PanelShell>;
+}
+
+export function ChangesPanel({ changes, onClose }: { changes: ChangeDraft[]; onClose?: () => void }) {
+  return <PanelShell title="Changes" description="Xem lại các đề xuất trước và sau chỉnh sửa" count={changes.length} onClose={onClose}>
+    <div className="panel-content p-3 space-y-2">{changes.length === 0 && <PanelEmpty>Chưa có đề xuất trong phiên bản này.</PanelEmpty>}{changes.map((change) => <article key={change.id} className="panel-card"><div className="flex items-start gap-2"><p className="flex-1 text-xs font-semibold leading-5">{change.title}</p><span className={cn("panel-status", change.status === "draft" ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700")}>{change.status === "draft" ? "Nháp" : "Đã gửi"}</span></div><p className="mt-1 text-[10px] text-zinc-400">{change.kind === "text" ? "Văn bản" : "Giao diện"} · {change.pagePath}</p><div className="mt-3 overflow-hidden rounded-lg border border-zinc-100 text-xs"><div className="bg-rose-50/60 px-3 py-2"><p className="mb-1 text-[9px] font-semibold uppercase tracking-wide text-rose-400">Trước</p><p className="break-words text-rose-700 line-through">{change.before}</p></div><div className="bg-emerald-50/60 px-3 py-2"><p className="mb-1 text-[9px] font-semibold uppercase tracking-wide text-emerald-500">Sau</p><p className="break-words text-emerald-700">{change.after}</p></div></div></article>)}</div>
+  </PanelShell>;
+}
+
+export function VersionsPanel({ versions, selectedVersionId, onSelectVersion, onClose }: { versions: ReviewVersion[]; selectedVersionId: string; onSelectVersion: (id: string) => void; onClose?: () => void }) {
+  return <PanelShell title="Versions" description="Chuyển giữa các phiên bản duyệt" count={versions.length} onClose={onClose}>
+    <div className="panel-content p-3 space-y-2">{versions.map((version) => <button key={version.id} type="button" onClick={() => onSelectVersion(version.id)} aria-pressed={version.id === selectedVersionId} className={cn("panel-card panel-selectable", version.id === selectedVersionId && "is-selected")}><div className="flex items-center gap-2"><GitBranch className="size-4 text-zinc-400" /><span className="flex-1 text-xs font-semibold">{version.title}</span>{version.isCurrent && <span className="panel-status bg-emerald-50 text-emerald-700">Hiện tại</span>}{version.id === selectedVersionId && <Check className="size-4 text-violet-600" />}</div><p className="mt-2 text-xs leading-5 text-zinc-500">{version.notes}</p><p className="mt-3 flex items-center gap-1.5 text-[10px] text-zinc-400"><Clock className="size-3" />{version.createdBy} · {version.createdAt}</p></button>)}</div>
+    <footer className="panel-footer">Phiên bản lịch sử chỉ hỗ trợ xem lại</footer>
+  </PanelShell>;
+}
+
+export function PagesPanel({ pages, currentRoute, onNavigate, onClose }: { pages: DemoPage[]; currentRoute: string; onNavigate: (path: string) => void; onClose?: () => void }) {
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | Issue["status"]>("all");
-  const [detailIssue, setDetailIssue] = useState<Issue | null>(
-    issues.find((i) => i.id === selectedIssueId) ?? null,
-  );
-
-  /* Chống hiển thị sót góp ý thuộc version khác khi danh sách đã lọc lại. */
-  const currentDetail = detailIssue ? (issues.find((i) => i.id === detailIssue.id) ?? null) : null;
-
-  if (currentDetail) {
-    const detailIssue = currentDetail;
-    return (
-      <div className="flex h-full flex-col">
-        <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2.5">
-          <button
-            type="button"
-            onClick={() => setDetailIssue(null)}
-            className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100"
-            aria-label="Quay lại danh sách"
-          >
-            <ChevronLeft className="size-4" />
-          </button>
-          <p className="text-sm font-semibold text-zinc-900">
-            {detailIssue.code} · {ISSUE_STATUS_LABEL[detailIssue.status]}
-          </p>
-        </div>
-        <div className="flex-1 overflow-y-auto p-3">
-          <h4 className="text-sm font-medium leading-snug text-zinc-900">{detailIssue.title}</h4>
-          <p className="mt-1 text-xs text-zinc-500">
-            {detailIssue.author} · {detailIssue.createdAt} · {detailIssue.pagePath}
-          </p>
-          {detailIssue.anchorLabel && (
-            <p className="mt-2 inline-flex items-center gap-1 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600">
-              <CircleAlert className="size-3" /> {detailIssue.anchorLabel}
-            </p>
-          )}
-          <div className="mt-4 space-y-3">
-            {detailIssue.comments.map((c) => (
-              <div key={c.id} className="rounded-lg bg-zinc-50 p-2.5">
-                <p className="text-xs font-semibold text-zinc-900">
-                  {c.author}
-                  <span className="ml-1.5 font-normal text-zinc-400">{c.createdAt}</span>
-                </p>
-                <p className="mt-1 text-[13px] leading-relaxed text-zinc-700">{c.body}</p>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 rounded-lg border border-dashed border-zinc-200 p-3 text-xs text-zinc-500">
-            Trả lời và đổi trạng thái sẽ bật sau khi nối backend (lượt tiếp theo).
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const filtered = issues.filter(
-    (i) =>
-      i.title.toLowerCase().includes(query.toLowerCase()) &&
-      (statusFilter === "all" || i.status === statusFilter),
-  );
-
-  return (
-    <div className="flex h-full flex-col">
-      <div className="space-y-2 border-b border-zinc-100 p-3">
-        <div className="flex items-center gap-2 rounded-md bg-zinc-100 px-2.5">
-          <Search className="size-3.5 text-zinc-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm góp ý…"
-            className="w-full bg-transparent py-1.5 text-sm outline-none placeholder:text-zinc-400"
-          />
-        </div>
-        <div className="flex items-center gap-1">
-          <Filter className="size-3.5 text-zinc-400" />
-          {(["all", "new", "in-progress", "in-review", "done", "reopened"] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setStatusFilter(s)}
-              className={cn(
-                "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
-                statusFilter === s
-                  ? "bg-indigo-600 text-white"
-                  : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200",
-              )}
-            >
-              {s === "all" ? "Tất cả" : ISSUE_STATUS_LABEL[s]}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        {filtered.length === 0 && (
-          <div className="mt-10 flex flex-col items-center gap-2 text-center">
-            <Inbox className="size-8 text-zinc-300" />
-            <p className="text-sm text-zinc-500">Không có góp ý nào khớp bộ lọc.</p>
-          </div>
-        )}
-        {filtered.map((issue) => (
-          <button
-            key={issue.id}
-            type="button"
-            onClick={() => {
-              setDetailIssue(issue);
-              onSelectIssue(issue.id);
-            }}
-            className="block w-full rounded-lg p-2.5 text-left transition-colors hover:bg-zinc-50"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-zinc-400">{issue.code}</span>
-              <span
-                className={cn(
-                  "rounded-full px-2 py-0.5 text-[10px] font-medium ring-1",
-                  ISSUE_STATUS_STYLE[issue.status],
-                )}
-              >
-                {ISSUE_STATUS_LABEL[issue.status]}
-              </span>
-            </div>
-            <p className="mt-0.5 line-clamp-2 text-[13px] font-medium leading-snug text-zinc-900">
-              {issue.title}
-            </p>
-            <p className="mt-1 flex items-center gap-2 text-[11px] text-zinc-400">
-              <span className="font-mono">{issue.pagePath}</span>
-              <span className="inline-flex items-center gap-0.5">
-                <MessageSquare className="size-3" /> {issue.comments.length}
-              </span>
-            </p>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* ===== Changes ===== */
-
-export function ChangesPanel({ changes }: { changes: ChangeDraft[] }) {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-zinc-100 px-3 py-2.5">
-        <p className="text-sm font-semibold text-zinc-900">Thay đổi</p>
-        <p className="text-xs text-zinc-500">Nháp và đề xuất đã gửi</p>
-      </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        {changes.length === 0 && (
-          <div className="mt-10 flex flex-col items-center gap-2 text-center">
-            <ArrowLeftRight className="size-8 text-zinc-300" />
-            <p className="text-sm text-zinc-500">Chưa có thay đổi nào cho phiên bản này.</p>
-          </div>
-        )}
-        {changes.map((c) => (
-          <div key={c.id} className="rounded-lg p-2.5 hover:bg-zinc-50">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[13px] font-medium text-zinc-900">{c.title}</p>
-              <span
-                className={cn(
-                  "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1",
-                  c.status === "draft"
-                    ? "bg-amber-50 text-amber-700 ring-amber-200"
-                    : "bg-emerald-50 text-emerald-700 ring-emerald-200",
-                )}
-              >
-                {c.status === "draft" ? "Nháp" : "Đã gửi"}
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-zinc-400">
-              {c.kind === "text" ? "Văn bản" : `Kiểu · ${c.propertyName}`} · {c.pagePath}
-              {c.issueCode ? ` · ${c.issueCode}` : ""}
-            </p>
-            <div className="mt-1.5 space-y-1 rounded-md bg-zinc-50 p-2 font-mono text-[11px] leading-relaxed">
-              <p className="truncate text-rose-600 line-through decoration-rose-300">
-                {c.before}
-              </p>
-              <p className="truncate text-emerald-700">{c.after}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="border-t border-zinc-100 p-3 text-xs text-zinc-500">
-        Bật/tắt Before-After trên canvas sẽ làm sau khi có engine vẽ (lượt tiếp theo).
-      </div>
-    </div>
-  );
-}
-
-/* ===== Versions ===== */
-
-export function VersionsPanel({
-  versions,
-  selectedVersionId,
-  onSelectVersion,
-}: {
-  versions: ReviewVersion[];
-  selectedVersionId: string;
-  onSelectVersion: (id: string) => void;
-}) {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2.5">
-        <div>
-          <p className="text-sm font-semibold text-zinc-900">Versions</p>
-          <p className="text-xs text-zinc-500">Timeline các bản review</p>
-        </div>
-        <button
-          type="button"
-          disabled
-          className="flex items-center gap-1 rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-400"
-          title="Chưa khả dụng ở bản demo"
-        >
-          <Plus className="size-3" /> New
-        </button>
-      </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        <ol className="relative space-y-1 border-l border-zinc-200 pl-4">
-          {versions.map((v) => (
-            <li key={v.id} className="relative py-1">
-              <span
-                className={cn(
-                  "absolute -left-[1.32rem] top-3.5 size-2.5 rounded-full ring-4 ring-white",
-                  v.state === "in-review"
-                    ? "bg-emerald-500"
-                    : v.state === "draft"
-                      ? "bg-amber-400"
-                      : "bg-zinc-300",
-                )}
-              />
-              <button
-                type="button"
-                onClick={() => onSelectVersion(v.id)}
-                className={cn(
-                  "block w-full rounded-lg p-2 text-left transition-colors",
-                  v.id === selectedVersionId ? "bg-indigo-50" : "hover:bg-zinc-50",
-                )}
-              >
-                <p className="text-[13px] font-medium text-zinc-900">
-                  {v.title}
-                  {v.isCurrent && (
-                    <span className="ml-1.5 rounded bg-emerald-100 px-1 py-px text-[10px] font-semibold text-emerald-700">
-                      Current
-                    </span>
-                  )}
-                </p>
-                <p className="mt-0.5 line-clamp-2 text-xs text-zinc-500">{v.notes}</p>
-                <p className="mt-1 text-[11px] text-zinc-400">
-                  {v.createdBy} · {v.createdAt}
-                </p>
-              </button>
-            </li>
-          ))}
-        </ol>
-      </div>
-    </div>
-  );
-}
-
-/* ===== Pages ===== */
-
-export function PagesPanel({
-  pages,
-  currentRoute,
-  onNavigate,
-}: {
-  pages: DemoPage[];
-  currentRoute: string;
-  onNavigate: (path: string) => void;
-}) {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-zinc-100 px-3 py-2.5">
-        <p className="text-sm font-semibold text-zinc-900">Pages</p>
-        <p className="text-xs text-zinc-500">Các trang đã được ghi nhận của website demo</p>
-      </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        {pages.map((p) => (
-          <button
-            key={p.path}
-            type="button"
-            onClick={() => onNavigate(p.path)}
-            className={cn(
-              "block w-full rounded-lg p-2.5 text-left transition-colors",
-              currentRoute === p.path ? "bg-indigo-50" : "hover:bg-zinc-50",
-            )}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[13px] font-medium text-zinc-900">{p.title}</p>
-              <span
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1",
-                  p.feedbackCount > 0
-                    ? "bg-indigo-50 text-indigo-700 ring-indigo-200"
-                    : "bg-zinc-50 text-zinc-400 ring-zinc-200",
-                )}
-              >
-                <MessageSquare className="size-3" /> {p.feedbackCount}
-              </span>
-            </div>
-            <p className="mt-0.5 font-mono text-[11px] text-zinc-400">{p.path}</p>
-            <p className="text-[11px] text-zinc-400">Kiểm tra lúc: {p.lastChecked}</p>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* ===== Activity ===== */
-
-const ACTIVITY_ICON: Record<ActivityEvent["kind"], typeof ActivityIcon> = {
-  "issue-created": MessageSquare,
-  comment: MessageSquare,
-  status: ArrowLeftRight,
-  proposal: ArrowLeftRight,
-  version: Layers,
-  approval: FileText,
-};
-
-export function ActivityPanel({ events }: { events: ActivityEvent[] }) {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-zinc-100 px-3 py-2.5">
-        <p className="text-sm font-semibold text-zinc-900">Activity</p>
-        <p className="text-xs text-zinc-500">Dòng thời gian sự kiện</p>
-      </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        {events.map((e) => {
-          const Icon = ACTIVITY_ICON[e.kind];
-          return (
-            <div key={e.id} className="flex gap-2.5 rounded-lg p-2 hover:bg-zinc-50">
-              <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-zinc-100 text-zinc-500">
-                <Icon className="size-3.5" />
-              </span>
-              <div className="min-w-0">
-                <p className="text-[13px] leading-snug text-zinc-900">
-                  <span className="font-medium">{e.actor}</span> — {e.summary}
-                </p>
-                {e.detail && <p className="mt-0.5 text-xs text-zinc-500">{e.detail}</p>}
-                <p className="mt-0.5 text-[11px] text-zinc-400">{e.at}</p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+  const filtered = pages.filter((page) => `${page.title} ${page.path}`.toLowerCase().includes(query.toLowerCase().trim()));
+  return <PanelShell title="Pages" description="Điều hướng các trang trong website" count={pages.length} onClose={onClose}>
+    <div className="panel-toolbar"><label className="panel-search"><Search className="size-3.5" /><input aria-label="Tìm trang" placeholder="Tìm tên hoặc đường dẫn…" value={query} onChange={(event) => setQuery(event.target.value)} /></label></div>
+    <div className="panel-content p-3 space-y-2">{filtered.length === 0 && <PanelEmpty>Không tìm thấy trang phù hợp.</PanelEmpty>}{filtered.map((page) => <button key={page.path} type="button" className={cn("panel-card panel-selectable flex items-center gap-3", currentRoute === page.path && "is-selected")} aria-current={currentRoute === page.path ? "page" : undefined} onClick={() => onNavigate(page.path)}><FileText className="size-4 shrink-0 text-zinc-400" /><div className="min-w-0 flex-1"><p className="text-xs font-semibold">{page.title}</p><p className="mt-1 truncate text-[11px] text-zinc-400">{page.path}</p></div>{page.feedbackCount > 0 && <span className="flex items-center gap-1 text-[10px] text-zinc-500"><MessageSquare className="size-3" />{page.feedbackCount}</span>}{currentRoute === page.path && <Check className="size-4 text-violet-600" />}</button>)}</div>
+  </PanelShell>;
 }

@@ -5,6 +5,12 @@
 
 > **Trạng thái tài liệu:** thiết kế/contract, chưa phải bằng chứng sản phẩm hoạt động. Để go-live phải chạy test trên URL đã publish. V4 thay thế v3; không tự động xác nhận mọi website tương thích.
 
+## Frontend hiện hành
+
+Xem [REVIEW_UI_CURRENT](docs/REVIEW_UI_CURRENT.md) để biết toolbar, luồng comment và giới hạn đã triển khai. Chạy `npm install` rồi `npm run dev`; mở URL **http://127.0.0.1:port** được in ra; kiểm tra bằng `npm run build`. Frontend Studio Shoes lưu feedback trên trình duyệt. URL HTTPS bên ngoài hiển thị qua **Node reverse proxy gateway cục bộ**, không nhúng trực tiếp web gốc. `npm run preview` cũng khởi động gateway; static hosting chỉ có `dist/` không đủ. Chưa có backend tài khoản/persistence/realtime; công cụ review web ngoài hiện chạy ở mức prototype local. Xem [PROXY_IMPLEMENTATION](docs/PROXY_IMPLEMENTATION.md) để biết cách chạy, phạm vi đã làm và yêu cầu khi deploy. Version/Compare ở footer; toolbar Select/Comment/Markup/Edit Text; rail Feedback/Versions/Pages. Tài liệu UI hiện hành thay thế các layout cũ trong các spec sản phẩm bên dưới.
+
+Website ngoài demo đã mở các công cụ/panel ở mức UI/UX, với lớp ghim/vùng góp ý/hình vẽ và phản hồi lưu local theo dự án. Thanh trạng thái preview đã được bỏ. Chỉnh DOM văn bản trực tiếp vẫn chỉ có trên demo.
+
 ## Một luồng trải nghiệm duy nhất
 
 1. Owner đã đăng nhập bấm **New Project** và nhập một URL `https://...`; tên project có thể tự gợi ý từ hostname và được sửa.
@@ -41,9 +47,9 @@ Sơ đồ chi tiết, status/state machine, mẫu API và bảng lỗi xem **[CR
 | [PROXY_ENGINE.md](docs/PROXY_ENGINE.md) | Gateway, request policies, URL rewrite, SDK |
 | [SECURITY_MODEL.md](docs/SECURITY_MODEL.md) | SSRF, session, origin isolation và abuse |
 | [VERSIONING.md](docs/VERSIONING.md) | **Versions P0:** V1/V2/V3, baseline, feedback theo phiên bản, carry-forward, compare và approval |
-| [REALTIME_COLLABORATION.md](docs/REALTIME_COLLABORATION.md) | **Layout mới + cộng tác:** 6 tab, Properties contextual, Compare header, People/cursors/follow/shared drafts |
+| [REALTIME_COLLABORATION.md](docs/REALTIME_COLLABORATION.md) | **Cộng tác P1:** People/cursors/follow/shared drafts; layout theo REVIEW_UI_CURRENT |
 | [REVIEW_PORTAL_FULL_SPEC.md](docs/REVIEW_PORTAL_FULL_SPEC.md) | Full Review Portal, chức năng và phân kỳ; Assets hoãn |
-| [INSPECT_STUDIO.md](docs/INSPECT_STUDIO.md) | **Inspect v6:** khoanh/vẽ, sửa chữ ngay trên web, style, responsive, Changes; các frame UI cần thiết kế |
+| [INSPECT_STUDIO.md](docs/INSPECT_STUDIO.md) | **Inspect hiện hành:** toolbar footer, markup, comment và sửa headline |
 | [INSPECT_STUDIO_RESEARCH.md](docs/INSPECT_STUDIO_RESEARCH.md) | Nghiên cứu Pastel/Ruttl/Marker.io/BugHerd và quyết định sản phẩm |
 | [DOM_INSPECTOR.md](docs/DOM_INSPECTOR.md) | SDK editor, geometry, element selection, anchors |
 | [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | Logical schema, constraints, transaction |

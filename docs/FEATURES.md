@@ -1,5 +1,7 @@
 # Proofly — Feature Catalog F01–F20 (v4)
 
+> **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
+
 [← README](../README.md) · [Scope](PRODUCT_SCOPE.md)
 
 **Contract bắt buộc:** Tất cả website review = `LIVE_REVERSE_PROXY`; screenshot chỉ là evidence; unsupported không fallback. P0 hỗ trợ website HTTPS công khai tương thích, **không xác minh sở hữu domain**; tạo project/link được ngay, còn khả năng review phụ thuộc trạng thái proxy READY.

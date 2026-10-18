@@ -40,3 +40,7 @@
 - Mức tương thích với website có CSP, SPA, third-party APIs, fonts, auth, Service Workers, WebSockets phụ thuộc target. **Không hứa 100%.**
 - Screenshot evidence có thể tạo an toàn không? Không ảnh hưởng Live Review availability.
 - Pháp lý/ToS của website đích: người dùng phải có quyền review, hệ thống cần abuse/takedown process; không yêu cầu bước challenge nhưng không có nghĩa được phép sử dụng trái phép.
+
+## ADR-018 — UI review hiện hành (18/10/2026)
+
+Layout và phạm vi tool của ADR-016 được thay thế bởi [REVIEW_UI_CURRENT](docs/REVIEW_UI_CURRENT.md): footer Select/Comment/Markup/Edit Text, Version/Compare ở footer, rail Feedback/Versions/Pages. Không Style/Measure/Text Note/Record. Pin thuộc luồng tạo issue. Backend/proxy/security contracts giữ nguyên; localStorage demo không phải server persistence, hình vẽ và headline chưa là proposal đã lưu.

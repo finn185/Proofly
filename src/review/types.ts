@@ -2,18 +2,31 @@
 
 export type AppMode = "browse" | "inspect" | "comment";
 
-export type PanelTab = "tools" | "feedback" | "changes" | "versions" | "pages" | "activity";
+export type PanelTab = "feedback" | "changes" | "versions" | "pages" | "activity";
 
-export type ToolId = "select" | "markup" | "edit-text" | "style" | "measure";
+export type ToolId = "select" | "comment" | "markup" | "edit-text";
 
 export type MarkupToolId =
-  | "pin"
+  | "arrow"
   | "rectangle"
   | "circle"
-  | "arrow"
   | "pen"
-  | "highlight"
-  | "text-note";
+  | "highlight";
+
+export const MARKUP_COLORS = [
+  { id: "purple", value: "#8b5cf6", label: "Tím" },
+  { id: "red", value: "#ef4444", label: "Đỏ" },
+  { id: "orange", value: "#f97316", label: "Cam" },
+  { id: "yellow", value: "#eab308", label: "Vàng" },
+  { id: "green", value: "#10b981", label: "Xanh lá" },
+  { id: "blue", value: "#3b82f6", label: "Xanh dương" },
+  { id: "pink", value: "#ec4899", label: "Hồng" },
+  { id: "dark", value: "#18181b", label: "Đen" },
+] as const;
+
+export type MarkupColor = (typeof MARKUP_COLORS)[number]["value"];
+
+export type Annotation = { documentHeight?: number; id: string; scope: string; kind: MarkupToolId; x: number; y: number; w: number; h: number; points: { x: number; y: number }[]; note: string; color?: string; reverseX?: boolean; reverseY?: boolean };
 
 export type DemoRoute = "/" | "/products" | "/about" | `/products/${string}`;
 
@@ -46,7 +59,15 @@ export interface ReviewVersion {
 
 export type IssueStatus = "new" | "in-progress" | "in-review" | "done" | "reopened";
 
+export interface CommentAttachment {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export interface Comment {
+  editedAt?: string;
+  attachments?: CommentAttachment[];
   id: string;
   author: string;
   authorRole: "owner" | "guest" | "approver";
@@ -54,7 +75,22 @@ export interface Comment {
   createdAt: string;
 }
 
+export interface IssueArea {
+  points?: { x: number; y: number }[];
+  color?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind?: MarkupToolId;
+}
+
 export interface Issue {
+  projectId?: string;
+  editedAt?: string;
+  anchor?: { x: number; y: number; viewportWidth: number; documentHeight?: number };
+  area?: IssueArea;
+  createdAtTimestamp: number;
   id: string;
   code: string;
   title: string;
@@ -112,6 +148,7 @@ export interface Participant {
   role: "owner" | "guest" | "approver";
   color: string;
   online: boolean;
+  avatar?: string;
 }
 
 export type ComparePairKind = "proposal" | "versions";

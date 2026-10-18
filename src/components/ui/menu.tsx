@@ -96,7 +96,16 @@ DropdownMenuSeparator.displayName = "DropdownMenuSeparator";
 const TooltipProvider = TooltipPrimitive.Provider;
 
 const Tooltip = TooltipPrimitive.Root;
-const TooltipTrigger = TooltipPrimitive.Trigger;
+const TooltipTrigger = React.forwardRef<
+  React.ComponentRef<typeof TooltipPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
+>(({ onFocus, ...props }, ref) => (
+  <TooltipPrimitive.Trigger {...props} ref={ref} onFocus={(event) => {
+    onFocus?.(event);
+    if (event.currentTarget.dataset.dismissFocus === "true") event.preventDefault();
+  }} />
+));
+TooltipTrigger.displayName = "TooltipTrigger";
 
 const TooltipContent = React.forwardRef<
   React.ComponentRef<typeof TooltipPrimitive.Content>,

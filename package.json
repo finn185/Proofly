@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": { "node": ">=22" },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -15,7 +16,13 @@
     "@radix-ui/react-tooltip": "^1.1.8",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "es-module-lexer": "^3.0.4",
+    "ipaddr.js": "^2.5.0",
     "lucide-react": "^0.475.0",
+    "parse-srcset": "^1.0.2",
+    "parse5": "^8.0.1",
+    "postcss": "^8.5.30",
+    "postcss-value-parser": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^3.0.1"

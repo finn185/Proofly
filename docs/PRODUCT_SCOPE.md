@@ -1,5 +1,7 @@
 # Proofly — Product Scope P0/P1/P2 (v6 Inspect revision)
 
+> **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
+
 [← README](../README.md) · [Canonical Flow](CREATE_PROJECT_FLOW.md)
 
 ## P0 — Must-have (live-only)

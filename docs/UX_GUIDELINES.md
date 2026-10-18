@@ -1,5 +1,7 @@
 # Proofly — UX & Screen Guidelines (v4)
 
+> **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
+
 [← README](../README.md) · [Canonical Flow](CREATE_PROJECT_FLOW.md)
 
 ## 1. UX principles
@@ -32,24 +34,11 @@ Success header `Your project is ready to share` with copyable `/r/{opaqueToken}`
 
 ## 4. Review host layout
 
-Topbar có version selector V1/V2/V3 và Current/History; Versions là tab P0 riêng theo [VERSIONING](VERSIONING.md). Chuyển version giữ nguyên chiều rộng website, xử lý draft và không hiển thị live hiện tại giả làm lịch sử. Full rail sáu tab, core bốn tab.
+Header giữ project/modes/viewport/URL/People/Share. Version và Compare ở footer trái; footer giữa là Select/Comment/Markup/Edit Text. Rail phải có Feedback/Versions/Pages và nút thu gọn. Không Tools panel, Style, Measure, Text Note hoặc Record Video.
 
-```text
-┌────────────────────────────────────────────────────────────────┐
-│ ABC Shoes  · /products  · Live status  Browse | Inspect | Comment │
-├────────────────────────────────────────────────────────────────┤
-│  ISOLATED PROXY PREVIEW — FULL WIDTH                     Tools │
-│  Live DOM, same-route navigation                     Feedback │
-│  Inline editing + contextual toolbar                  Changes │
-│  Rail: Tools, Feedback, Changes, Versions, Pages, Activity    │
-│  Header: Compare + People; Style popover at selection        │
-└────────────────────────────────────────────────────────────────┘
-```
+Comment mở chế độ đặt pin; click website để viết góp ý, gửi mới tạo issue. Feedback mở list gọn, chọn issue mới mở hai cột; reply/resolve/reopen dùng cùng dữ liệu với pin. Markup Pin là shortcut Comment; các shape có nút góp ý ở selection. Xem [luồng và giới hạn hiện hành](REVIEW_UI_CURRENT.md).
 
-- `Browse` interacts with supported public GET site links; pointer overlay doesn't block browse.
-- `Inspect` ưu tiên full-width; rail 6 tab Tools/Feedback/Changes/Versions/Pages/Activity, bốn tab đầu P0. Icon + nhãn ngang ngắn, badge rõ, một overlay mở; Style tại selection, Compare header, avatar stack mở People. Assets hoãn. Cursors, remote selection, Follow, shared drafts và reconnect P1 theo [REALTIME_COLLABORATION](REALTIME_COLLABORATION.md). Không resize iframe hoặc mất draft khi toggle.
-- `Comment` place pin/rectangle anchored to current route/context; before leaving unsaved draft warn.
-- Loaded preview is iframe of **proxy URL** on separate site, not original site iframe; parent bridge by checked postMessage.
+Production preview phải qua isolated proxy và SDK handshake; source demo hiện chưa có gateway, custom URL chỉ xem và không hiển thị READY giả.
 
 ## 5. Status + error UX (no fallback)
 
