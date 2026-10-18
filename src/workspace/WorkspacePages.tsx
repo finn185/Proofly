@@ -14,7 +14,6 @@ import {
   Globe,
   HelpCircle,
   LayoutDashboard,
-  Maximize2,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -184,25 +183,6 @@ function Shell({
           </div>
 
           <div className="ws-header-right">
-            <button type="button" className="ws-header-icon-btn" title="More options">
-              <MoreHorizontal size={17} />
-            </button>
-
-            <button
-              type="button"
-              className="ws-header-outline-btn"
-              onClick={() => {
-                if (!document.fullscreenElement) {
-                  document.documentElement.requestFullscreen().catch(() => {});
-                } else {
-                  document.exitFullscreen().catch(() => {});
-                }
-              }}
-            >
-              <Maximize2 size={14} />
-              <span>Focus Mode</span>
-            </button>
-
             {headerAction ? (
               headerAction
             ) : (
