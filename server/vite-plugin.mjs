@@ -37,6 +37,9 @@ export default function prooflyGateway() {
       const hasProxy = Boolean(
         request.headers['x-forwarded-host'] ||
         request.headers['x-forwarded-proto'] ||
+        request.headers['x-forwarded-for'] ||
+        request.headers['forwarded'] ||
+        request.headers['x-real-ip'] ||
         process.versions?.webcontainer ||
         process.env?.BOLT ||
         process.env?.STACKBLITZ

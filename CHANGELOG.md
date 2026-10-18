@@ -1,5 +1,14 @@
 # Proofly — Changelog
 
+## Preview worked only on localhost — 18/10/2026
+
+- Fixed live preview showing "Trang không phản hồi qua gateway" on Bolt.new while working locally: the session's application origin is now taken from the browser `Origin` header (then `appOrigin` in the payload, then `x-forwarded-proto`/`Host`). Sandboxes terminate TLS in front and often omit `x-forwarded-proto`, so a header-derived `http://` origin broke the CSP `frame-ancestors` and every `postMessage` target, leaving the iframe blank until the 25 s timeout.
+- Remote sessions (`/__proofly__/s/<id>`) no longer require host equality on preview/status routes — the 40-hex session id is the capability — and the injected bridge posts with target `*` in remote mode while still validating `source`, `sessionId` and `nonce`.
+- The client rewrites a remote `previewUrl` onto `window.location.origin` (fixing mixed content and proxy-rewritten hosts) and probes it with `HEAD` before mounting the iframe, so 403/410/502 now surface as a specific message instead of a 25 s timeout.
+- Gateway failures now log the real cause to the terminal (`[proofly] preview failed ...`) while the UI keeps its short user-facing sentence.
+- Proxy detection now also reads `x-forwarded-for`, `forwarded` and `x-real-ip`, so a proxy that rewrites `Host` to loopback no longer triggers the `localhost` → `127.0.0.1` redirect that would point the browser at its own machine; `sec-fetch-site: same-origin` is accepted for session creation when the browser reports a foreign origin.
+- Verified: `vite dev` and `vite preview` both create sessions and serve rewritten HTML with `frame-ancestors` matching a simulated `https://abc.bolt.host` page while the server sees `Host: localhost:<port>` and no `x-forwarded-proto`; local `*.localhost` sessions unchanged; `npm run build` passes. No test cases, test files or test suites were added.
+
 ## Run on Bolt.new / StackBlitz — 18/10/2026
 
 - Fixed `npm run build` failing on hosted sandboxes with `Cannot find package 'ipaddr.js' imported from .../vite.config.ts.timestamp-*.mjs`: the Vite config no longer bundles the preview gateway, and the gateway is imported only when the dev/preview server starts.

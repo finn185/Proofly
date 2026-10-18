@@ -63,6 +63,9 @@ export async function createGateway() {
       const failure = safeError(error);
       session.status = failure.status >= 500 ? 'TEMPORARY_ERROR' : 'UNSUPPORTED';
       session.error = { code: failure.code, message: failure.message };
+      // The UI only shows a user-facing sentence; the terminal keeps the real cause.
+      console.warn(`[proofly] preview failed for ${session.websiteUrl}: ${failure.code} ${failure.message}`
+        + (error instanceof ProxyError ? '' : ` (${error?.message ?? error})`));
     }
   }
 
@@ -77,7 +80,11 @@ export async function createGateway() {
     const session = sessions.get(id);
     const remote = session?.remote === true;
     const previewHost = session ? new URL(session.previewOrigin).host : '';
-    if (!session || (rawHost !== previewHost && effectiveHost !== previewHost) || session.expiresAt <= Date.now()) {
+    // Remote sessions are addressed by path on whatever host the sandbox proxy
+    // presents, so the 40-hex session id is the capability and the host is not
+    // comparable. Local sessions keep the strict per-session host check.
+    const hostMismatch = !remote && rawHost !== previewHost && effectiveHost !== previewHost;
+    if (!session || hostMismatch || session.expiresAt <= Date.now()) {
       throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy quay lại Proofly và kết nối lại.', 410);
     }
     if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Bản xem trước chỉ hỗ trợ GET/HEAD, không hỗ trợ Service Worker.', 405);
@@ -155,7 +162,10 @@ export async function createGateway() {
       process.versions?.webcontainer ||
       process.env?.BOLT ||
       process.env?.STACKBLITZ ||
-      forwardedHost
+      forwardedHost ||
+      request.headers['x-forwarded-for'] ||
+      request.headers.forwarded ||
+      request.headers['x-real-ip']
     );
 
     // The current application has no account auth: block explicit cross-site calls in pure local mode.
@@ -169,6 +179,21 @@ export async function createGateway() {
     const appOrigin = `${forwardedProto}://${host}`;
     const path = new URL(request.url, appOrigin).pathname;
 
+    // Hosted sandboxes (Bolt.new, StackBlitz) terminate TLS in front of the app and
+    // do not always forward `x-forwarded-proto`, so the header-derived scheme can be
+    // `http` while the page really runs on `https`. That mismatch breaks both the
+    // `frame-ancestors` CSP and every `postMessage` target origin, which is
+    // indistinguishable from "the website never answered". The browser's own
+    // `Origin` header is authoritative and cannot be forged by page script.
+    const parseOrigin = (value) => {
+      if (typeof value !== 'string' || !value || value === 'null' || value.length > 200) return null;
+      let url;
+      try { url = new URL(value); } catch { return null; }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+      return url.origin;
+    };
+    const browserOrigin = parseOrigin(request.headers.origin);
+
     if (request.method === 'POST' && path === API) {
       let sameSiteOrigin = false;
       if (isContainer) {
@@ -180,6 +205,10 @@ export async function createGateway() {
         } catch {
           sameSiteOrigin = !request.headers.origin;
         }
+        // A proxy that rewrites `Host` to loopback makes the two hosts differ even
+        // though the browser issued a same-origin request. `sec-fetch-site` is set by
+        // the browser itself, so it cannot be forged by page script.
+        if (!sameSiteOrigin && browserOrigin && request.headers['sec-fetch-site'] === 'same-origin') sameSiteOrigin = true;
       }
 
       if (!sameSiteOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) {
@@ -196,14 +225,20 @@ export async function createGateway() {
       try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
       if (typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
       const websiteUrl = publicUrl(input.websiteUrl);
+      const sessionOrigin = browserOrigin ?? parseOrigin(input.appOrigin) ?? appOrigin;
       // Replacing a target revokes previous sessions for this project.
-      for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === appOrigin) sessions.delete(id);
+      for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === sessionOrigin) sessions.delete(id);
       const id = randomBytes(20).toString('hex');
-      const remote = !port || isContainer || !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
+      // A page that reports a different host than this request proves the app sits
+      // behind a proxy, so per-session `*.localhost` hosts are unreachable and the
+      // preview must be path-scoped instead.
+      const browserHost = browserOrigin ? new URL(browserOrigin).host : '';
+      const proxied = Boolean(browserHost && browserHost !== rawHost && browserHost !== host);
+      const remote = !port || isContainer || proxied || !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
       const session = {
         id, nonce: randomBytes(20).toString('hex'), projectId: input.projectId,
-        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin, remote,
-        previewOrigin: remote ? `${appOrigin}/__proofly__/s/${id}` : `http://${id}.localhost:${port}`,
+        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin: sessionOrigin, remote,
+        previewOrigin: remote ? `${sessionOrigin}/__proofly__/s/${id}` : `http://${id}.localhost:${port}`,
         resources: new Map(),
         status: 'PROBING', expiresAt: Date.now() + SESSION_TTL,
         requests: 0, window: Date.now(), active: 0,
@@ -215,7 +250,8 @@ export async function createGateway() {
       const id = new RegExp(`^${API}/([a-f0-9]{40})$`).exec(path)?.[1];
       const session = sessions.get(id);
       const sessionHost = session ? new URL(session.appOrigin).host : '';
-      if (!session || (sessionHost !== host && sessionHost !== rawHost) || session.expiresAt <= Date.now()) {
+      const hostMismatch = !session?.remote && sessionHost !== host && sessionHost !== rawHost;
+      if (!session || hostMismatch || session.expiresAt <= Date.now()) {
         throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
       }
       if (request.method === 'DELETE') { sessions.delete(id); response.writeHead(204); response.end(); return; }
@@ -231,6 +267,7 @@ export async function createGateway() {
       if (request.url?.startsWith('/__proofly__/s/')) {
         void servePreview(request, response).catch((error) => {
           const failure = safeError(error);
+          if (failure.status >= 500) console.warn(`[proofly] preview request ${request.url} failed: ${failure.code} (${error?.message ?? error})`);
           if (!response.headersSent) json(response, failure.status, { error: failure.code, message: failure.message });
           else response.destroy();
         });

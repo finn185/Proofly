@@ -144,7 +144,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       try {
         const created = await readResponse(await fetch(API, {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ projectId, websiteUrl }), signal: controller.signal,
+          body: JSON.stringify({ projectId, websiteUrl, appOrigin: window.location.origin }), signal: controller.signal,
         }));
         id = created.id;
         while (!controller.signal.aborted) {
@@ -155,6 +155,14 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
             const hostSession = !remote && /^[a-f0-9]{40}\.localhost$/.test(preview.hostname) && preview.protocol === "http:";
             if ((!hostSession && !remote) || preview.username || preview.password
               || typeof data.nonce !== "string" || !Number.isFinite(data.expiresAt)) throw new Error("Gateway trả về địa chỉ xem trước không hợp lệ.");
+            // The gateway can only infer the public origin from proxy headers, and
+            // hosted sandboxes (Bolt.new, StackBlitz) often report `http` or an
+            // internal host. Mixed content, `frame-ancestors` and postMessage target
+            // origins all compare against the real page origin, so a path-scoped
+            // preview must always be requested through the origin serving this page.
+            if (remote) { preview.protocol = window.location.protocol; preview.host = window.location.host; }
+            const probe = await fetch(preview.href, { method: "HEAD", cache: "no-store", signal: controller.signal });
+            if (!probe.ok) throw new Error(`Gateway không phục vụ được bản xem trước (HTTP ${probe.status}). Xem terminal để biết nguyên nhân.`);
             if (!disposed) { setSession({ id: data.id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote }); setPhase("loading"); }
             return;
           }

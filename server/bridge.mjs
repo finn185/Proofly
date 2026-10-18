@@ -5,6 +5,11 @@ export function previewBridge(config) {
   const resourcePrefix = '/__proofly__/resource/';
   let sequence = 0;
   let currentUrl = config.documentUrl;
+  // The gateway may only know the app origin through proxy headers, and sandbox
+  // proxies (Bolt.new, StackBlitz) can disagree about the scheme. In remote mode
+  // the session id + nonce authenticate the message, so a narrow target origin
+  // would only risk silently dropping every report.
+  const messageTarget = config.remote ? '*' : config.appOrigin;
   const report = (type, detail = '', payload = {}) => {
     if (type === 'NAVIGATED' || type === 'LOADED') {
       const url = new NativeURL(detail);
@@ -13,7 +18,7 @@ export function previewBridge(config) {
     parent.postMessage({
       protocol: 'proofly-preview-v1', sessionId: config.sessionId, nonce: config.nonce,
       seq: ++sequence, type, detail: String(detail).slice(0, 300), ...payload,
-    }, config.appOrigin);
+    }, messageTarget);
   };
   const upstreamUrl = () => {
     const actual = new NativeURL(location.href);
@@ -129,7 +134,12 @@ export function previewBridge(config) {
   try { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new TypeError('Service workers are unavailable in preview')); } catch { /* worker-src none also enforces this. */ }
   window.addEventListener('message', (event) => {
     const message = event.data;
-    if (event.source !== parent || event.origin !== config.appOrigin || message?.protocol !== 'proofly-preview-v1'
+    // In remote mode the host posts with target '*', so the received origin is the
+    // app origin exactly as the browser sees it and can differ from the origin the
+    // gateway inferred from proxy headers. Source + session id + nonce still pin
+    // the message to this preview.
+    const trustedOrigin = config.remote || event.origin === config.appOrigin;
+    if (event.source !== parent || !trustedOrigin || message?.protocol !== 'proofly-preview-v1'
       || message.sessionId !== config.sessionId || message.nonce !== config.nonce) return;
     if (message.type === 'PING') { report('ALIVE'); scheduleGeometry(); }
     if (message.type === 'SCROLL' && Number.isFinite(message.x) && Number.isFinite(message.y)) {
