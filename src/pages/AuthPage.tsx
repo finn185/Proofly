@@ -3,14 +3,13 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   Eye,
   EyeOff,
   Lock,
   Mail,
   LoaderCircle,
   CircleAlert,
-  MessageCircle,
+  Sparkles,
 } from "lucide-react";
 import ProoflyLogo from "@/components/ProoflyLogo";
 
@@ -31,19 +30,19 @@ function Field({ label, icon, error, trailing, id, ...inputProps }: FieldProps) 
         {label}
       </label>
       <div
-        className={`relative flex items-center rounded-xl border bg-slate-50/60 transition-all focus-within:bg-white ${
+        className={`relative flex items-center rounded-xl border bg-white transition-all ${
           error
             ? "border-red-300 focus-within:border-red-400 focus-within:ring-3 focus-within:ring-red-500/10"
-            : "border-slate-200 focus-within:border-[#087BFF] focus-within:ring-3 focus-within:ring-[#087BFF]/10"
+            : "border-slate-200 focus-within:border-[#087BFF] focus-within:ring-3 focus-within:ring-[#087BFF]/15"
         }`}
       >
         <span className="pl-3.5 text-slate-400 flex-shrink-0 [&>svg]:w-4 [&>svg]:h-4">{icon}</span>
         <input
           id={id}
           {...inputProps}
-          className="w-full bg-transparent px-3 py-2.5 text-sm text-slate-800 placeholder-slate-400 outline-none"
+          className="w-full bg-transparent px-3 py-3 text-sm text-slate-800 placeholder-slate-400 outline-none"
         />
-        {trailing && <span className="pr-2.5 flex-shrink-0">{trailing}</span>}
+        {trailing && <span className="pr-2 flex-shrink-0">{trailing}</span>}
       </div>
       {error && (
         <p className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-red-500">
@@ -64,63 +63,6 @@ function PasswordToggle({ visible, onToggle }: { visible: boolean; onToggle: () 
     >
       {visible ? <EyeOff size={15} /> : <Eye size={15} />}
     </button>
-  );
-}
-
-const PANEL_BULLETS = [
-  "Pin comments and report bugs right on the page",
-  "Invite your team and clients to any review link",
-  "Keep every revision and decision in one place",
-];
-
-function BrandPanel() {
-  return (
-    <div className="relative hidden lg:flex w-[46%] max-w-[560px] flex-col justify-between overflow-hidden bg-[#0052CC] p-12 text-white">
-      {/* Ambient decoration */}
-      <div className="absolute -top-32 -right-32 h-96 w-96 rounded-full bg-[#087BFF]/50 blur-3xl" />
-      <div className="absolute -bottom-40 -left-24 h-96 w-96 rounded-full bg-[#06B6D4]/25 blur-3xl" />
-      <div className="absolute inset-0 bg-gradient-to-br from-[#0866F5]/40 via-transparent to-[#0040A8]/60" />
-
-      <div className="relative">
-        <div className="flex items-center gap-2.5">
-          <ProoflyLogo size="md" variant="icon" />
-          <span className="text-xl font-extrabold tracking-tight">Proofly</span>
-        </div>
-      </div>
-
-      <div className="relative">
-        <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-[#BFD9FF]">
-          Visual feedback for websites
-        </p>
-        <h2 className="text-3xl font-extrabold leading-[1.2] tracking-tight">
-          Website feedback,
-          <br />
-          right where it belongs.
-        </h2>
-        <ul className="mt-8 space-y-3.5">
-          {PANEL_BULLETS.map((bullet) => (
-            <li key={bullet} className="flex items-start gap-3 text-sm text-[#DDEBFF]">
-              <span className="mt-0.5 grid h-5 w-5 flex-shrink-0 place-items-center rounded-full bg-white/15">
-                <Check size={12} className="text-white" />
-              </span>
-              {bullet}
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="relative rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-sm">
-        <div className="flex items-center gap-3">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-white text-[#0866F5]">
-            <MessageCircle size={16} />
-          </span>
-          <div>
-            <p className="text-sm font-semibold">“Our clients finally see feedback in context.”</p>
-            <p className="mt-1 text-xs text-[#BFD9FF]">Design studio team, reviewing every release</p>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -167,24 +109,27 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
     });
 
   return (
-    <div className="min-h-screen bg-white text-slate-800 flex font-sans selection:bg-[#EAF4FF] selection:text-[#0055F4]">
-      {/* Form side */}
-      <div className="relative flex flex-1 flex-col px-5 py-8 sm:px-10 lg:px-16 xl:px-24">
-        <div className="absolute top-0 inset-x-0 h-72 bg-gradient-to-b from-[#EAF4FF]/70 via-[#EAF4FF]/25 to-transparent pointer-events-none lg:hidden" />
+    <div className="min-h-screen bg-[#F6F9FE] text-slate-800 flex flex-col items-center px-4 py-10 sm:py-14 font-sans selection:bg-[#EAF4FF] selection:text-[#0055F4]">
+      {/* Soft ambient background */}
+      <div className="pointer-events-none fixed inset-0 -z-10">
+        <div className="absolute -top-40 left-1/2 h-[480px] w-[820px] -translate-x-1/2 rounded-full bg-[#EAF4FF]/80 blur-3xl" />
+        <div className="absolute bottom-0 right-0 h-72 w-72 rounded-full bg-[#DCEBFF]/50 blur-3xl" />
+      </div>
 
-        <Link
-          to="/"
-          className="relative inline-flex items-center gap-1.5 self-start rounded-lg px-1.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:text-[#0055F4]"
-        >
-          <ArrowLeft size={14} /> Back to home
-        </Link>
+      <Link
+        to="/"
+        className="inline-flex items-center gap-1.5 self-start rounded-lg px-1.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:text-[#0055F4]"
+      >
+        <ArrowLeft size={14} /> Back to home
+      </Link>
 
-        <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10">
-          <div className="mb-8 lg:hidden">
-            <ProoflyLogo size="md" variant="full" />
-          </div>
+      <div className="mt-8 flex w-full max-w-md flex-1 flex-col justify-center">
+        <div className="mb-7 flex justify-center">
+          <ProoflyLogo size="lg" variant="full" />
+        </div>
 
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-[1.75rem]">
+        <div className="rounded-3xl border border-white bg-white/80 p-8 shadow-[0_24px_70px_-20px_rgba(23,58,128,0.18)] backdrop-blur-xl sm:p-10">
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
             {isRegister ? "Create your account" : "Welcome back"}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-500">
@@ -220,7 +165,7 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
               Continue with Google
             </button>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 py-1">
               <span className="h-px flex-1 bg-slate-200" />
               <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                 or with email
@@ -352,7 +297,7 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
             </form>
           </div>
 
-          <p className="mt-8 text-center text-xs text-slate-500">
+          <p className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-500">
             {isRegister ? "Already have an account? " : "Don't have an account? "}
             <Link
               to={isRegister ? "/login" : "/register"}
@@ -362,9 +307,12 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
             </Link>
           </p>
         </div>
-      </div>
 
-      <BrandPanel />
+        <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[11px] font-medium text-slate-400">
+          <Sparkles size={12} />
+          Free forever for small teams · No credit card required
+        </p>
+      </div>
     </div>
   );
 }
