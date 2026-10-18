@@ -135,7 +135,8 @@ export async function rewriteHtml(source, documentUrl, session) {
   for (const child of scripts) child.value = await rewriteJs(child.value, base, session);
   const config = JSON.stringify({
     sessionId: session.id, nonce: session.nonce, appOrigin: session.appOrigin,
-    upstreamOrigin: session.origin, documentUrl, resources: Object.fromEntries(session.resources),
+    previewBase: session.previewOrigin, upstreamOrigin: session.origin,
+    documentUrl, resources: Object.fromEntries(session.resources),
   }).replace(/</g, '\\u003c');
   const bridge = parseFragment(`<script>(${previewBridge.toString()})(${config});</script>`).childNodes[0];
   bridge.parentNode = head;

@@ -24,12 +24,13 @@ interface Session {
   nonce: string;
   previewUrl: string;
   expiresAt: number;
+  remote: boolean;
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 const API = "/api/preview-sessions";
 
 async function readResponse(response: Response) {
-  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Gateway chưa chạy. Hãy mở ứng dụng bằng npm run dev hoặc npm run preview.");
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Không nhận được phản hồi từ gateway. Hãy bấm Thử lại; nếu vẫn lỗi, hãy mở ứng dụng qua địa chỉ 127.0.0.1 được in ra khi khởi động.");
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.message === "string" ? data.message : "Không kết nối được gateway.");
   return data;
@@ -52,7 +53,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
   const send = (type: string, payload: object) => {
-    if (session) frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type, ...payload }, new URL(session.previewUrl).origin);
+    if (session) frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type, ...payload }, session.remote ? "*" : new URL(session.previewUrl).origin);
   };
   useEffect(() => {
     if (phase === "live" && currentPath.current !== null && pagePath !== currentPath.current) {
@@ -146,9 +147,11 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
           const data = await readResponse(await fetch(`${API}/${id}`, { signal: controller.signal, cache: "no-store" }));
           if (data.status === "PREVIEW_AVAILABLE") {
             const preview = new URL(data.previewUrl);
-            if (!/^[a-f0-9]{40}\.localhost$/.test(preview.hostname) || preview.protocol !== "http:" || preview.username || preview.password
+            const remote = preview.pathname.startsWith("/__proofly__/s/");
+            const hostSession = !remote && /^[a-f0-9]{40}\.localhost$/.test(preview.hostname) && preview.protocol === "http:";
+            if ((!hostSession && !remote) || preview.username || preview.password
               || typeof data.nonce !== "string" || !Number.isFinite(data.expiresAt)) throw new Error("Gateway trả về địa chỉ xem trước không hợp lệ.");
-            if (!disposed) { setSession({ id: data.id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt }); setPhase("loading"); }
+            if (!disposed) { setSession({ id: data.id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote }); setPhase("loading"); }
             return;
           }
           if (data.status !== "PROBING") throw new Error(data.error?.message ?? "Website này chưa tương thích với bản xem trước.");
@@ -183,9 +186,10 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       timer = window.setTimeout(() => fail("Trang không phản hồi qua gateway. Website có thể yêu cầu đăng nhập, chống bot hoặc dùng tính năng chưa hỗ trợ."), 25_000);
     };
     waitForPage();
-    const origin = new URL(session.previewUrl).origin;
+    const origin = session.remote ? "null" : new URL(session.previewUrl).origin;
+    const target = session.remote ? "*" : new URL(session.previewUrl).origin;
     const pingFrame = () => {
-      frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" }, origin);
+      frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" }, target);
     };
     function receive(event: MessageEvent) {
       const message = event.data;
@@ -308,11 +312,11 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
         {session && <ReviewSurface width={width} availableWidth={availableWidth}>
           <iframe ref={frame} src={session.previewUrl} title={name} className="block w-full border-0 bg-white"
             style={{ height, pointerEvents: isBrowsing ? "auto" : "none" }}
-            sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"
+            sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
               frame.current?.contentWindow?.postMessage(
                 { protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" },
-                new URL(session.previewUrl).origin
+                session.remote ? "*" : new URL(session.previewUrl).origin
               );
             }}
             onError={() => { setPhase("error"); setError("Không kết nối được tới trang xem trước."); }} />

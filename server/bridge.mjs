@@ -1,7 +1,7 @@
 // Runs before upstream scripts. This bridge reports preview health, never authorization.
 export function previewBridge(config) {
   const NativeURL = window.URL;
-  const gatewayOrigin = location.origin;
+  const previewBase = config.previewBase;
   const resourcePrefix = '/__proofly__/resource/';
   let sequence = 0;
   let currentUrl = config.documentUrl;
@@ -24,12 +24,12 @@ export function previewBridge(config) {
     const text = String(value);
     if (/^(?:data:|blob:|#)/i.test(text)) return text;
     const url = new NativeURL(text, upstreamUrl());
-    if (url.origin === gatewayOrigin) return url.href;
+    if (url.href.startsWith(previewBase)) return url.href;
     // Upgrade public HTTP asset references; the gateway itself only fetches HTTPS.
     if (url.protocol === 'http:') url.protocol = 'https:';
-    if (url.origin === config.upstreamOrigin) return gatewayOrigin + url.pathname + url.search + url.hash;
+    if (url.origin === config.upstreamOrigin) return previewBase + url.pathname + url.search + url.hash;
     const id = config.resources[url.origin];
-    if (id) return gatewayOrigin + resourcePrefix + id + url.pathname + url.search + url.hash;
+    if (id) return previewBase + resourcePrefix + id + url.pathname + url.search + url.hash;
     throw new TypeError('Proofly: destination is outside this preview session');
   }
   const originalFetch = window.fetch.bind(window);
@@ -158,8 +158,8 @@ export function previewBridge(config) {
       reportGeometry();
     }
     if (message.type === 'NAVIGATE' && typeof message.path === 'string' && message.path.startsWith('/') && !message.path.startsWith('//')) {
-      const destination = new NativeURL(message.path, gatewayOrigin);
-      if (destination.origin === gatewayOrigin && !destination.pathname.startsWith(resourcePrefix)) location.href = destination.href;
+      const destination = new NativeURL(message.path, previewBase);
+      if (destination.href.startsWith(previewBase) && !destination.pathname.startsWith(resourcePrefix)) location.href = destination.href;
     }
   });
   let reportedLoaded = false;

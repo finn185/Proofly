@@ -56,9 +56,12 @@ export async function createGateway() {
   }
 
   async function servePreview(request, response) {
-    const id = /^([a-f0-9]{40})\.localhost:\d+$/.exec(request.headers.host ?? '')?.[1];
+    const host = request.headers.host ?? '';
+    const id = /^([a-f0-9]{40})\.localhost:\d+$/.exec(host)?.[1]
+      ?? /^\/__proofly__\/s\/([a-f0-9]{40})(?:\/|\?|$)/.exec(request.url ?? '')?.[1];
     const session = sessions.get(id);
-    if (!session || request.headers.host !== new URL(session.previewOrigin).host || session.expiresAt <= Date.now()) {
+    const remote = session?.remote === true;
+    if (!session || host !== new URL(session.previewOrigin).host || session.expiresAt <= Date.now()) {
       throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy quay lại Proofly và kết nối lại.', 410);
     }
     if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Bản xem trước chỉ hỗ trợ GET/HEAD, không hỗ trợ Service Worker.', 405);
@@ -67,16 +70,19 @@ export async function createGateway() {
     if (++session.requests > 900 || session.active >= 40) throw new ProxyError('RATE_LIMITED', 'Quá nhiều yêu cầu xem trước. Vui lòng thử lại.', 429);
     session.active++;
     try {
+      const base = new URL(session.previewOrigin);
       const url = new URL(request.url, session.previewOrigin);
-      if (url.origin !== session.previewOrigin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Địa chỉ không nằm trong phiên xem trước.');
+      if (url.origin !== base.origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Địa chỉ không nằm trong phiên xem trước.');
+      const prefix = remote ? base.pathname : '';
+      const path = remote ? url.pathname.slice(prefix.length) || '/' : url.pathname;
       let target;
-      const resource = /^\/__proofly__\/resource\/([0-9]+)(\/.*)$/.exec(url.pathname);
-      if (url.pathname.startsWith('/__proofly__/') && !resource) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Tài nguyên không thuộc phiên xem trước.');
+      const resource = /^\/__proofly__\/resource\/([0-9]+)(\/.*)$/.exec(path);
+      if (path.startsWith('/__proofly__/') && !resource) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Tài nguyên không thuộc phiên xem trước.');
       if (resource) {
         const origin = [...session.resources].find(([, value]) => value === resource[1])?.[0];
         if (!origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Nguồn tài nguyên không được phép.');
         target = origin + resource[2] + url.search;
-      } else target = session.origin + url.pathname + url.search;
+      } else target = session.origin + path + url.search;
       if (/(?:^|\/)(?:logout|signout|checkout|payment|delete|remove|add_to_cart|delete_cart)(?:\/|$)/i.test(new URL(target).pathname)) {
         throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Thao tác tài khoản, giỏ hàng và thanh toán chưa được hỗ trợ.');
       }
@@ -85,9 +91,9 @@ export async function createGateway() {
         'referrer-policy': 'no-referrer',
         'x-content-type-options': 'nosniff',
         'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()',
-        'content-security-policy': `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors ${session.appOrigin}; sandbox allow-scripts allow-same-origin`,
+        'content-security-policy': `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors ${session.appOrigin}; sandbox allow-scripts${remote ? '' : ' allow-same-origin'}`,
       };
-      if (!resource && url.pathname + url.search === session.entry.split('#')[0] && session.initialHtml) {
+      if (!resource && path + url.search === session.entry.split('#')[0] && session.initialHtml) {
         const initialHtml = session.initialHtml;
         if (request.method === 'GET') session.initialHtml = null;
         response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
@@ -124,13 +130,15 @@ export async function createGateway() {
 
   async function handleApi(request, response) {
     const host = request.headers.host ?? '';
-    // The current application has no account auth. Restrict this gateway to local
-    // development/preview; it must not become a publicly accessible fetch service.
-    if (!/^(?:127\.0\.0\.1|localhost):\d+$/.test(host) || request.headers['sec-fetch-site'] === 'cross-site') throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway hiện chỉ chạy từ ứng dụng trên 127.0.0.1 hoặc localhost.', 403);
-    const appOrigin = `http://${host}`;
+    // The current application has no account auth: block explicit cross-site calls.
+    if (request.headers['sec-fetch-site'] === 'cross-site') throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway chỉ nhận yêu cầu từ cùng website của ứng dụng.', 403);
+    const forwardedProto = typeof request.headers['x-forwarded-proto'] === 'string' ? request.headers['x-forwarded-proto'].split(',')[0].trim() : '';
+    const appOrigin = `${forwardedProto === 'https' ? 'https' : 'http'}://${host}`;
     const path = new URL(request.url, appOrigin).pathname;
     if (request.method === 'POST' && path === API) {
-      if (request.headers.origin !== appOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
+      let sameSiteOrigin = false;
+      try { sameSiteOrigin = new URL(request.headers.origin ?? '').host === host; } catch { sameSiteOrigin = false; }
+      if (!sameSiteOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
       if (Date.now() - creationWindow > 60_000) { creationWindow = Date.now(); creations = 0; }
       if (++creations > 20 || sessions.size >= 80) throw new ProxyError('RATE_LIMITED', 'Bạn tạo quá nhiều phiên xem trước. Vui lòng thử lại sau.', 429);
       let raw = '';
@@ -145,10 +153,12 @@ export async function createGateway() {
       // Replacing a target revokes previous sessions for this project.
       for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === appOrigin) sessions.delete(id);
       const id = randomBytes(20).toString('hex');
+      const remote = !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
       const session = {
         id, nonce: randomBytes(20).toString('hex'), projectId: input.projectId,
-        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin,
-        previewOrigin: `http://${id}.localhost:${port}`, resources: new Map(),
+        websiteUrl: websiteUrl.href, origin: websiteUrl.origin, appOrigin, remote,
+        previewOrigin: remote ? `${appOrigin}/__proofly__/s/${id}` : `http://${id}.localhost:${port}`,
+        resources: new Map(),
         status: 'PROBING', expiresAt: Date.now() + SESSION_TTL,
         requests: 0, window: Date.now(), active: 0,
       };
@@ -158,7 +168,7 @@ export async function createGateway() {
     } else {
       const id = new RegExp(`^${API}/([a-f0-9]{40})$`).exec(path)?.[1];
       const session = sessions.get(id);
-      if (!session || session.appOrigin !== appOrigin || session.expiresAt <= Date.now()) throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
+      if (!session || new URL(session.appOrigin).host !== host || session.expiresAt <= Date.now()) throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
       if (request.method === 'DELETE') { sessions.delete(id); response.writeHead(204); response.end(); return; }
       if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Phương thức không hỗ trợ.', 405);
       json(response, 200, { id, status: session.status, error: session.error, expiresAt: session.expiresAt,
@@ -169,6 +179,14 @@ export async function createGateway() {
 
   return {
     middleware(request, response, next) {
+      if (request.url?.startsWith('/__proofly__/s/')) {
+        void servePreview(request, response).catch((error) => {
+          const failure = safeError(error);
+          if (!response.headersSent) json(response, failure.status, { error: failure.code, message: failure.message });
+          else response.destroy();
+        });
+        return;
+      }
       if (!request.url?.startsWith(API)) return next();
       void handleApi(request, response).catch((error) => {
         const failure = safeError(error);
