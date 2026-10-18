@@ -199,10 +199,13 @@ export async function createGateway() {
 
     // Hosted sandboxes (Bolt.new, StackBlitz) terminate TLS in front of the app and
     // do not always forward `x-forwarded-proto`, so the header-derived scheme can be
-    // `http` while the page really runs on `https`. That mismatch breaks both the
-    // `frame-ancestors` CSP and every `postMessage` target origin, which is
-    // indistinguishable from "the website never answered". The browser's own
-    // `Origin` header is authoritative and cannot be forged by page script.
+    // `http` while the page really runs on `https`. Worse, a WebContainer service
+    // worker proxies requests into the container with `Host`/`Origin` rewritten to
+    // `http://localhost:<port>`, so no request header carries the public origin.
+    // That mismatch breaks both the `frame-ancestors` CSP and every `postMessage`
+    // target origin, which is indistinguishable from "the website never answered".
+    // The page therefore declares its own origin; it only ever widens who may frame
+    // a session that is already keyed by an unguessable 40-hex id.
     const parseOrigin = (value) => {
       if (typeof value !== 'string' || !value || value === 'null' || value.length > 200) return null;
       let url;
@@ -243,15 +246,18 @@ export async function createGateway() {
       try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
       if (typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
       const websiteUrl = publicUrl(input.websiteUrl);
-      const sessionOrigin = browserOrigin ?? parseOrigin(input.appOrigin) ?? appOrigin;
+      // The page's own declaration wins: inside a WebContainer every request header
+      // says `localhost`, so the browser is the only source of the public origin.
+      const declaredOrigin = parseOrigin(input.appOrigin);
+      const sessionOrigin = declaredOrigin ?? browserOrigin ?? appOrigin;
       // Replacing a target revokes previous sessions for this project.
       for (const [id, previous] of sessions) if (previous.projectId === input.projectId && previous.appOrigin === sessionOrigin) sessions.delete(id);
       const id = randomBytes(20).toString('hex');
-      // A page that reports a different host than this request proves the app sits
+      // A page whose origin differs from this request's Host proves the app sits
       // behind a proxy, so per-session `*.localhost` hosts are unreachable and the
       // preview must be path-scoped instead.
-      const browserHost = browserOrigin ? new URL(browserOrigin).host : '';
-      const proxied = Boolean(browserHost && browserHost !== rawHost && browserHost !== host);
+      const declaredHost = declaredOrigin ? new URL(declaredOrigin).host : (browserOrigin ? new URL(browserOrigin).host : '');
+      const proxied = Boolean(declaredHost && declaredHost !== rawHost && declaredHost !== host);
       const remote = !port || isContainer || proxied || !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host);
       const session = {
         id, nonce: randomBytes(20).toString('hex'), projectId: input.projectId,
