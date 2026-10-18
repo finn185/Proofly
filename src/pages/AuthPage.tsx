@@ -1,31 +1,27 @@
-import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
-  ArrowRight,
   Eye,
   EyeOff,
-  Lock,
-  Mail,
   LoaderCircle,
   CircleAlert,
-  Sparkles,
 } from "lucide-react";
 import ProoflyLogo from "@/components/ProoflyLogo";
+import "./AuthPage.css";
 
 type Mode = "login" | "register";
 
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
-  icon: ReactNode;
   error?: string;
   trailing?: ReactNode;
   id: string;
 }
 
-function Field({ label, icon, error, trailing, id, ...inputProps }: FieldProps) {
+function Field({ label, error, trailing, id, ...inputProps }: FieldProps) {
   return (
-    <div>
+    <div className="auth-field">
       <label htmlFor={id} className="block text-xs font-semibold text-slate-700 mb-1.5">
         {label}
       </label>
@@ -36,16 +32,17 @@ function Field({ label, icon, error, trailing, id, ...inputProps }: FieldProps) 
             : "border-slate-200 focus-within:border-[#087BFF] focus-within:ring-3 focus-within:ring-[#087BFF]/15"
         }`}
       >
-        <span className="pl-3.5 text-slate-400 flex-shrink-0 [&>svg]:w-4 [&>svg]:h-4">{icon}</span>
         <input
           id={id}
           {...inputProps}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? `${id}-error` : inputProps["aria-describedby"]}
           className="w-full bg-transparent px-3 py-3 text-sm text-slate-800 placeholder-slate-400 outline-none"
         />
         {trailing && <span className="pr-2 flex-shrink-0">{trailing}</span>}
       </div>
       {error && (
-        <p className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-red-500">
+        <p id={`${id}-error`} role="alert" className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-red-500">
           <CircleAlert size={12} /> {error}
         </p>
       )}
@@ -59,6 +56,7 @@ function PasswordToggle({ visible, onToggle }: { visible: boolean; onToggle: () 
       type="button"
       onClick={onToggle}
       aria-label={visible ? "Hide password" : "Show password"}
+      aria-pressed={visible}
       className="grid place-items-center w-8 h-8 rounded-lg text-slate-400 hover:text-[#087BFF] hover:bg-[#EAF4FF] transition-colors"
     >
       {visible ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -80,6 +78,20 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState("");
+  const submitTimer = useRef<number>();
+
+  useEffect(() => {
+    setErrors({});
+    setNotice("");
+    setSubmitting(false);
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    setAgreeTerms(false);
+    return () => window.clearTimeout(submitTimer.current);
+  }, [isRegister]);
 
   const validate = (): boolean => {
     const next: Record<string, string> = {};
@@ -90,6 +102,8 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
     if (isRegister && confirmPassword !== password) next.confirmPassword = "Passwords don't match.";
     if (isRegister && !agreeTerms) next.agreeTerms = "Please accept the terms to continue.";
     setErrors(next);
+    const firstInvalid = Object.keys(next)[0];
+    if (firstInvalid) document.getElementById(firstInvalid)?.focus();
     return Object.keys(next).length === 0;
   };
 
@@ -97,7 +111,7 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
     event.preventDefault();
     if (!validate() || submitting) return;
     setSubmitting(true);
-    window.setTimeout(() => navigate("/dashboard"), 700);
+    submitTimer.current = window.setTimeout(() => navigate("/dashboard"), 700);
   };
 
   const clearError = (key: string) =>
@@ -109,40 +123,28 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
     });
 
   return (
-    <div className="min-h-screen bg-[#F6F9FE] text-slate-800 flex flex-col items-center px-4 py-10 sm:py-14 font-sans selection:bg-[#EAF4FF] selection:text-[#0055F4]">
-      {/* Soft ambient background */}
-      <div className="pointer-events-none fixed inset-0 -z-10">
-        <div className="absolute -top-40 left-1/2 h-[480px] w-[820px] -translate-x-1/2 rounded-full bg-[#EAF4FF]/80 blur-3xl" />
-        <div className="absolute bottom-0 right-0 h-72 w-72 rounded-full bg-[#DCEBFF]/50 blur-3xl" />
-      </div>
-
-      <Link
-        to="/"
-        className="inline-flex items-center gap-1.5 self-start rounded-lg px-1.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:text-[#0055F4]"
-      >
-        <ArrowLeft size={14} /> Back to home
-      </Link>
-
-      <div className="mt-8 flex w-full max-w-md flex-1 flex-col justify-center">
-        <div className="mb-7 flex justify-center">
-          <ProoflyLogo size="lg" variant="full" />
-        </div>
-
-        <div className="rounded-3xl border border-white bg-white/80 p-8 shadow-[0_24px_70px_-20px_rgba(23,58,128,0.18)] backdrop-blur-xl sm:p-10">
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-            {isRegister ? "Create your account" : "Welcome back"}
+    <main className="auth-page">
+      <section className="auth-form-panel" aria-labelledby="auth-title">
+        <header className="auth-topbar">
+          <Link to="/" className="auth-back"><ArrowLeft size={15} /> Back to home</Link>
+          <Link to="/" className="auth-brand" aria-label="Proofly home"><ProoflyLogo size="md" /></Link>
+        </header>
+        <div className="auth-form-wrap">
+        <div className="auth-card">
+          <h1 id="auth-title" className="text-2xl font-extrabold tracking-tight text-slate-900">
+            {isRegister ? "Create your account" : "Sign in"}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-500">
             {isRegister
-              ? "Start reviewing websites and collecting visual feedback with your team — free."
-              : "Log in to manage your projects and review links."}
+              ? "Create an account to start using Proofly."
+              : "Enter your details to continue to Proofly."}
           </p>
 
-          <div className="mt-7 space-y-4">
+          <div className="auth-form-content">
             <button
               type="button"
-              onClick={() => alert("Google Auth placeholder — ready to connect with your OAuth Client ID")}
-              className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-xs transition-all hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99]"
+              onClick={() => setNotice("Google sign-in isn’t available yet. You can explore the preview using the email form.")}
+              className="auth-google"
             >
               <svg className="h-5 w-5 flex-shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -173,14 +175,16 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
               <span className="h-px flex-1 bg-slate-200" />
             </div>
 
-            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            {notice && <p className="auth-notice" role="status">{notice}</p>}
+            <form onSubmit={handleSubmit} noValidate className="auth-fields" aria-busy={submitting}>
               <Field
                 id="email"
                 label="Work email"
                 type="email"
                 placeholder="name@company.com"
                 autoComplete="email"
-                icon={<Mail />}
+                name="email"
+                required
                 error={errors.email}
                 value={email}
                 onChange={(e) => {
@@ -195,7 +199,8 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
                 type={showPassword ? "text" : "password"}
                 placeholder={isRegister ? "At least 8 characters" : "Enter your password"}
                 autoComplete={isRegister ? "new-password" : "current-password"}
-                icon={<Lock />}
+                name="password"
+                required
                 error={errors.password}
                 value={password}
                 onChange={(e) => {
@@ -217,7 +222,8 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
                   type={showConfirmPassword ? "text" : "password"}
                   placeholder="Re-enter your password"
                   autoComplete="new-password"
-                  icon={<Lock />}
+                  name="confirmPassword"
+                  required
                   error={errors.confirmPassword}
                   value={confirmPassword}
                   onChange={(e) => {
@@ -238,6 +244,9 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
                   <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-slate-500">
                     <input
                       type="checkbox"
+                      id="agreeTerms"
+                      aria-invalid={Boolean(errors.agreeTerms)}
+                      aria-describedby={errors.agreeTerms ? "terms-error" : undefined}
                       checked={agreeTerms}
                       onChange={(e) => {
                         setAgreeTerms(e.target.checked);
@@ -252,7 +261,7 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
                     </span>
                   </label>
                   {errors.agreeTerms && (
-                    <p className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-red-500">
+                    <p id="terms-error" role="alert" className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-red-500">
                       <CircleAlert size={12} /> {errors.agreeTerms}
                     </p>
                   )}
@@ -270,6 +279,7 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
                   </label>
                   <button
                     type="button"
+                    onClick={() => setNotice("Password reset isn’t available in this preview. No account credentials are required to explore the dashboard.")}
                     className="text-xs font-semibold text-[#087BFF] transition-colors hover:text-[#0055F4]"
                   >
                     Forgot password?
@@ -280,7 +290,7 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#087BFF] py-3 text-sm font-semibold text-white shadow-md shadow-[#087BFF]/25 transition-all hover:bg-[#0055F4] hover:shadow-lg hover:shadow-[#087BFF]/35 active:scale-[0.98] disabled:cursor-wait disabled:opacity-80"
+                className="auth-submit"
               >
                 {submitting ? (
                   <>
@@ -290,29 +300,24 @@ export default function AuthPage({ mode = "login" }: { mode?: Mode }) {
                 ) : (
                   <>
                     {isRegister ? "Create account" : "Sign in"}
-                    <ArrowRight size={16} />
                   </>
                 )}
               </button>
             </form>
           </div>
 
-          <p className="mt-8 border-t border-slate-100 pt-6 text-center text-xs text-slate-500">
+          <p className="auth-switch">
             {isRegister ? "Already have an account? " : "Don't have an account? "}
             <Link
               to={isRegister ? "/login" : "/register"}
               className="font-semibold text-[#087BFF] transition-colors hover:text-[#0055F4] hover:underline"
             >
-              {isRegister ? "Sign in" : "Sign up free"}
+              {isRegister ? "Sign in" : "Sign up"}
             </Link>
           </p>
         </div>
-
-        <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[11px] font-medium text-slate-400">
-          <Sparkles size={12} />
-          Free forever for small teams · No credit card required
-        </p>
-      </div>
-    </div>
+        </div>
+      </section>
+    </main>
   );
 }
