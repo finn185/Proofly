@@ -2796,6 +2796,7 @@
 .ws-role-admin { background: #F5F3FF; color: #6D28D9; }
 .ws-role-reviewer { background: #ECFDF5; color: #047857; }
 .ws-role-client { background: #FFFBEB; color: #B45309; }
+.ws-role-approver { background: #FDF2F8; color: #BE185D; }
 
 .ws-member-status {
   display: inline-flex;

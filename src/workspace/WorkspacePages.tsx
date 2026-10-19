@@ -38,6 +38,8 @@ import {
   Layers,
   Link2,
   Mail,
+  Edit3,
+  Eye,
 } from "lucide-react";
 import ReviewPage from "@/pages/ReviewPage";
 import {
@@ -1396,6 +1398,9 @@ function ProjectMembersTab({ project }: { project: Project }) {
                     <span className={`ws-role-pill ws-role-${m.role}`}>
                       {m.role === "owner" && <Crown size={11} />}
                       {m.role === "admin" && <Shield size={11} />}
+                      {m.role === "reviewer" && <Edit3 size={11} />}
+                      {m.role === "client" && <Eye size={11} />}
+                      {m.role === "approver" && <CheckCircle2 size={11} />}
                       {m.role}
                     </span>
                   </td>
@@ -1418,7 +1423,7 @@ function ProjectMembersTab({ project }: { project: Project }) {
                           label={`Manage ${m.name}`}
                           trigger={<MoreHorizontal size={18} />}
                         >
-                          {(["admin", "reviewer", "client"] as const).map(
+                          {(["admin", "reviewer", "client", "approver"] as const).map(
                             (nextRole) => (
                               <ActionItem
                                 key={nextRole}
@@ -1506,6 +1511,9 @@ function ProjectMembersTab({ project }: { project: Project }) {
                   </option>
                   <option value="client">
                     Client (Guest view & visual feedback)
+                  </option>
+                  <option value="approver">
+                    Approver (Authorized to approve changes)
                   </option>
                 </select>
               </div>

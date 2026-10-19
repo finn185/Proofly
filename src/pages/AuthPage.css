@@ -45,7 +45,7 @@
 .auth-form-content { display: grid; gap: 12px; margin-top: 20px; }
 .auth-fields { display: grid; gap: 12px; }
 .auth-switch { margin-top: 20px; padding-top: 16px; border-top: 1px solid #eef0f3; text-align: center; font-size: 12px; color: #687180; }
-.auth-google, .auth-submit {
+.auth-submit {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -53,16 +53,14 @@
   width: 100%;
   min-height: 44px;
   padding: 10px 14px;
-  border: 1px solid #d9dee6;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
   transition: background .15s;
+  border: 1px solid #0866f5;
+  background: #0866f5;
+  color: #fff;
 }
-.auth-google { background: #fff; color: #303845; }
-.auth-google:hover { background: #f7f8fa; }
-.auth-google svg { width: 18px; height: 18px; }
-.auth-submit { border-color: #0866f5; background: #0866f5; color: #fff; }
 .auth-submit:hover { background: #0057d8; }
 .auth-submit:disabled { opacity: .65; cursor: wait; }
 .auth-field > label { margin-bottom: 7px; color: #394150; font-size: 13px; font-weight: 500; }

@@ -2126,10 +2126,20 @@ body:has(.ws-layout) {
   font-size: 11px;
 }
 .ws-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   text-transform: capitalize;
-  font-weight: 450;
+  font-weight: 500;
+  font-size: 11px;
+  padding: 3px 8px;
   border-radius: 30px;
 }
+.ws-role-owner { background: #eff6ff; color: #1d4ed8; }
+.ws-role-admin { background: #f5f3ff; color: #6d28d9; }
+.ws-role-reviewer { background: #ecfdf5; color: #047857; }
+.ws-role-client { background: #fffbeb; color: #b45309; }
+.ws-role-approver { background: #fdf2f8; color: #be185d; }
 .ws-settings-clean-grid {
   max-width: none;
   width: 100%;

@@ -414,7 +414,7 @@ export interface ProjectMember {
   projectId: string;
   name: string;
   email: string;
-  role: "owner" | "admin" | "reviewer" | "client";
+  role: "owner" | "admin" | "reviewer" | "client" | "approver";
   status: "active" | "invited";
   avatarColor: string;
   joinedAt: string;
