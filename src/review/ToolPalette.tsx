@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { MousePointer2, Pencil, Square, Circle, Pen, Highlighter, Type, MessageSquare, Check } from "lucide-react";
+import { MousePointer2, Pencil, Square, Circle, Pen, Highlighter, Type, MessageSquare, Check, HelpCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { focusAfterDismiss } from "@/lib/useEscapeDismiss";
 import { Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
 import { MARKUP_COLORS, type MarkupToolId, type ToolId } from "@/review/types";
+import FigmaArrowIcon from "./FigmaArrowIcon";
 
 interface ToolPaletteProps {
   activeTool: ToolId | null;
@@ -12,43 +13,23 @@ interface ToolPaletteProps {
   onSelectTool: (tool: ToolId) => void;
   onSelectMarkup: (tool: MarkupToolId) => void;
   onSelectColor?: (color: string) => void;
+  onOpenShortcuts?: () => void;
   disabled?: boolean;
 }
 
-/**
- * Professional Figma-style Arrow Tool Icon:
- * Sharp 45° diagonal vector arrow with bold stem and proportional head wings.
- */
-function FigmaArrowIcon({ size = 18, className }: { size?: number; className?: string }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 20 20"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <line x1="4.5" y1="15.5" x2="15.5" y2="4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-      <polyline points="8.5 4.5 15.5 4.5 15.5 11.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 const TOOLS = [
-  { id: "select", label: "Select & Move (V)", icon: MousePointer2 },
-  { id: "comment", label: "Comment (C)", icon: MessageSquare },
-  { id: "markup", label: "Draw Markup (M)", icon: Pencil },
-  { id: "edit-text", label: "Edit Copy (T)", icon: Type },
+  { id: "select", label: "Select & Move", shortcut: "V", icon: MousePointer2 },
+  { id: "comment", label: "Comment Pin", shortcut: "C", icon: MessageSquare },
+  { id: "markup", label: "Draw Markup", shortcut: "M", icon: Pencil },
+  { id: "edit-text", label: "Edit Copy", shortcut: "T", icon: Type },
 ] as const;
 
 const MARKUP_SHAPES = [
-  { id: "arrow", label: "Arrow", shortcut: "A", icon: FigmaArrowIcon, hint: "Hold Shift to lock 45°/90°" },
+  { id: "arrow", label: "Arrow", shortcut: "A / L", icon: FigmaArrowIcon, hint: "Hold Shift to lock 45°/90°" },
   { id: "rectangle", label: "Rectangle", shortcut: "R", icon: Square, hint: "Hold Shift for square" },
   { id: "circle", label: "Circle", shortcut: "O", icon: Circle, hint: "Hold Shift for circle" },
   { id: "pen", label: "Pen", shortcut: "P", icon: Pen, hint: "Hold Shift for straight line" },
-  { id: "highlight", label: "Highlight", shortcut: "H", icon: Highlighter, hint: "Highlight area" },
+  { id: "highlight", label: "Highlight", shortcut: "U", icon: Highlighter, hint: "Highlight area (U or ⇧H)" },
 ] as const;
 
 export default function ToolPalette({
@@ -58,6 +39,7 @@ export default function ToolPalette({
   onSelectTool,
   onSelectMarkup,
   onSelectColor,
+  onOpenShortcuts,
   disabled,
 }: ToolPaletteProps) {
   const [markupOpen, setMarkupOpen] = useState(false);
@@ -217,16 +199,38 @@ export default function ToolPalette({
           );
         }
 
+        const toolDef = TOOLS.find((t) => t.id === id);
         return (
           <Tooltip key={id}>
             <TooltipTrigger asChild>{button}</TooltipTrigger>
             <TooltipContent side="top">
-              {label}
+              {toolDef?.label || label} ({toolDef?.shortcut || ""})
               {id === "edit-text" ? " · Click on any headline" : ""}
             </TooltipContent>
           </Tooltip>
         );
       })}
+
+      {onOpenShortcuts && (
+        <>
+          <span className="w-px h-4 bg-zinc-200/80 mx-0.5" aria-hidden="true" />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={onOpenShortcuts}
+                className="editing-tool text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"
+                aria-label="Keyboard Shortcuts (?)"
+              >
+                <HelpCircle size={16} />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              Keyboard Shortcuts (?)
+            </TooltipContent>
+          </Tooltip>
+        </>
+      )}
     </div>
   );
 }

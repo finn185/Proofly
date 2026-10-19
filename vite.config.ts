@@ -17,8 +17,8 @@ export default defineConfig(async () => {
     // Hosted sandboxes serve the app from generated hostnames (and sometimes a
     // raw IP), which Vite's host check would otherwise reject with
     // "Blocked request. This host is not allowed.".
-    server: { host: true, allowedHosts: true },
-    preview: { host: true, allowedHosts: true },
+    server: { host: true, port: 5173, allowedHosts: true },
+    preview: { host: true, port: 5173, allowedHosts: true },
     resolve: {
       alias: { "@": path.resolve(__dirname, "./src") },
     },

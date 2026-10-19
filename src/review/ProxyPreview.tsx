@@ -55,7 +55,7 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
   const recoverSession = useCallback(() => {
     const now = Date.now();
     if (now - recovery.current.startedAt >= 60_000) recovery.current = { startedAt: now, attempts: 0 };
-    if (recovery.current.attempts >= 2) {
+    if (recovery.current.attempts >= 4) {
       setPhase("error");
       setError("The gateway preview session was disconnected. Please ensure the server is running and try again.");
       return;
@@ -303,9 +303,15 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
           && typeof edit.after === "string" && edit.after.length <= 10000
           && (edit.editId === undefined || typeof edit.editId === "string") && editCallback.current) {
           void editCallback.current(edit).then(() => {
-            if (!stopped) send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+            if (!stopped) {
+              setFailedTextEdit(null);
+              send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+            }
           }).catch(error => {
-            if (!stopped) setFailedTextEdit({ text: edit.after, message: error instanceof Error ? error.message : "Could not save text edit." });
+            if (!stopped) {
+              send("REVERT_TEXT_EDIT", { selector: edit.selector });
+              setFailedTextEdit({ text: edit.after, message: error instanceof Error ? error.message : "Could not save text edit." });
+            }
           });
         }
       }

@@ -28,6 +28,7 @@ import CompareDialog from "@/review/CompareDialog";
 import { TooltipProvider } from "@/components/ui/menu";
 import ReviewHeader from "@/review/ReviewHeader";
 import ReviewFooter from "@/review/ReviewFooter";
+import KeyboardShortcutsModal from "@/review/KeyboardShortcutsModal";
 import EdgeTabs from "@/review/EdgeTabs";
 import AnnotationLayer from "@/review/AnnotationLayer";
 import { CommentLayer, type CommentDraft } from "@/review/CommentLayer";
@@ -133,6 +134,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [hoveredIssueId, setHoveredIssueId] = useState<string | null>(null);
   const [canvasSelection, setCanvasSelection] = useState<"issue" | "annotation" | null>(null);
   const [completionRevision, setCompletionRevision] = useState(0);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const isSpaceDown = useRef(false);
+  const modeBeforeSpace = useRef<AppMode | null>(null);
 
   const [searchParams] = useSearchParams();
 
@@ -343,19 +347,74 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   const saveTextEdit = async (draft: TextEditDraft) => {
     if (isHistory) throw new Error("This version is read-only.");
-    const existing = draft.editId ? textEditsRef.current.find(edit => edit.id === draft.editId) : undefined;
-    const operation: ReviewOperation = draft.editId ? {
-      table: "review_text_edits", id: draft.editId,
-      before: { after_text: draft.before }, after: { after_text: draft.after },
+    let existing = (draft.editId ? textEditsRef.current.find(edit => edit.id === draft.editId) : undefined)
+      ?? textEditsRef.current.find(edit => edit.version_key === selectedVersionId && edit.page_path === route && edit.selector === draft.selector);
+
+    if (!existing) {
+      const { data: dbEdit } = await supabase
+        .from("review_text_edits")
+        .select("*")
+        .eq("project_id", project.id)
+        .eq("version_key", selectedVersionId)
+        .eq("page_path", route)
+        .eq("selector", draft.selector)
+        .maybeSingle();
+      if (dbEdit) existing = dbEdit as TextEdit;
+    }
+
+    const editId = existing?.id || crypto.randomUUID();
+    const operation: ReviewOperation = existing ? {
+      table: "review_text_edits", id: existing.id,
+      before: { after_text: existing.after_text }, after: { after_text: draft.after },
     } : {
-      table: "review_text_edits", id: crypto.randomUUID(), before: null,
+      table: "review_text_edits", id: editId, before: null,
       after: { project_id: project.id, version_key: selectedVersionId, page_path: route,
         selector: draft.selector, before_text: draft.before, after_text: draft.after },
     };
-    if (draft.editId && (!existing || existing.page_path !== route || existing.version_key !== selectedVersionId)) {
-      throw new Error("This text changed or was removed. Reload the current proposal before saving.");
+
+    const optimisticEdit: TextEdit = {
+      id: editId,
+      project_id: project.id,
+      version_key: selectedVersionId,
+      page_path: route,
+      selector: draft.selector,
+      before_text: existing?.before_text ?? draft.before,
+      after_text: draft.after,
+    };
+    const previousEdits = textEditsRef.current;
+    const nextEdits = existing
+      ? previousEdits.map(e => e.id === existing!.id ? optimisticEdit : e)
+      : [...previousEdits, optimisticEdit];
+    textEditsRef.current = nextEdits;
+    setTextEdits(nextEdits);
+
+    try {
+      await commitOperations("Edited website text", [operation]);
+    } catch (err: unknown) {
+      const isConflict = err instanceof Error && err.message.includes("another reviewer");
+      if (isConflict) {
+        const { data: latest } = await supabase
+          .from("review_text_edits")
+          .select("*")
+          .eq("project_id", project.id)
+          .eq("version_key", selectedVersionId)
+          .eq("page_path", route)
+          .eq("selector", draft.selector)
+          .maybeSingle();
+        if (latest) {
+          const retryOp: ReviewOperation = {
+            table: "review_text_edits", id: latest.id,
+            before: { after_text: (latest as TextEdit).after_text },
+            after: { after_text: draft.after },
+          };
+          await commitOperations("Edited website text", [retryOp]);
+          return;
+        }
+      }
+      textEditsRef.current = previousEdits;
+      setTextEdits(previousEdits);
+      throw err;
     }
-    await commitOperations("Edited website text", [operation]);
   };
 
   useEffect(() => {
@@ -713,6 +772,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEscapeDismiss(compare !== null, () => setCompare(null), ESCAPE_PRIORITY.compare);
   useEscapeDismiss(canvasSelection === "issue" && canvasIssueId !== null && mode !== "browse", () => { setCanvasIssueId(null); setCanvasSelection(null); setHoveredIssueId(null); }, ESCAPE_PRIORITY.selection);
   useEscapeDismiss(mode !== "inspect" || activeTool !== "select", () => handleSelectTool("select"), ESCAPE_PRIORITY.tool);
+  useEscapeDismiss(isShortcutsOpen, () => setIsShortcutsOpen(false), ESCAPE_PRIORITY.modal);
 
   const handleModeChange = useCallback((m: AppMode) => {
     setMode(m);
@@ -818,46 +878,207 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   /* Keyboard and toolbar share the same transitions; panels stay independent. */
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
+    function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
-      if (isNewProjectModalOpen || e.defaultPrevented || e.isComposing || e.repeat || target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"]')) {
+      if (
+        isNewProjectModalOpen ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"]:not([data-markup-popover]), [role="menu"]')
+      ) {
         return;
       }
+
+      // Spacebar temporary Hand / Browse tool (Figma style)
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        if (!isSpaceDown.current) {
+          isSpaceDown.current = true;
+          modeBeforeSpace.current = mode;
+          if (mode !== "browse") {
+            handleModeChange("browse");
+          }
+        }
+        return;
+      }
+
+      if (e.repeat) return;
+
       if (e.ctrlKey || e.metaKey) {
         if (document.querySelector('[data-review-gesturing="true"]')) return;
-        if (e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) handleRedo(); else handleUndo(); }
-        if (e.key.toLowerCase() === "y" && !e.shiftKey) { e.preventDefault(); handleRedo(); }
+        if (e.key.toLowerCase() === "z") {
+          e.preventDefault();
+          if (e.shiftKey) handleRedo();
+          else handleUndo();
+          return;
+        }
+        if (e.key.toLowerCase() === "y" && !e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+        if (e.key === "\\" || e.key === "|") {
+          e.preventDefault();
+          setRailCollapsed((prev) => !prev);
+          return;
+        }
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.altKey) return;
+
       if ((e.key === "Delete" || e.key === "Backspace") && canvasSelection === "issue" && canvasIssueId && !isHistory) {
-        e.preventDefault(); handleDeleteIssue(canvasIssueId); return;
+        e.preventDefault();
+        handleDeleteIssue(canvasIssueId);
+        return;
       }
+
+      // '?' or 'Shift + /' -> Toggle shortcuts modal (Figma style)
+      if (e.key === "?" || (e.shiftKey && e.key === "/")) {
+        e.preventDefault();
+        setIsShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      // '\' -> Toggle side dock
+      if (e.key === "\\" || e.key === "|") {
+        e.preventDefault();
+        setRailCollapsed((prev) => !prev);
+        return;
+      }
+
       const key = e.key.toLowerCase();
-      if (key === "1") handleModeChange("browse");
-      if (key === "2") handleModeChange("inspect");
+
+      // Number keys & Mode switches (Figma style)
+      if (key === "1") {
+        handleModeChange("browse");
+        return;
+      }
+      if (key === "2") {
+        handleModeChange("inspect");
+        return;
+      }
+      if (key === "h" && !e.shiftKey) {
+        // H -> Hand tool / Browse mode in Figma
+        handleModeChange("browse");
+        return;
+      }
+
+      // Panel toggles
       if (key === "f" && !e.shiftKey) {
         e.preventDefault();
         setActivePanel((p) => (p === "feedback" ? null : "feedback"));
         setRailCollapsed(false);
         return;
       }
-      if (isHistory) return;
-      if (key === "v" && !e.shiftKey) handleSelectTool("select");
-      if (key === "m") handleSelectTool("markup");
-      const shape = ({ a: "arrow", r: "rectangle", o: "circle", p: "pen", h: "highlight" } as const)[key as "a" | "r" | "o" | "p" | "h"];
-      if (shape && !e.shiftKey) {
-        handleSelectTool("markup");
-        setActiveMarkup(shape);
-        if (shape === "highlight") setActiveColor("#eab308");
+      if (e.shiftKey && key === "v") {
+        e.preventDefault();
+        setActivePanel((p) => (p === "versions" ? null : "versions"));
+        setRailCollapsed(false);
+        return;
       }
-      if (e.shiftKey && key === "l") { handleSelectTool("markup"); setActiveMarkup("arrow"); }
-      if ((key === "c" && !e.shiftKey) || key === "3") handleSelectTool("comment");
-      if (key === "t" && !e.shiftKey) handleSelectTool("edit-text");
+      if (e.shiftKey && key === "p") {
+        e.preventDefault();
+        setActivePanel((p) => (p === "pages" ? null : "pages"));
+        setRailCollapsed(false);
+        return;
+      }
+
+      if (isHistory) return;
+
+      // Tools (Figma style)
+      if (key === "v" && !e.shiftKey) {
+        handleSelectTool("select");
+        return;
+      }
+      if ((key === "c" && !e.shiftKey) || key === "3") {
+        handleSelectTool("comment");
+        return;
+      }
+      if (key === "t" && !e.shiftKey) {
+        handleSelectTool("edit-text");
+        return;
+      }
+      if (key === "m" && !e.shiftKey) {
+        handleSelectTool("markup");
+        return;
+      }
+
+      // Markup shapes
+      if (!e.shiftKey) {
+        if (key === "a" || key === "l") {
+          // A or L -> Arrow (Figma style)
+          handleSelectTool("markup");
+          setActiveMarkup("arrow");
+        } else if (key === "r") {
+          // R -> Rectangle
+          handleSelectTool("markup");
+          setActiveMarkup("rectangle");
+        } else if (key === "o") {
+          // O -> Circle / Oval
+          handleSelectTool("markup");
+          setActiveMarkup("circle");
+        } else if (key === "p") {
+          // P -> Pen
+          handleSelectTool("markup");
+          setActiveMarkup("pen");
+        } else if (key === "u") {
+          // U -> Highlighter
+          handleSelectTool("markup");
+          setActiveMarkup("highlight");
+          setActiveColor("#eab308");
+        }
+      } else {
+        if (key === "l") {
+          handleSelectTool("markup");
+          setActiveMarkup("arrow");
+        } else if (key === "h") {
+          handleSelectTool("markup");
+          setActiveMarkup("highlight");
+          setActiveColor("#eab308");
+        }
+      }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isNewProjectModalOpen, isHistory, handleModeChange, handleSelectTool, canvasSelection, canvasIssueId, handleUndo, handleRedo]);
+
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.code === "Space" && isSpaceDown.current) {
+        isSpaceDown.current = false;
+        if (modeBeforeSpace.current && modeBeforeSpace.current !== "browse") {
+          handleModeChange(modeBeforeSpace.current);
+        }
+        modeBeforeSpace.current = null;
+      }
+    }
+
+    function onBlur() {
+      if (isSpaceDown.current) {
+        isSpaceDown.current = false;
+        if (modeBeforeSpace.current && modeBeforeSpace.current !== "browse") {
+          handleModeChange(modeBeforeSpace.current);
+        }
+        modeBeforeSpace.current = null;
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [
+    isNewProjectModalOpen,
+    isHistory,
+    mode,
+    handleModeChange,
+    handleSelectTool,
+    canvasSelection,
+    canvasIssueId,
+    handleUndo,
+    handleRedo,
+  ]);
 
   const canvasRatio = fitViewport(canvasTargetWidth, canvasWidth).scale;
   const customCanvasWidth = Math.max(1, canvasWidth - 24);
@@ -990,6 +1211,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           participants={participants}
           collaborationStatus={collaboration.status}
           isSaving={savingCount > 0}
+          onOpenShortcuts={() => setIsShortcutsOpen(true)}
         />
 
         {/* Content area */}
@@ -1125,6 +1347,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
               if (tool === "highlight") setActiveColor("#eab308");
               handleSelectTool("markup");
             }}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
             disabled={isHistory}
           />
           <ReviewNotice notices={notices.map((notice) => ({ ...notice, undo: notice.undo && canUndo }))} onUndo={handleUndo} onDismiss={dismissNotice} />
@@ -1149,6 +1372,12 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           onClose={closeNewProject}
           onCreateProject={handleCreateProject}
         />}
+
+        {/* Keyboard Shortcuts Cheat Sheet Modal */}
+        <KeyboardShortcutsModal
+          isOpen={isShortcutsOpen}
+          onClose={() => setIsShortcutsOpen(false)}
+        />
       </div>
     </TooltipProvider>
   );

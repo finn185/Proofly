@@ -12,6 +12,7 @@ import {
   MousePointer2,
   Undo2,
   Redo2,
+  HelpCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
@@ -43,11 +44,12 @@ export interface ReviewHeaderProps {
   participants: Participant[];
   collaborationStatus?: CollaborationStatus;
   isSaving?: boolean;
+  onOpenShortcuts?: () => void;
 }
 
 const MODES = [
-  { id: "browse", label: "Browse", icon: Compass },
-  { id: "inspect", label: "Inspect", icon: MousePointer2 },
+  { id: "browse", label: "Browse", shortcut: "H or 1", hint: "Interact with live links", icon: Compass },
+  { id: "inspect", label: "Inspect", shortcut: "V or 2", hint: "Drop pins & visual feedback", icon: MousePointer2 },
 ] as const;
 
 export function ModeSwitch({
@@ -59,17 +61,23 @@ export function ModeSwitch({
 }) {
   return (
     <div className="header-modes shrink-0" role="group" aria-label="Review mode">
-      {MODES.map(({ id, label, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={mode === id}
-          onClick={() => onModeChange(id)}
-          className={cn("header-mode cursor-pointer", mode === id && "is-active")}
-        >
-          <Icon size={14} />
-          <span>{label}</span>
-        </button>
+      {MODES.map(({ id, label, shortcut, icon: Icon }) => (
+        <Tooltip key={id}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-pressed={mode === id}
+              onClick={() => onModeChange(id)}
+              className={cn("header-mode cursor-pointer", mode === id && "is-active")}
+            >
+              <Icon size={14} />
+              <span>{label}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {label} mode ({shortcut})
+          </TooltipContent>
+        </Tooltip>
       ))}
     </div>
   );
@@ -247,7 +255,7 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
                   <Undo2 className="size-3.5" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>Undo</TooltipContent>
+              <TooltipContent>Undo (Ctrl+Z)</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -262,8 +270,24 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
                   <Redo2 className="size-3.5" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>Redo</TooltipContent>
+              <TooltipContent>Redo (Ctrl+Shift+Z / Ctrl+Y)</TooltipContent>
             </Tooltip>
+
+            {props.onOpenShortcuts && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={props.onOpenShortcuts}
+                    className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+                    aria-label="Keyboard Shortcuts (?)"
+                  >
+                    <HelpCircle className="size-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Keyboard Shortcuts (?)</TooltipContent>
+              </Tooltip>
+            )}
           </div>
 
           <PeopleControl participants={props.participants} collaborationStatus={props.collaborationStatus} isSaving={props.isSaving} />

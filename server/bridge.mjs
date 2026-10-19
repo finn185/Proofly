@@ -119,6 +119,11 @@ export function previewBridge(config) {
   }, true);
   document.addEventListener('submit', (event) => { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Biểu mẫu, đăng nhập và thanh toán chưa được hỗ trợ trong bản xem trước.'); }, true);
   document.addEventListener('click', (event) => {
+    if (textEditEnabled) {
+      const anchor = event.target instanceof Element ? event.target.closest('a') : null;
+      if (anchor) event.preventDefault();
+      return;
+    }
     const anchor = event.target instanceof Element ? event.target.closest('a') : null;
     if (!anchor) return;
     try {
@@ -132,6 +137,12 @@ export function previewBridge(config) {
         if (!event.defaultPrevented) report('NAVIGATING');
       });
     } catch { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Liên kết này nằm ngoài phạm vi website đang xem.'); }
+  }, true);
+  document.addEventListener('auxclick', (event) => {
+    if (textEditEnabled) {
+      const anchor = event.target instanceof Element ? event.target.closest('a') : null;
+      if (anchor) event.preventDefault();
+    }
   }, true);
   try { navigator.sendBeacon = () => false; } catch { /* CSP also restricts outgoing traffic. */ }
   try { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new TypeError('Service workers are unavailable in preview')); } catch { /* worker-src none also enforces this. */ }
@@ -186,6 +197,14 @@ export function previewBridge(config) {
         && typeof edit.after_text === 'string' && edit.after_text.length <= 10000);
       applySharedTextEdits();
     }
+    if (message.type === 'REVERT_TEXT_EDIT' && typeof message.selector === 'string') {
+      const pending = pendingEdits.get(message.selector);
+      if (pending) {
+        pending.el.textContent = pending.before;
+        pendingEdits.delete(message.selector);
+      }
+      applySharedTextEdits();
+    }
   });
 
   let textEditEnabled = false;
@@ -194,6 +213,7 @@ export function previewBridge(config) {
   let editingBaseline = null;
   let sharedTextEdits = [];
   const appliedTextEdits = new Map();
+  const pendingEdits = new Map();
 
   function textSelector(el) {
     const parts = [];
@@ -207,15 +227,24 @@ export function previewBridge(config) {
   function applySharedTextEdits() {
     const selectors = new Set(sharedTextEdits.map(edit => edit.selector));
     for (const [selector, previous] of appliedTextEdits) {
-      if (!selectors.has(selector) && previous.el !== activeEditingEl) {
+      if (!selectors.has(selector) && !pendingEdits.has(selector) && previous.el !== activeEditingEl) {
         if (previous.el.textContent === previous.after) previous.el.textContent = previous.before;
         appliedTextEdits.delete(selector);
       }
     }
     for (const edit of sharedTextEdits) {
+      const pending = pendingEdits.get(edit.selector);
+      if (pending) {
+        if (edit.after_text === pending.after) {
+          pendingEdits.delete(edit.selector);
+        } else {
+          // Keep the optimistic local edit; do not let stale server echo revert it.
+          continue;
+        }
+      }
       let el;
       try { el = document.querySelector(edit.selector); } catch { continue; }
-      if (!el || el === activeEditingEl || el.childElementCount || !findTextTarget(el)) continue;
+      if (!el || el === activeEditingEl || !findTextTarget(el)) continue;
       const previous = appliedTextEdits.get(edit.selector);
       // A selector alone cannot prove that a changed upstream element is the same target.
       if (el.textContent !== edit.before_text && !(previous?.el === el && el.textContent === previous.after)) continue;
@@ -227,12 +256,32 @@ export function previewBridge(config) {
 
   function findTextTarget(target) {
     if (!(target instanceof Element)) return null;
-    const textTag = target.closest('h1, h2, h3, h4, h5, h6, p, span, a, button, li, label, strong, em, b, i, blockquote, td, th');
-    if (textTag && !textTag.childElementCount && textTag.textContent.length <= 10000 && textTag !== document.body && textTag !== document.documentElement) return textTag;
-    if (target.childElementCount || target.closest('input, textarea, select, script, style, [contenteditable="true"]')) return null;
-    for (const node of target.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent && node.textContent.trim().length > 0) return target;
+    if (target.closest('input, textarea, select, script, style')) return null;
+    if (activeEditingEl && (target === activeEditingEl || activeEditingEl.contains(target))) {
+      return activeEditingEl;
     }
+
+    const textTag = target.closest('h1, h2, h3, h4, h5, h6, p, span, a, button, li, label, strong, em, b, i, blockquote, td, th');
+    const candidate = textTag || target;
+    if (candidate === document.body || candidate === document.documentElement) return null;
+
+    if (!candidate.childElementCount && candidate.textContent && candidate.textContent.trim().length > 0 && candidate.textContent.length <= 10000) {
+      return candidate;
+    }
+
+    if (candidate.childElementCount === 1) {
+      const child = candidate.firstElementChild;
+      if (child && !child.childElementCount && child.textContent && child.textContent.trim().length > 0 && child.textContent.length <= 10000) {
+        return child;
+      }
+    }
+
+    for (const node of candidate.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && node.textContent && node.textContent.trim().length > 0 && candidate.textContent.length <= 10000) {
+        return candidate;
+      }
+    }
+
     return null;
   }
 
@@ -241,13 +290,25 @@ export function previewBridge(config) {
     const baseline = editingBaseline;
     const after = el.textContent || '';
     editingBaseline = null;
-    // Restore confirmed content until the host acknowledges the database write.
-    if (baseline) el.textContent = baseline.before;
+
+    if (cancel) {
+      if (baseline) el.textContent = baseline.before;
+      if (baseline) pendingEdits.delete(baseline.selector);
+    } else {
+      // Optimistic update: keep the edited text in the DOM immediately with 0ms delay!
+      el.textContent = after;
+      if (baseline) {
+        pendingEdits.set(baseline.selector, { el, before: baseline.before, after, editId: baseline.editId });
+        appliedTextEdits.set(baseline.selector, { el, before: baseline.before, after, id: baseline.editId });
+      }
+    }
+
     el.removeAttribute('contenteditable');
     el.style.removeProperty('outline');
     el.style.removeProperty('outline-offset');
     el.style.removeProperty('cursor');
     if (activeEditingEl === el) activeEditingEl = null;
+
     if (!cancel && baseline && baseline.before !== after) {
       if (after.length <= 10000) report('TEXT_EDIT_COMMITTED', '', { edit: { ...baseline, after } });
       else report('BLOCKED', 'Text edits must be under 10,000 characters.');
@@ -312,6 +373,9 @@ export function previewBridge(config) {
       target.style.outline = '2px solid #087BFF';
       target.style.outlineOffset = '3px';
       target.focus();
+    } else if (e.target instanceof Element && e.target.closest('a')) {
+      e.preventDefault();
+      e.stopPropagation();
     }
   }, true);
 
@@ -320,6 +384,12 @@ export function previewBridge(config) {
     if (e.key === 'Escape') {
       e.preventDefault();
       finishEditing(activeEditingEl, true);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      finishEditing(activeEditingEl, false);
+      return;
     }
   }, true);
 

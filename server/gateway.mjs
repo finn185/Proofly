@@ -354,11 +354,20 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
       if (!input || typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
 
-      // Clean up expired sessions and existing sessions for this project to prevent session accumulation on page refresh
+      // Clean up expired sessions
       const now = Date.now();
       for (const [sId, s] of sessions.entries()) {
-        if (s.expiresAt <= now || s.projectId === input.projectId) {
+        if (s.expiresAt <= now) {
           sessions.delete(sId);
+        }
+      }
+
+      // Allow multiple concurrent reviewers on the same project (keep up to 10 active sessions per project)
+      const projectSessions = Array.from(sessions.entries()).filter(([, s]) => s.projectId === input.projectId);
+      if (projectSessions.length >= 10) {
+        projectSessions.sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+        for (let i = 0; i <= projectSessions.length - 10; i++) {
+          sessions.delete(projectSessions[i][0]);
         }
       }
 

@@ -18,6 +18,7 @@ export default function ReviewFooter(props: {
   onSelectVersion: (id: string) => void;
   onCompareSelect: (selection: CompareSelection) => void;
   compareSelection: CompareSelection | null;
+  onOpenShortcuts?: () => void;
 }) {
   const openingCompare = useRef(false);
   const openCompare = (selection: CompareSelection) => {
