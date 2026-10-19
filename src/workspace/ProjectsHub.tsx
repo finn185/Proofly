@@ -114,12 +114,17 @@ export function WorkspaceDashboard({
   );
   const pages = Math.max(1, Math.ceil(projects.length / 6));
   const safePage = Math.min(page, pages);
-  function save(action: () => void) {
+  function save(action: () => void | Promise<any>) {
     try {
-      action();
+      const res = action();
+      if (res instanceof Promise) {
+        res.catch((err: any) =>
+          setError(err?.message || "Could not save this change. Please try again.")
+        );
+      }
       setError("");
-    } catch {
-      setError("Could not save this change. Please try again.");
+    } catch (err: any) {
+      setError(err?.message || "Could not save this change. Please try again.");
     }
   }
   return (

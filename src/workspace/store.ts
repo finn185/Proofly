@@ -90,15 +90,38 @@ export function clearWorkspaceCache() {
   }
 }
 
-// Automatic cleanup of legacy demo caches on browser load
+export function cleanCheckMessageString(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const obj = JSON.parse(trimmed);
+      if (typeof obj === "object" && obj !== null && ("msg" in obj || "isPrivate" in obj || "previousTokens" in obj)) {
+        return cleanCheckMessageString(obj.msg);
+      }
+    } catch {
+      // not JSON
+    }
+  }
+  return raw;
+}
+
+// Automatic cleanup of legacy demo caches and raw JSON envelopes on browser load
 if (typeof window !== "undefined") {
   try {
     const pRaw = localStorage.getItem(KEY);
     if (pRaw) {
       const parsed = JSON.parse(pRaw);
       if (Array.isArray(parsed)) {
-        const cleaned = parsed.filter((p: Project) => p && !LEGACY_SEED_IDS.has(p.id));
-        if (cleaned.length !== parsed.length) {
+        let modified = false;
+        const cleaned = parsed
+          .filter((p: Project) => p && !LEGACY_SEED_IDS.has(p.id))
+          .map((p: Project) => {
+            const clean = cleanCheckMessageString(p.checkMessage);
+            if (clean !== p.checkMessage) modified = true;
+            return { ...p, checkMessage: clean };
+          });
+        if (cleaned.length !== parsed.length || modified) {
           localStorage.setItem(KEY, JSON.stringify(cleaned));
         }
       }
@@ -126,24 +149,28 @@ export function parseCheckEnvelope(raw: string | null | undefined): {
   checkMessage?: string;
   isPrivate?: boolean;
   previousTokens?: string[];
+  isEnvelope?: boolean;
 } {
-  if (!raw) return {};
+  if (!raw) return { isEnvelope: false };
   try {
     const trimmed = raw.trim();
     if (trimmed.startsWith("{")) {
       const obj = JSON.parse(trimmed);
-      if (typeof obj === "object" && obj !== null) {
+      if (typeof obj === "object" && obj !== null && ("msg" in obj || "isPrivate" in obj || "previousTokens" in obj)) {
+        const cleanMsg = cleanCheckMessageString(obj.msg);
         return {
-          checkMessage: obj.msg ?? undefined,
+          checkMessage: cleanMsg || undefined,
           isPrivate: Boolean(obj.isPrivate),
           previousTokens: Array.isArray(obj.previousTokens) ? obj.previousTokens : [],
+          isEnvelope: true,
         };
       }
     }
   } catch {
     // not JSON
   }
-  return { checkMessage: raw };
+  const cleanMsg = cleanCheckMessageString(raw);
+  return { checkMessage: cleanMsg || undefined, isEnvelope: false };
 }
 
 export function buildCheckEnvelope(p: {
@@ -153,7 +180,7 @@ export function buildCheckEnvelope(p: {
 }): string | null {
   const isPrivate = p.isPrivate;
   const previousTokens = p.previousTokens;
-  const msg = p.checkMessage;
+  const msg = cleanCheckMessageString(p.checkMessage);
   if (isPrivate !== undefined || (previousTokens && previousTokens.length > 0)) {
     return JSON.stringify({
       msg: msg || null,
@@ -166,6 +193,9 @@ export function buildCheckEnvelope(p: {
 
 export function mapDbProject(db: any): Project {
   const env = parseCheckEnvelope(db.check_message);
+  const cleanMessage = env.isEnvelope
+    ? (env.checkMessage || "")
+    : cleanCheckMessageString(db.check_message);
   return {
     id: db.id,
     name: db.name,
@@ -176,7 +206,7 @@ export function mapDbProject(db: any): Project {
     token: db.token,
     archived: db.archived ?? false,
     pinned: db.pinned ?? false,
-    checkMessage: env.checkMessage ?? db.check_message,
+    checkMessage: cleanMessage,
     isPrivate: env.isPrivate ?? false,
     previousTokens: env.previousTokens ?? [],
     ownerId: db.owner_id || undefined,
@@ -246,7 +276,12 @@ export function projects(): Project[] {
     if (!raw) return seed;
     const data = JSON.parse(raw);
     if (Array.isArray(data)) {
-      return data.filter((p) => p && !LEGACY_SEED_IDS.has(p.id));
+      return data
+        .filter((p) => p && !LEGACY_SEED_IDS.has(p.id))
+        .map((p) => ({
+          ...p,
+          checkMessage: cleanCheckMessageString(p.checkMessage),
+        }));
     }
     return seed;
   } catch {
@@ -753,6 +788,28 @@ export async function addIssueComment(
 export async function deleteIssue(id: string): Promise<void> {
   await deleteIssueFromSupabase(id);
   localStorage.setItem(FEEDBACK, JSON.stringify(feedback().filter((i) => i.id !== id)));
+  window.dispatchEvent(new Event(EVENT));
+}
+
+export async function batchSetIssueStatus(ids: string[], status: IssueStatus): Promise<void> {
+  if (!ids.length) return;
+  await Promise.all(ids.map((id) => syncIssueStatusToSupabase(id, status).catch(() => {})));
+  const idSet = new Set(ids);
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().map((i) => (idSet.has(i.id) ? { ...i, status } : i)))
+  );
+  window.dispatchEvent(new Event(EVENT));
+}
+
+export async function batchDeleteIssues(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  await Promise.all(ids.map((id) => deleteIssueFromSupabase(id).catch(() => {})));
+  const idSet = new Set(ids);
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().filter((i) => !idSet.has(i.id)))
+  );
   window.dispatchEvent(new Event(EVENT));
 }
 

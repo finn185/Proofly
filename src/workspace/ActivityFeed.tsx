@@ -8,7 +8,7 @@ import {
   Users,
   Zap,
 } from "lucide-react";
-import { useWorkspace } from "./store";
+import { cleanCheckMessageString, useWorkspace } from "./store";
 import { Avatar, SearchField, Shell } from "./WorkspaceUI";
 
 const categories = [
@@ -70,7 +70,7 @@ export function ActivityFeed({ projectId }: { projectId?: string }) {
       id: `project-${project.id}`,
       projectId: project.id,
       category: "Projects",
-      actor: "",
+      actor: "Project Owner",
       action: "Project created",
       detail: project.name,
       time: project.createdAt,
@@ -83,7 +83,7 @@ export function ActivityFeed({ projectId }: { projectId?: string }) {
         category: "System",
         actor: "System",
         action: "Website check completed",
-        detail: project.checkMessage || project.status,
+        detail: cleanCheckMessageString(project.checkMessage) || project.status,
         time: project.checkedAt,
         href: `${href}/settings`,
       });
@@ -102,7 +102,8 @@ export function ActivityFeed({ projectId }: { projectId?: string }) {
       href,
       resolved: issue.status === "done",
     });
-    for (const comment of issue.comments)
+    for (const comment of issue.comments) {
+      const parsedTime = comment.createdAt ? Date.parse(comment.createdAt) : NaN;
       entries.push({
         id: `comment-${issue.id}-${comment.id}`,
         projectId: id,
@@ -110,12 +111,14 @@ export function ActivityFeed({ projectId }: { projectId?: string }) {
         actor: comment.author,
         action: "commented on feedback",
         detail: comment.body,
-        time: null,
+        time: !Number.isNaN(parsedTime) ? parsedTime : null,
         label: comment.createdAt,
         href,
       });
+    }
   }
-  for (const member of members)
+  for (const member of members) {
+    const parsedJoined = member.joinedAt ? Date.parse(member.joinedAt) : NaN;
     entries.push({
       id: `member-${member.id}`,
       projectId: member.projectId,
@@ -126,10 +129,11 @@ export function ActivityFeed({ projectId }: { projectId?: string }) {
           ? "was invited to the project"
           : "joined the project",
       detail: `${member.email} · ${member.role}`,
-      time: null,
+      time: !Number.isNaN(parsedJoined) ? parsedJoined : null,
       label: member.joinedAt,
       href: `/projects/${member.projectId}?tab=members`,
     });
+  }
   const scoped = entries.filter(
     (entry) =>
       (!scope || entry.projectId === scope) &&

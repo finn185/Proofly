@@ -674,7 +674,7 @@ body:has(.ws-layout) {
   display: block;
   position: relative;
   width: 100%;
-  aspect-ratio: 2.45;
+  aspect-ratio: 16 / 9;
   height: auto;
   overflow: hidden;
   border-radius: 6px;
@@ -684,8 +684,8 @@ body:has(.ws-layout) {
 .ws-project-thumbnail img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: top;
+  object-fit: contain;
+  object-position: center;
   display: block;
   transition: none;
 }
@@ -980,14 +980,26 @@ body:has(.ws-layout) {
   min-width: 0;
 }
 .ws-project-hero-preview {
-  width: 180px;
+  width: 140px;
   flex-shrink: 0;
 }
 .ws-project-hero-preview .ws-project-thumbnail {
-  aspect-ratio: 2;
+  aspect-ratio: 16 / 9;
   border: 4px solid #fff;
   box-shadow: 0 0 0 1px var(--ws-line);
-  border-radius: 7px;
+  border-radius: 8px;
+  background: #edf2f8;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ws-project-hero-preview .ws-project-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  display: block;
 }
 .ws-project-hero-info {
   flex: 1;
@@ -1256,7 +1268,7 @@ body:has(.ws-layout) {
   display: block;
 }
 .ws-board-preview .ws-project-thumbnail {
-  aspect-ratio: 2.5;
+  aspect-ratio: 16 / 9;
 }
 .ws-board-preview .ws-project-thumbnail-label {
   display: none;
@@ -1426,7 +1438,7 @@ body:has(.ws-layout) {
   margin-bottom: 12px;
 }
 .ws-inspector .ws-project-thumbnail {
-  aspect-ratio: 2;
+  aspect-ratio: 16 / 9;
 }
 .ws-jump-button {
   margin: 9px 0 12px;
@@ -1879,21 +1891,33 @@ body:has(.ws-layout) {
   gap: 18px;
 }
 .ws-page-preview {
-  width: 130px;
+  width: 112px;
+  display: block;
+  text-decoration: none;
 }
 .ws-page-preview .ws-project-thumbnail {
-  aspect-ratio: 3;
+  aspect-ratio: 16 / 9;
   border: 1px solid var(--ws-line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #edf2f8;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.ws-page-preview:hover .ws-project-thumbnail {
+  box-shadow: 0 2px 8px #20335515;
+}
+.ws-page-preview .ws-project-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
 }
 .ws-page-preview .ws-project-thumbnail-label {
   display: none;
 }
 .ws-pages-reference td {
   padding: 10px 14px;
-}
-.ws-pages-reference .ws-badge {
-  background: #fff0f2;
-  color: #f63a52;
 }
 .ws-resolved-count {
   padding: 5px 12px;

@@ -1,4 +1,4 @@
-export default function FigmaArrowIcon({ size = 18, className }: { size?: number; className?: string }) {
+export default function FigmaArrowIcon({ size = 18, className }: { size?: number | string; className?: string }) {
   return (
     <svg
       width={size}

@@ -47,6 +47,7 @@ import { uploadImage } from "@/lib/upload";
 import { useAuth } from "@/lib/AuthContext";
 import {
   dateLabel,
+  cleanCheckMessageString,
   deleteProject,
   projectIssues,
   shareUrl,
@@ -57,6 +58,8 @@ import {
   useWorkspace,
   websiteUrl,
   fetchProjectMembersFromSupabase,
+  fetchProjectById,
+  fetchIssuesForProject,
   addProjectMember,
   removeProjectMember,
   updateProjectMemberRole,
@@ -194,23 +197,35 @@ function ReviewLink({
 
   return (
     <section className="ws-card-clean ws-review-link-card">
-      <div className="ws-review-link-heading">
-        <span className="ws-feature-icon ws-tone-purple">
-          <Link2 size={24} />
-        </span>
-        <div>
-          <h3>Review Link</h3>
-          <p>
-            {project.isPrivate
-              ? "Private review link restricted to invited team members."
-              : "Anyone with this link can leave visual feedback."}
-          </p>
+      <div
+        className="ws-review-link-heading"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 12,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 240, flex: 1 }}>
+          <span className="ws-feature-icon ws-tone-purple" style={{ flexShrink: 0 }}>
+            <Link2 size={24} />
+          </span>
+          <div>
+            <h3>Review Link</h3>
+            <p>
+              {project.isPrivate
+                ? "Private review link restricted to invited team members."
+                : "Anyone with this link can leave visual feedback."}
+            </p>
+          </div>
         </div>
         <button
           className="ws-link-access"
           role="switch"
           aria-checked={!!project.token}
           disabled={updatingAccess || !canManage}
+          style={{ flexShrink: 0, maxWidth: "100%", margin: 0 }}
           onClick={() => {
             if (!canManage) return;
             setAction(project.token ? "revoke" : "rotate");
@@ -243,6 +258,7 @@ function ReviewLink({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           gap: 12,
         }}
       >
@@ -407,7 +423,7 @@ function LiveStatus({
       <p className="ws-status-desc-text">
         {isProbing
           ? "Checking if your website supports live review..."
-          : project.checkMessage ||
+          : cleanCheckMessageString(project.checkMessage) ||
             (project.status === "READY"
               ? "Your website is ready for live review."
               : "Update the website URL or retry the check.")}
@@ -1117,46 +1133,51 @@ function DashboardProjectsTable({
                         </button>
 
                         {activeMenuId === p.id && (
-                          <div
-                            className="ws-pro-menu-popover"
-                            style={{ right: 0, top: 32 }}
-                          >
-                            <Link
-                              to={`/projects/${p.id}`}
+                          <>
+                            <div
+                              style={{ position: "fixed", inset: 0, zIndex: 40 }}
                               onClick={() => setActiveMenuId(null)}
+                            />
+                            <div
+                              className="ws-pro-menu-popover"
+                              style={{ right: 0, top: 32, zIndex: 50 }}
                             >
-                              <Layers size={12} /> Go to Project
-                            </Link>
-                            {p.token && (
                               <Link
-                                to={`/r/${p.token}`}
-                                target="_blank"
+                                to={`/projects/${p.id}`}
                                 onClick={() => setActiveMenuId(null)}
                               >
-                                <ExternalLink size={12} /> Open Live Review
+                                <Layers size={12} /> Go to Project
                               </Link>
-                            )}
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await navigator.clipboard.writeText(
-                                    shareUrl(p),
-                                  );
-                                  alert("Review link copied to clipboard!");
-                                } catch {}
-                                setActiveMenuId(null);
-                              }}
-                            >
-                              <Share2 size={12} /> Copy Share Link
-                            </button>
-                            <Link
-                              to={`/projects/${p.id}/settings`}
-                              onClick={() => setActiveMenuId(null)}
-                            >
-                              <Settings size={12} /> Project Settings
-                            </Link>
-                          </div>
+                              {p.token && (
+                                <Link
+                                  to={`/r/${p.token}`}
+                                  target="_blank"
+                                  onClick={() => setActiveMenuId(null)}
+                                >
+                                  <ExternalLink size={12} /> Open Live Review
+                                </Link>
+                              )}
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(
+                                      shareUrl(p),
+                                    );
+                                  } catch {}
+                                  setActiveMenuId(null);
+                                }}
+                              >
+                                <Share2 size={12} /> Copy Share Link
+                              </button>
+                              <Link
+                                to={`/projects/${p.id}/settings`}
+                                onClick={() => setActiveMenuId(null)}
+                              >
+                                <Settings size={12} /> Project Settings
+                              </Link>
+                            </div>
+                          </>
                         )}
                       </div>
                     </td>
@@ -1184,6 +1205,16 @@ function DashboardProjectsTable({
 
 /* Screen 0: Executive Dashboard matching reference Image 1 */
 export function ExecutiveDashboard() {
+  const { user, profile } = useAuth();
+  const userName =
+    profile?.name ||
+    user?.user_metadata?.name ||
+    user?.email?.split("@")[0] ||
+    "there";
+  const hour = new Date().getHours();
+  const greeting =
+    hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
   const data = useWorkspace();
   useProjectProbes(data.projects);
 
@@ -1283,7 +1314,9 @@ export function ExecutiveDashboard() {
     <Shell title="Dashboard">
       {/* Greeting Header matching reference Image 1 */}
       <div className="ws-dash-greeting">
-        <h2>Good morning, Anh Tuan 👋</h2>
+        <h2>
+          {greeting}, {userName} 👋
+        </h2>
         <p>Here's what's happening with your projects today.</p>
       </div>
 
@@ -1830,7 +1863,7 @@ function SettingsForm({
                   <img
                     src={previewImageUrl}
                     alt="Cover preview"
-                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center" }}
                   />
                 ) : (
                   <div style={{ textAlign: "center", color: "#94A3B8" }}>
@@ -2027,6 +2060,7 @@ function SettingsForm({
 }
 
 /* Master ProjectPage with 6 Functional Tabs */
+/* Master ProjectPage with 6 Functional Tabs */
 export function ProjectPage({
   settings = false,
   created = false,
@@ -2041,9 +2075,54 @@ export function ProjectPage({
   useProjectProbes(data.projects);
   const project = data.projects.find((p) => p.id === id);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<
-    "overview" | "issues" | "pages" | "members" | "activity" | "settings"
-  >(settings ? "settings" : "issues");
+  const [loading, setLoading] = useState(!project);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const initialTab = (() => {
+    if (settings) return "settings";
+    const tab = params.get("tab");
+    if (
+      tab &&
+      [
+        "overview",
+        "issues",
+        "pages",
+        "members",
+        "activity",
+        "settings",
+      ].includes(tab)
+    ) {
+      return tab as
+        | "overview"
+        | "issues"
+        | "pages"
+        | "members"
+        | "activity"
+        | "settings";
+    }
+    return "overview";
+  })();
+
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    if (!id) return;
+    const projectId = id;
+    let isCancelled = false;
+    async function init(pid: string) {
+      if (!project) {
+        setLoading(true);
+        await fetchProjectById(pid);
+        if (!isCancelled) setLoading(false);
+      }
+      void fetchIssuesForProject(pid);
+      void fetchProjectMembersFromSupabase(pid);
+    }
+    void init(projectId);
+    return () => {
+      isCancelled = true;
+    };
+  }, [id, project]);
 
   useEffect(() => {
     const tab = params.get("tab");
@@ -2060,11 +2139,38 @@ export function ProjectPage({
               "settings",
             ].includes(tab)
           ? (tab as typeof activeTab)
-          : "issues",
+          : "overview",
     );
   }, [settings, params, id]);
 
   if (!project) {
+    if (loading) {
+      return (
+        <Shell title="Loading Project...">
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "96px 20px",
+              gap: 16,
+            }}
+          >
+            <Loader2 size={36} className="animate-spin text-[#087BFF]" />
+            <p
+              style={{
+                color: "#64748B",
+                fontSize: "0.95rem",
+                fontWeight: 500,
+              }}
+            >
+              Loading project details...
+            </p>
+          </div>
+        </Shell>
+      );
+    }
     return (
       <Shell title="Project Not Found">
         <Empty title="Project not found">
@@ -2135,7 +2241,7 @@ export function ProjectPage({
                         : "The website check needs attention"}
                   </strong>
                   <p>
-                    {project.checkMessage ||
+                    {cleanCheckMessageString(project.checkMessage) ||
                       "Your review link is available while the website check runs."}
                   </p>
                 </div>
@@ -2195,6 +2301,7 @@ export function ProjectPage({
     setActiveTab(tab);
     setParams({ tab }, { replace: true });
   };
+
   return (
     <Shell>
       <Link className="ws-back-link" to="/projects">
@@ -2246,9 +2353,24 @@ export function ProjectPage({
               Open Review <ExternalLink size={15} />
             </Link>
           )}
-          <button className="ws-sub-btn" onClick={() => selectTab("members")}>
+          <button
+            className="ws-sub-btn"
+            onClick={async () => {
+              if (project.token) {
+                try {
+                  await navigator.clipboard.writeText(shareUrl(project));
+                  setCopiedLink(true);
+                  setTimeout(() => setCopiedLink(false), 2500);
+                } catch {
+                  selectTab("members");
+                }
+              } else {
+                selectTab("members");
+              }
+            }}
+          >
             <Share2 size={16} />
-            Share
+            {copiedLink ? "Link Copied!" : "Share Link"}
           </button>
           <Link
             className="ws-icon-button"
@@ -2259,6 +2381,7 @@ export function ProjectPage({
           </Link>
         </div>
       </section>
+
       {/* 6 Stateful Working Sub Tabs */}
       <div className="ws-tabs-bar-clean">
         <button
@@ -2324,9 +2447,17 @@ export function ProjectPage({
       {/* Tab 1: Overview */}
       {activeTab === "overview" && (
         <div>
-          {/* Top 4 Metric Cards */}
+          {/* Top 4 Interactive Metric Cards */}
           <div className="ws-dash-kpis" style={{ marginBottom: 20 }}>
-            <div className="ws-dash-kpi-card">
+            <div
+              className="ws-dash-kpi-card"
+              style={{
+                cursor: "pointer",
+                transition: "transform 0.15s, box-shadow 0.15s",
+              }}
+              onClick={() => selectTab("issues")}
+              title="Click to view all issues"
+            >
               <div className="ws-dash-kpi-icon ws-kpi-blue">
                 <FileText size={20} />
               </div>
@@ -2339,7 +2470,15 @@ export function ProjectPage({
               </div>
             </div>
 
-            <div className="ws-dash-kpi-card">
+            <div
+              className="ws-dash-kpi-card"
+              style={{
+                cursor: "pointer",
+                transition: "transform 0.15s, box-shadow 0.15s",
+              }}
+              onClick={() => selectTab("settings")}
+              title="Click to view live check in settings"
+            >
               <div className="ws-dash-kpi-icon ws-kpi-green">
                 <CheckCircle2 size={20} />
               </div>
@@ -2354,7 +2493,15 @@ export function ProjectPage({
               </div>
             </div>
 
-            <div className="ws-dash-kpi-card">
+            <div
+              className="ws-dash-kpi-card"
+              style={{
+                cursor: "pointer",
+                transition: "transform 0.15s, box-shadow 0.15s",
+              }}
+              onClick={() => selectTab("pages")}
+              title="Click to view audited pages"
+            >
               <div className="ws-dash-kpi-icon ws-kpi-purple">
                 <Globe size={20} />
               </div>
@@ -2370,7 +2517,15 @@ export function ProjectPage({
               </div>
             </div>
 
-            <div className="ws-dash-kpi-card">
+            <div
+              className="ws-dash-kpi-card"
+              style={{
+                cursor: "pointer",
+                transition: "transform 0.15s, box-shadow 0.15s",
+              }}
+              onClick={() => selectTab("members")}
+              title="Click to manage team & collaborators"
+            >
               <div className="ws-dash-kpi-icon ws-kpi-orange">
                 <Users size={20} />
               </div>
@@ -2392,6 +2547,82 @@ export function ProjectPage({
           <div className="ws-overview-clean-grid">
             <div className="ws-overview-left">
               <LiveStatus project={project} onError={setError} />
+
+              {/* Compact Review Link Card (fits 320px sidebar without overflow) */}
+              <section className="ws-card-clean">
+                <div
+                  className="ws-card-flex-header"
+                  style={{ marginBottom: 10 }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <Link2 size={15} style={{ color: "#7C3AED" }} />
+                    <h3 className="ws-card-clean-title">Review Link</h3>
+                  </div>
+                  <Badge
+                    value={
+                      project.token
+                        ? project.isPrivate
+                          ? "Private"
+                          : "Public"
+                        : "Disabled"
+                    }
+                  />
+                </div>
+                <p
+                  style={{
+                    fontSize: 12,
+                    color: "#64748B",
+                    margin: "0 0 12px 0",
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {project.isPrivate
+                    ? "Private review link restricted to invited team members."
+                    : "Anyone with this link can leave visual feedback."}
+                </p>
+                {project.token ? (
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="ws-btn-primary"
+                      style={{
+                        flex: 1,
+                        height: 34,
+                        fontSize: 12,
+                        justifyContent: "center",
+                        gap: 6,
+                      }}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(shareUrl(project));
+                          setCopiedLink(true);
+                          setTimeout(() => setCopiedLink(false), 2500);
+                        } catch {}
+                      }}
+                    >
+                      <Copy size={13} />
+                      {copiedLink ? "Copied!" : "Copy Link"}
+                    </button>
+                    <Link
+                      to={`/r/${project.token}`}
+                      className="ws-sub-btn"
+                      style={{ height: 34, fontSize: 12, padding: "0 10px" }}
+                      title="Open live review portal"
+                    >
+                      <ExternalLink size={13} />
+                    </Link>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="ws-sub-btn ws-btn-block"
+                    style={{ fontSize: 12 }}
+                    onClick={() => selectTab("members")}
+                  >
+                    Configure in Share & Team
+                  </button>
+                )}
+              </section>
 
               <section className="ws-card-clean">
                 <div className="ws-card-flex-header">
@@ -2435,6 +2666,186 @@ export function ProjectPage({
             </div>
 
             <div className="ws-overview-right">
+              {/* Feedback Resolution Status Card */}
+              {issues.length > 0 && (
+                <section
+                  className="ws-card-clean"
+                  style={{ padding: "18px 20px", marginBottom: 18 }}
+                >
+                  <div
+                    className="ws-card-flex-header"
+                    style={{ marginBottom: 12 }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <CheckCircle2 size={15} style={{ color: "#10B981" }} />
+                      <h3 className="ws-card-clean-title">
+                        Feedback Progress
+                      </h3>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "#10B981",
+                      }}
+                    >
+                      {Math.round(
+                        (issues.filter((i) => i.status === "done").length /
+                          issues.length) *
+                          100,
+                      )}
+                      % Resolved
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      height: 8,
+                      width: "100%",
+                      borderRadius: 9999,
+                      background: "#F1F5F9",
+                      overflow: "hidden",
+                      marginBottom: 14,
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${issues.length > 0 ? Math.round((issues.filter((i) => i.status === "done").length / issues.length) * 100) : 0}%`,
+                        backgroundColor: "#10B981",
+                        borderRadius: 9999,
+                        transition: "width 0.3s ease",
+                      }}
+                    />
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 12,
+                      flexWrap: "wrap",
+                      fontSize: 12,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectTab("issues")}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        border: 0,
+                        background: "transparent",
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          backgroundColor: "#087BFF",
+                        }}
+                      />
+                      <span style={{ color: "#64748B" }}>New:</span>
+                      <strong>
+                        {
+                          issues.filter(
+                            (i) =>
+                              i.status === "new" || i.status === "reopened",
+                          ).length
+                        }
+                      </strong>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab("issues")}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        border: 0,
+                        background: "transparent",
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          backgroundColor: "#F59E0B",
+                        }}
+                      />
+                      <span style={{ color: "#64748B" }}>In Progress:</span>
+                      <strong>
+                        {
+                          issues.filter((i) => i.status === "in-progress")
+                            .length
+                        }
+                      </strong>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab("issues")}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        border: 0,
+                        background: "transparent",
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          backgroundColor: "#8B5CF6",
+                        }}
+                      />
+                      <span style={{ color: "#64748B" }}>Review:</span>
+                      <strong>
+                        {issues.filter((i) => i.status === "in-review").length}
+                      </strong>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => selectTab("issues")}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        border: 0,
+                        background: "transparent",
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          backgroundColor: "#10B981",
+                        }}
+                      />
+                      <span style={{ color: "#64748B" }}>Resolved:</span>
+                      <strong>
+                        {issues.filter((i) => i.status === "done").length}
+                      </strong>
+                    </button>
+                  </div>
+                </section>
+              )}
+
               {/* Recent Issues Preview */}
               <section
                 className="ws-card-clean"
@@ -2447,48 +2858,215 @@ export function ProjectPage({
                       Recent Feedback ({issues.length})
                     </h3>
                   </div>
-                  <button
-                    type="button"
-                    className="ws-edit-btn-text"
-                    style={{
-                      border: 0,
-                      background: "transparent",
-                      cursor: "pointer",
-                    }}
-                    onClick={() => selectTab("issues")}
-                  >
-                    View all issues →
-                  </button>
-                </div>
-
-                <div className="ws-issues-clean-list">
-                  {issues.slice(0, 4).map((i) => (
-                    <div
-                      key={i.id}
-                      className="ws-issue-clean-row"
+                  {issues.length > 0 && (
+                    <button
+                      type="button"
+                      className="ws-edit-btn-text"
+                      style={{
+                        border: 0,
+                        background: "transparent",
+                        cursor: "pointer",
+                      }}
                       onClick={() => selectTab("issues")}
                     >
-                      <div className="ws-issue-clean-left">
-                        <span className="ws-issue-code-pill">{i.code}</span>
-                        <div className="ws-issue-text-wrap">
-                          <strong className="ws-issue-title-text">
-                            {i.title}
-                          </strong>
-                          <span className="ws-issue-route-sub">
-                            {i.pagePath} · {i.author}
+                      View all issues →
+                    </button>
+                  )}
+                </div>
+
+                {issues.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "36px 16px",
+                      color: "#64748B",
+                    }}
+                  >
+                    <MessageSquare
+                      size={28}
+                      style={{ margin: "0 auto 10px", color: "#94A3B8" }}
+                    />
+                    <p
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: "#1E293B",
+                        margin: "0 0 6px",
+                      }}
+                    >
+                      No feedback reported yet
+                    </p>
+                    <p
+                      style={{
+                        fontSize: 12,
+                        color: "#64748B",
+                        margin: "0 0 16px",
+                      }}
+                    >
+                      Open the live review portal to start dropping comments on
+                      your website.
+                    </p>
+                    {project.token && (
+                      <Link
+                        to={`/r/${project.token}`}
+                        className="ws-btn-primary"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontSize: 12,
+                          padding: "6px 14px",
+                        }}
+                      >
+                        Start Live Review <ExternalLink size={12} />
+                      </Link>
+                    )}
+                  </div>
+                ) : (
+                  <div className="ws-issues-clean-list">
+                    {issues.slice(0, 5).map((i) => (
+                      <div
+                        key={i.id}
+                        className="ws-issue-clean-row"
+                        onClick={() =>
+                          navigate(
+                            `/projects/${project.id}?tab=issues&issue=${encodeURIComponent(i.id)}`,
+                          )
+                        }
+                        title={`View issue ${i.code}`}
+                      >
+                        <div className="ws-issue-clean-left">
+                          <span className="ws-issue-code-pill">{i.code}</span>
+                          <div className="ws-issue-text-wrap">
+                            <strong className="ws-issue-title-text">
+                              {i.title}
+                            </strong>
+                            <span className="ws-issue-route-sub">
+                              {i.pagePath} · {i.author}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="ws-issue-clean-right">
+                          <Badge value={i.status} />
+                          <span className="ws-comments-count">
+                            <MessageSquare size={12} />{" "}
+                            {i.comments?.length || 0}
                           </span>
                         </div>
                       </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
-                      <div className="ws-issue-clean-right">
-                        <Badge value={i.status} />
-                        <span className="ws-comments-count">
-                          <MessageSquare size={12} /> {i.comments?.length || 0}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+              {/* Audited Pages Preview */}
+              <section
+                className="ws-card-clean"
+                style={{ padding: "18px 20px", marginBottom: 18 }}
+              >
+                <div className="ws-card-flex-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <Globe size={15} style={{ color: "#087BFF" }} />
+                    <h3 className="ws-card-clean-title">
+                      Audited Pages ({allRoutes.length})
+                    </h3>
+                  </div>
+                  {allRoutes.length > 0 && (
+                    <button
+                      type="button"
+                      className="ws-edit-btn-text"
+                      style={{
+                        border: 0,
+                        background: "transparent",
+                        cursor: "pointer",
+                      }}
+                      onClick={() => selectTab("pages")}
+                    >
+                      View all pages →
+                    </button>
+                  )}
                 </div>
+
+                {allRoutes.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "24px 16px",
+                      color: "#64748B",
+                      fontSize: 12.5,
+                    }}
+                  >
+                    No audited pages yet. Pages appear automatically when
+                    feedback is added.
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      marginTop: 12,
+                    }}
+                  >
+                    {allRoutes.slice(0, 4).map((route) => {
+                      const routeIssues = issues.filter(
+                        (i) => i.pagePath === route,
+                      );
+                      const openCount = routeIssues.filter(
+                        (i) => i.status !== "done",
+                      ).length;
+                      return (
+                        <div
+                          key={route}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "8px 12px",
+                            borderRadius: 8,
+                            background: "#F8FAFC",
+                            border: "1px solid #E2E8F0",
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                            }}
+                          >
+                            <Globe size={14} style={{ color: "#64748B" }} />
+                            <strong>{route}</strong>
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 8,
+                            }}
+                          >
+                            <span style={{ color: "#64748B", fontSize: 11.5 }}>
+                              {openCount} open / {routeIssues.length} total
+                            </span>
+                            <Link
+                              to={`/projects/${project.id}?tab=issues&page=${encodeURIComponent(route)}`}
+                              className="ws-sub-btn"
+                              style={{
+                                fontSize: 11,
+                                height: 24,
+                                padding: "0 8px",
+                              }}
+                            >
+                              Issues
+                            </Link>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
 
               {/* Members Quick Preview */}
@@ -2517,50 +3095,72 @@ export function ProjectPage({
                   </button>
                 </div>
 
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 10,
-                    marginTop: 12,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  {projectMembersList.map((m) => (
-                    <div
-                      key={m.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "6px 12px",
-                        borderRadius: 8,
-                        background: "#F8FAFC",
-                        border: "1px solid #E2E8F0",
-                      }}
+                {projectMembersList.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "24px 16px",
+                      color: "#64748B",
+                    }}
+                  >
+                    <p style={{ fontSize: 12.5, margin: "0 0 10px" }}>
+                      No team members assigned yet.
+                    </p>
+                    <button
+                      type="button"
+                      className="ws-sub-btn"
+                      style={{ fontSize: 12 }}
+                      onClick={() => selectTab("members")}
                     >
+                      <UserPlus size={13} /> Invite People
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 10,
+                      marginTop: 12,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    {projectMembersList.map((m) => (
                       <div
-                        className="ws-member-avatar"
+                        key={m.id}
                         style={{
-                          width: 24,
-                          height: 24,
-                          fontSize: 10,
-                          backgroundColor: m.avatarColor || "#087BFF",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          padding: "6px 12px",
+                          borderRadius: 8,
+                          background: "#F8FAFC",
+                          border: "1px solid #E2E8F0",
                         }}
                       >
-                        {m.name.charAt(0)}
+                        <div
+                          className="ws-member-avatar"
+                          style={{
+                            width: 24,
+                            height: 24,
+                            fontSize: 10,
+                            backgroundColor: m.avatarColor || "#087BFF",
+                          }}
+                        >
+                          {m.name.charAt(0)}
+                        </div>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>
+                          {m.name}
+                        </span>
+                        <span
+                          className={`ws-role-pill ws-role-${m.role}`}
+                          style={{ fontSize: 10, padding: "2px 5px" }}
+                        >
+                          {m.role}
+                        </span>
                       </div>
-                      <span style={{ fontSize: 12, fontWeight: 600 }}>
-                        {m.name}
-                      </span>
-                      <span
-                        className={`ws-role-pill ws-role-${m.role}`}
-                        style={{ fontSize: 10, padding: "2px 5px" }}
-                      >
-                        {m.role}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
             </div>
           </div>

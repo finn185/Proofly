@@ -21,6 +21,8 @@ import type { CommentAttachment, Issue, IssueStatus, UserRole } from "@/review/t
 import {
   addIssueComment,
   deleteIssue,
+  batchSetIssueStatus,
+  batchDeleteIssues,
   ISSUE_STATES,
   setIssueStatus,
   updateIssue,
@@ -64,6 +66,115 @@ export function IssuesFullTable({
     );
   return (
     <div className="ws-table-card">
+      {selected.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "8px 16px",
+            background: "#EFF6FF",
+            borderBottom: "1px solid #BFDBFE",
+            fontSize: 12.5,
+            color: "#1E40AF",
+            gap: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
+            <span>
+              {selected.length} issue{selected.length > 1 ? "s" : ""} selected
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="ws-sub-btn"
+              style={{
+                fontSize: 12,
+                height: 28,
+                padding: "0 10px",
+                backgroundColor: "#FFFFFF",
+                color: "#15803D",
+                borderColor: "#BBF7D0",
+              }}
+              onClick={async () => {
+                await batchSetIssueStatus(selected, "done");
+                setSelected([]);
+              }}
+            >
+              <Check size={13} />
+              Resolve
+            </button>
+            <button
+              type="button"
+              className="ws-sub-btn"
+              style={{
+                fontSize: 12,
+                height: 28,
+                padding: "0 10px",
+                backgroundColor: "#FFFFFF",
+                color: "#D97706",
+                borderColor: "#FDE68A",
+              }}
+              onClick={async () => {
+                await batchSetIssueStatus(selected, "in-progress");
+                setSelected([]);
+              }}
+            >
+              In Progress
+            </button>
+            <button
+              type="button"
+              className="ws-sub-btn"
+              style={{
+                fontSize: 12,
+                height: 28,
+                padding: "0 10px",
+                backgroundColor: "#FFFFFF",
+                color: "#7C3AED",
+                borderColor: "#DDD6FE",
+              }}
+              onClick={async () => {
+                await batchSetIssueStatus(selected, "in-review");
+                setSelected([]);
+              }}
+            >
+              In Review
+            </button>
+            <button
+              type="button"
+              className="ws-sub-btn"
+              style={{
+                fontSize: 12,
+                height: 28,
+                padding: "0 10px",
+                backgroundColor: "#FFFFFF",
+                color: "#DC2626",
+                borderColor: "#FECACA",
+              }}
+              onClick={async () => {
+                if (window.confirm(`Delete ${selected.length} selected issue(s)?`)) {
+                  await batchDeleteIssues(selected);
+                  setSelected([]);
+                }
+              }}
+            >
+              <Trash2 size={13} />
+              Delete
+            </button>
+            <button
+              type="button"
+              className="ws-icon-button"
+              style={{ width: 26, height: 26 }}
+              title="Deselect all"
+              onClick={() => setSelected([])}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
       <div className="ws-table-scroll">
         <table className="ws-reference-table ws-feedback-table">
           <thead>
@@ -677,12 +788,17 @@ export function ProjectIssuesTab({
         ? a.createdAtTimestamp - b.createdAtTimestamp
         : b.createdAtTimestamp - a.createdAtTimestamp,
     );
-  function save(action: () => void) {
+  function save(action: () => void | Promise<any>) {
     try {
-      action();
+      const res = action();
+      if (res instanceof Promise) {
+        res.catch((err: any) =>
+          onError(err?.message || "Could not save this change. Please try again.")
+        );
+      }
       onError("");
-    } catch {
-      onError("Could not save this change. Please try again.");
+    } catch (err: any) {
+      onError(err?.message || "Could not save this change. Please try again.");
     }
   }
   return (
@@ -752,6 +868,25 @@ export function ProjectIssuesTab({
               Sort: {sort === "newest" ? "Oldest first" : "Newest first"}
             </ActionItem>
           </ActionMenu>
+          {project.token && (
+            <Link
+              to={`/r/${project.token}`}
+              className="ws-btn-primary"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 12.5,
+                height: 34,
+                padding: "0 12px",
+                whiteSpace: "nowrap",
+                marginLeft: "auto",
+                flexShrink: 0,
+              }}
+            >
+              <Plus size={14} /> Add Feedback
+            </Link>
+          )}
         </div>
         {priority !== "all" && (
           <button

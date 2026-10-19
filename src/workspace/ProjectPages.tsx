@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { Issue } from "@/review/types";
 import { dateLabel, type Project } from "./store";
-import { Badge, MetricCard, SearchField } from "./WorkspaceUI";
+import { MetricCard, SearchField } from "./WorkspaceUI";
 import ProjectThumbnail from "./ProjectThumbnail";
 
 export function projectRoutes(issues: Issue[]) {
@@ -194,9 +194,19 @@ export function ProjectPagesTab({
                     <small>{page.title}</small>
                   </td>
                   <td>
-                    <div className="ws-page-preview" title="Project preview">
-                      <ProjectThumbnail project={project} linked={false} />
-                    </div>
+                    {project.token ? (
+                      <Link
+                        className="ws-page-preview"
+                        title={`Open live review for ${page.path}`}
+                        to={`/r/${project.token}${page.feedback[0] ? `?issueId=${encodeURIComponent(page.feedback[0].id)}` : ""}`}
+                      >
+                        <ProjectThumbnail project={project} linked={false} />
+                      </Link>
+                    ) : (
+                      <div className="ws-page-preview" title="Project preview">
+                        <ProjectThumbnail project={project} linked={false} />
+                      </div>
+                    )}
                   </td>
                   <td>
                     <span className="ws-person">
@@ -205,7 +215,17 @@ export function ProjectPagesTab({
                     </span>
                   </td>
                   <td>
-                    <Badge value={String(page.open)} />
+                    {page.open > 0 ? (
+                      <span className="ws-badge ws-badge-new">
+                        <span className="ws-badge-dot" />
+                        {page.open} open
+                      </span>
+                    ) : (
+                      <span className="ws-badge ws-badge-done">
+                        <span className="ws-badge-dot" />
+                        0 open
+                      </span>
+                    )}
                   </td>
                   <td>
                     <span className="ws-resolved-count">

@@ -45,6 +45,7 @@ export default function ProjectThumbnail({
           alt={`${project.name} ${project.previewImageUrl ? "preview" : "demo illustration"}`}
           loading="lazy"
           decoding="async"
+          style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "center" }}
           onError={() => setFailedSource(source)}
         />
       ) : (
