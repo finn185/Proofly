@@ -1,4 +1,4 @@
-import { Globe, MousePointer2, Bug, Layers, Users, LayoutGrid } from "lucide-react";
+import { Globe, MousePointer2, Bug, Layers, Users, Type } from "lucide-react";
 
 const features = [
   {
@@ -37,11 +37,11 @@ const features = [
     iconStyle: "bg-[#DFF8F8] text-[#10B6C1]",
   },
   {
-    id: "integrations",
-    title: "Integrations",
-    description: "Connect with your favorite tools like Slack, Linear, Jira and more.",
-    icon: LayoutGrid,
-    iconStyle: "bg-[#ECE7FF] text-[#7047FF]",
+    id: "live-copy-editing",
+    title: "Live copy editing",
+    description: "Propose text and copy changes directly on the page before code is written.",
+    icon: Type,
+    iconStyle: "bg-[#FFF4E5] text-[#D97706]",
   },
 ];
 

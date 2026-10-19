@@ -123,8 +123,8 @@
 .landing-cta h2 { max-width: 700px; font-family: "Plus Jakarta Sans", Inter, sans-serif; font-size: 38px; line-height: 1.3; font-weight: 700; letter-spacing: -.035em; }
 .landing-cta h2 + p { margin-top: 13px; color: #d1e2ff; font-size: 17px; line-height: 1.8; }
 .cta-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; gap: 10px; }
-.cta-actions > button { display: flex; align-items: center; gap: 8px; padding: 6px 14px; color: #e3eeff; font-size: 14px; }
-.cta-actions > button:hover { color: white; }
+.cta-actions > button, .cta-actions > a:not(.landing-button) { display: flex; align-items: center; gap: 8px; padding: 6px 14px; color: #e3eeff; font-size: 14px; }
+.cta-actions > button:hover, .cta-actions > a:not(.landing-button):hover { color: white; }
 .footer-content { padding-top: 54px; }
 .footer-content .text-slate-900 { color: #e5eaf3; }
 .footer-content .text-slate-600 { color: #a1adc1; }

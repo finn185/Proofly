@@ -1,12 +1,8 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Play } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import ProoflyLogo from "@/components/ProoflyLogo";
 
-interface CtaFooterSectionProps {
-  onOpenDemo: () => void;
-}
-
-export default function CtaFooterSection({ onOpenDemo }: CtaFooterSectionProps) {
+export default function CtaFooterSection() {
   const currentYear = new Date().getFullYear();
 
   const footerNavigation = {
@@ -46,7 +42,7 @@ export default function CtaFooterSection({ onOpenDemo }: CtaFooterSectionProps) 
   return (
     <footer className="landing-footer relative pb-8 overflow-hidden">
       <div className="landing-cta">
-        <div className="landing-container cta-layout"><div><h2>Bring clarity to your next website review.</h2><p>Start a project, share a link, and get your team on the same page.</p></div><div className="cta-actions"><Link to="/register" className="landing-button landing-button-white">Start for free <ArrowRight size={17} /></Link><button type="button" onClick={onOpenDemo}><Play size={14} /> Watch demo</button></div></div>
+        <div className="landing-container cta-layout"><div><h2>Bring clarity to your next website review.</h2><p>Start a project, share a link, and get your team on the same page.</p></div><div className="cta-actions"><Link to="/register" className="landing-button landing-button-white">Start for free <ArrowRight size={17} /></Link><Link to="/r/demo" className="text-sm font-semibold text-white/90 hover:text-white flex items-center gap-1.5 py-1 px-3">Live demo <ArrowRight size={14} /></Link></div></div>
       </div>
 
       {/* Main Minimal Footer */}

@@ -1,12 +1,8 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Check, Play } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 import ProductPreview from "./ProductPreview";
 
-interface HeroSectionProps {
-  onOpenDemo: () => void;
-}
-
-export default function HeroSection({ onOpenDemo }: HeroSectionProps) {
+export default function HeroSection() {
   return (
     <section id="hero" className="landing-section landing-hero">
       <div className="landing-container">
@@ -16,7 +12,7 @@ export default function HeroSection({ onOpenDemo }: HeroSectionProps) {
           <p className="hero-description">Review live websites with your team and clients. Pin comments, report bugs, and keep every revision in one place.</p>
           <div className="hero-actions">
             <Link to="/register" className="landing-button landing-button-blue">Start for free <ArrowRight size={17} /></Link>
-            <button type="button" onClick={onOpenDemo} className="landing-button landing-button-outline"><Play size={14} /> Watch demo</button>
+            <Link to="/r/demo" className="landing-button landing-button-outline">Live demo <ArrowRight size={14} /></Link>
           </div>
           <p className="hero-footnote">No credit card required. No installation needed.</p>
         </div>

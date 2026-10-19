@@ -4,11 +4,7 @@ import { Menu, X, ArrowRight } from "lucide-react";
 import ProoflyLogo from "@/components/ProoflyLogo";
 import { useAuth } from "@/lib/AuthContext";
 
-interface NavbarProps {
-  onOpenDemo?: () => void;
-}
-
-export default function Navbar({ onOpenDemo }: NavbarProps) {
+export default function Navbar() {
   const { user } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -164,18 +160,13 @@ export default function Navbar({ onOpenDemo }: NavbarProps) {
                 </Link>
               </>
             )}
-            {onOpenDemo && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onOpenDemo();
-                }}
-                className="w-full text-center text-xs font-semibold text-[#0866F5] py-2 hover:underline"
-              >
-                Watch interactive demo
-              </button>
-            )}
+            <Link
+              to="/r/demo"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-full text-center text-xs font-semibold text-[#0866F5] py-2 hover:underline"
+            >
+              Explore live demo
+            </Link>
           </div>
         </div>
       )}

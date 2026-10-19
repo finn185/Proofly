@@ -38,7 +38,7 @@ export const PRICING_PLANS: PricingPlan[] = [
       "Inspect mode & live copy proposal editor",
       "Automated console logs & viewport diagnostics",
       "Side-by-side version comparison",
-      "Slack, Linear & Jira integrations",
+      "Vector markup & drawing tools (Arrows, Boxes, Pen)",
       "30-day revision history",
       "Priority customer support",
     ],
