@@ -1,5 +1,5 @@
 import type { DocumentPoint } from "@/review/documentCoordinates";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { createProject, updateProject } from "@/workspace/store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
@@ -101,7 +101,11 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   const [compare, setCompare] = useState<CompareSelection | null>(null);
   const [issues, setIssues] = useState<Issue[]>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("proofly-demo-feedback-v1") ?? "null");
+      const saved = JSON.parse(
+        localStorage.getItem("proofly-feedback-v2") ??
+        localStorage.getItem("proofly-demo-feedback-v1") ??
+        "null"
+      );
       if (Array.isArray(saved) && saved.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.code === "string" && typeof item.pagePath === "string" && typeof item.versionId === "string" && typeof item.createdAtTimestamp === "number" && Array.isArray(item.comments))) {
         const mapped = saved.map((item) => {
           const fallback = ISSUES.find((d) => d.id === item.id);
@@ -138,6 +142,24 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   const [hoveredIssueId, setHoveredIssueId] = useState<string | null>(null);
   const [canvasSelection, setCanvasSelection] = useState<"issue" | "annotation" | null>(null);
   const [completionRevision, setCompletionRevision] = useState(0);
+
+  const [searchParams] = useSearchParams();
+  useEffect(() => {
+    const targetIssueId = searchParams.get("issueId") || searchParams.get("issue");
+    if (targetIssueId) {
+      const found = issues.find(i => i.id === targetIssueId || i.code === targetIssueId || i.code === `#${targetIssueId}`);
+      if (found) {
+        setSelectedIssueId(found.id);
+        setCanvasIssueId(found.id);
+        setCanvasSelection("issue");
+        setActivePanel("feedback");
+        if (found.pagePath && (found.pagePath === "/" || found.pagePath.startsWith("/"))) {
+          setRoute(found.pagePath as DemoRoute);
+        }
+      }
+    }
+  }, [searchParams, issues]);
+
   const previousIssueStatuses = useRef(new Map(issues.map((issue) => [issue.id, issue.status])));
   useLayoutEffect(() => {
     const completed = new Set(issues.filter((issue) => issue.status === "done" && previousIssueStatuses.current.has(issue.id) && previousIssueStatuses.current.get(issue.id) !== "done").map((issue) => issue.id));
@@ -227,8 +249,10 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
+        localStorage.setItem("proofly-feedback-v2", JSON.stringify(issues));
         localStorage.setItem("proofly-demo-feedback-v1", JSON.stringify(issues));
         localStorage.setItem("proofly-next-feedback-number-v1", String(nextIssueNumber.current));
+        window.dispatchEvent(new Event("proofly-workspace-change"));
         setStorageError(false);
       } catch {
         setStorageError(true);
@@ -236,6 +260,23 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     }, 450);
     return () => window.clearTimeout(timer);
   }, [issues]);
+
+  useEffect(() => {
+    const handleWorkspaceChange = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem("proofly-feedback-v2") ?? "null");
+        if (Array.isArray(saved) && saved.length > 0) {
+          setIssues((prev) => {
+            const currentStr = JSON.stringify(prev);
+            const newStr = JSON.stringify(saved);
+            return currentStr === newStr ? prev : saved;
+          });
+        }
+      } catch { /* ignore */ }
+    };
+    window.addEventListener("proofly-workspace-change", handleWorkspaceChange);
+    return () => window.removeEventListener("proofly-workspace-change", handleWorkspaceChange);
+  }, []);
 
   const discardComment = useCallback(() => {
     setCommentDrafts((previous) => { const next = { ...previous }; delete next[commentScope]; return next; });
@@ -643,7 +684,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
 
   return (
     <TooltipProvider>
-      <div className="fixed inset-0 flex h-full w-full flex-col bg-zinc-50 overflow-hidden">
+      <div className="proofly-review fixed inset-0 flex h-full w-full flex-col bg-zinc-50 overflow-hidden">
         <ReviewHeader
           projectName={project.name}
           websiteUrl={project.websiteUrl}

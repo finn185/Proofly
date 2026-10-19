@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useLocation } from "react-router-dom";
+import { useEffect, useState } from "react";
 import Navbar from "@/components/landing/Navbar";
 import HeroSection from "@/components/landing/HeroSection";
 import HowItWorksSection from "@/components/landing/HowItWorksSection";
@@ -11,6 +12,16 @@ import DemoModal from "@/components/landing/DemoModal";
 import "./LandingPage.css";
 
 export default function LandingPage() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!hash) return;
+    const frame = requestAnimationFrame(() =>
+      document
+        .getElementById(hash.slice(1))
+        ?.scrollIntoView({ block: "start" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [hash]);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
 
   return (

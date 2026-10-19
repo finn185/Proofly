@@ -94,10 +94,18 @@ export interface Issue {
   id: string;
   code: string;
   title: string;
+  description?: string;
+  elementSelector?: string;
+  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string };
+  assignee?: { id: string; name: string; avatarColor?: string };
+  tags?: string[];
+  devNotes?: string;
   pagePath: string;
   status: IssueStatus;
   priority: "low" | "medium" | "high";
   category: "text" | "style" | "layout" | "content";
+  type?: "Incident" | "Problem" | "Question" | "Bug";
+  subStatus?: string;
   versionId: string;
   author: string;
   createdAt: string;

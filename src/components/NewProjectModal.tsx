@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { Globe, X, Link2, Pencil, Loader2 } from "lucide-react";
+import { X, Link2, Plus } from "lucide-react";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { slugify, websiteUrl } from "@/workspace/store";
+import "@/workspace/workspace.css";
 
 function suggestedName(value: string) {
   try {
-    const hostname = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`).hostname.replace(/^www\./, "");
-    return hostname.split(".")[0].replace(/^./, (letter) => letter.toUpperCase());
+    const hostname = new URL(
+      /^https?:\/\//i.test(value) ? value : `https://${value}`,
+    ).hostname.replace(/^www\./, "");
+    return hostname
+      .split(".")[0]
+      .replace(/^./, (letter) => letter.toUpperCase());
   } catch {
     return "";
   }
@@ -20,7 +25,12 @@ export default function NewProjectModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onCreateProject: (project: { name: string; websiteUrl: string; isCustom: boolean; slug: string }) => void;
+  onCreateProject: (project: {
+    name: string;
+    websiteUrl: string;
+    isCustom: boolean;
+    slug: string;
+  }) => void;
   closeAfterCreate?: boolean;
 }) {
   const [url, setUrl] = useState("");
@@ -36,13 +46,17 @@ export default function NewProjectModal({
 
   useEffect(() => {
     if (isOpen) {
+      const previous = document.activeElement as HTMLElement | null;
       setUrl("");
       setName("");
       setSlug("");
       setSlugEdited(false);
       setError("");
       const frame = requestAnimationFrame(() => input.current?.focus());
-      return () => cancelAnimationFrame(frame);
+      return () => {
+        cancelAnimationFrame(frame);
+        if (previous?.isConnected) previous.focus({ preventScroll: true });
+      };
     }
   }, [isOpen]);
 
@@ -60,30 +74,28 @@ export default function NewProjectModal({
     try {
       const parsed = new URL(websiteUrl(value));
       setBusy(true);
-      const demo = ["studio-shoes.com", "www.studio-shoes.com"].includes(parsed.hostname);
+      const demo = ["studio-shoes.com", "www.studio-shoes.com"].includes(
+        parsed.hostname,
+      );
       onCreateProject({
-        name: name.trim() || (demo ? "Studio Shoes" : suggestedName(parsed.href)),
+        name:
+          name.trim() || (demo ? "Studio Shoes" : suggestedName(parsed.href)),
         websiteUrl: demo ? "https://studio-shoes.com" : parsed.href,
         isCustom: !demo,
         slug: slugify(slug || name || suggestedName(parsed.href)),
       });
       if (closeAfterCreate) onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create project. Please try again.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not create project. Please try again.",
+      );
       input.current?.focus();
     } finally {
       setBusy(false);
     }
   }
-
-  const currentDisplayTitle = name.trim() || suggestedName(url) || "Example";
-  const currentDisplayHost = (() => {
-    try {
-      return new URL(/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`).hostname;
-    } catch {
-      return url.trim() || "example.com";
-    }
-  })();
 
   return (
     <div
@@ -93,14 +105,16 @@ export default function NewProjectModal({
       }}
     >
       <section
-        className="project-dialog project-dialog-stepper"
+        className="project-dialog project-dialog-stepper project-dialog-compact"
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-project-heading"
         onKeyDown={(event) => {
           if (event.key !== "Tab") return;
           const buttons = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled)")
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              "button:not(:disabled),input:not(:disabled)",
+            ),
           );
           const first = buttons[0];
           const last = buttons[buttons.length - 1];
@@ -114,48 +128,31 @@ export default function NewProjectModal({
         }}
       >
         <header className="project-dialog-top">
-          <h2 id="new-project-heading">Create a new project</h2>
-          <button type="button" className="project-dialog-close" aria-label="Close modal" onClick={onClose}>
-            <X size={18} />
+          <span className="ws-feature-icon ws-tone-blue">
+            <Plus size={27} />
+          </span>
+          <div>
+            <h2 id="new-project-heading">Create New Project</h2>
+            <p>Add your website to start collecting feedback.</p>
+          </div>
+          <button
+            type="button"
+            className="project-dialog-close"
+            aria-label="Close modal"
+            onClick={onClose}
+          >
+            <X size={20} />
           </button>
         </header>
-
         <div className="project-dialog-body">
-          {/* Left Vertical Stepper */}
-          <aside className="project-stepper">
-            <div className="project-step is-active">
-              <span className="project-step-num">1</span>
-              <span className="project-step-label">Website URL</span>
-            </div>
-            <div className="project-step-line" />
-            <div className="project-step">
-              <span className="project-step-num">2</span>
-              <span className="project-step-label">Project details</span>
-            </div>
-            <div className="project-step-line" />
-            <div className="project-step">
-              <span className="project-step-num">3</span>
-              <span className="project-step-label">Create</span>
-            </div>
-          </aside>
-
-          {/* Right Content Form */}
-          <form className="project-form" onSubmit={submit}>
-            <div className="project-form-header">
-              <h3>Enter your website URL</h3>
-              <p>We'll automatically suggest a project name and slug for you.</p>
-            </div>
-
+          <form onSubmit={submit} className="project-dialog-form">
             <div className="project-field">
-              <label htmlFor="website-url">Website URL</label>
+              <label htmlFor="project-url">Website URL</label>
               <div className="project-input-wrap">
-                <Globe size={16} className="project-input-icon text-slate-400" />
+                <Link2 size={18} className="project-input-icon" />
                 <input
                   ref={input}
-                  id="website-url"
-                  type="text"
-                  inputMode="url"
-                  autoComplete="url"
+                  id="project-url"
                   placeholder="https://example.com"
                   value={url}
                   onCompositionStart={() => {
@@ -178,84 +175,62 @@ export default function NewProjectModal({
                 />
               </div>
               {error && (
-                <p id="project-url-error" className="project-dialog-error" role="alert">
+                <p
+                  id="project-url-error"
+                  className="project-dialog-error"
+                  role="alert"
+                >
                   {error}
                 </p>
               )}
             </div>
-
-            {/* Live detection preview card */}
-            <div className="project-detection-card">
-              <div className="project-detection-status">
-                <Loader2 size={13} className="animate-spin text-[#087BFF]" />
-                <span>Detecting website...</span>
-              </div>
-              <div className="project-detection-preview">
-                <div className="project-detection-thumbnail">
-                  <div className="project-thumb-bar"><i /><i /><i /></div>
-                  <div className="project-thumb-content">
-                    <span>Preview</span>
-                    <small>{currentDisplayHost}</small>
-                  </div>
-                </div>
-                <div className="project-detection-meta">
-                  <h4>{currentDisplayTitle}</h4>
-                  <p>https://{currentDisplayHost}</p>
-                </div>
-                <button
-                  type="button"
-                  className="project-detection-edit"
-                  onClick={() => input.current?.focus()}
-                  title="Edit URL"
-                >
-                  <Pencil size={14} />
-                </button>
-              </div>
+            <div className="project-field">
+              <label htmlFor="project-name">Project Name</label>
+              <input
+                id="project-name"
+                maxLength={80}
+                placeholder="Your website name"
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (!slugEdited) setSlug(slugify(event.target.value));
+                }}
+              />
+              <small className="project-field-hint">
+                Suggested from your website address. You can edit it.
+              </small>
             </div>
-
-            {/* Name and Slug 2-col row */}
-            <div className="project-row-2col">
-              <div className="project-field">
-                <label htmlFor="project-name">Project Name</label>
-                <input
-                  id="project-name"
-                  maxLength={80}
-                  placeholder="Example"
-                  value={name}
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    if (!slugEdited) setSlug(slugify(event.target.value));
-                  }}
-                />
-              </div>
-
-              <div className="project-field">
-                <label htmlFor="project-slug">Project Slug</label>
-                <div className="project-input-wrap">
-                  <Link2 size={15} className="project-input-icon text-slate-400" />
-                  <input
-                    id="project-slug"
-                    maxLength={60}
-                    value={slug}
-                    placeholder="example"
-                    pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                    title="Use lowercase letters, numbers and single hyphens."
-                    onChange={(event) => {
-                      setSlug(event.target.value);
-                      setSlugEdited(true);
-                    }}
-                  />
-                </div>
-                <small className="project-field-hint">This will be used to identify your project internally.</small>
-              </div>
+            <div className="project-field">
+              <label htmlFor="project-slug">Project Slug</label>
+              <input
+                id="project-slug"
+                maxLength={60}
+                value={slug}
+                placeholder="your-project"
+                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                title="Use lowercase letters, numbers and single hyphens."
+                onChange={(event) => {
+                  setSlug(event.target.value);
+                  setSlugEdited(true);
+                }}
+              />
+              <small className="project-field-hint">
+                A unique identifier for your project.
+              </small>
             </div>
-
-
             <footer className="project-footer">
-              <button type="button" className="project-cancel-btn" onClick={onClose}>
+              <button
+                type="button"
+                className="project-cancel-btn"
+                onClick={onClose}
+              >
                 Cancel
               </button>
-              <button type="submit" className="project-submit-btn" disabled={busy}>
+              <button
+                type="submit"
+                className="project-submit-btn"
+                disabled={busy}
+              >
                 {busy ? "Creating…" : "Create Project"}
               </button>
             </footer>
