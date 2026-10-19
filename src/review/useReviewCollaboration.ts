@@ -11,8 +11,8 @@ export const collaborationLabel: Record<CollaborationStatus, string> = {
   reconnecting: "Reconnecting · checking for updates", offline: "Offline · changes cannot be saved",
 };
 
-export function useReviewCollaboration({ projectId, userId, name, role, onSnapshot, onMembers, onAccessLost }: {
-  projectId: string; userId?: string; name: string; role: UserRole;
+export function useReviewCollaboration({ projectId, versionId, userId, name, role, onSnapshot, onMembers, onAccessLost }: {
+  projectId: string; versionId: string; userId?: string; name: string; role: UserRole;
   onSnapshot: (issues: Issue[], annotations: Annotation[], textEdits: TextEdit[]) => void;
   onMembers: (members: ProjectMember[]) => void;
   onAccessLost: () => void;
@@ -30,7 +30,7 @@ export function useReviewCollaboration({ projectId, userId, name, role, onSnapsh
     setParticipants([]);
     setLoadError(null);
     setStatus(navigator.onLine ? "connecting" : "offline");
-    if (!projectId) return;
+    if (!projectId || !versionId) return;
     let active = true;
     let connected = false;
     const loop = liveRefresh(async signal => {
@@ -65,7 +65,7 @@ export function useReviewCollaboration({ projectId, userId, name, role, onSnapsh
       setStatus(navigator.onLine ? "reconnecting" : "offline");
     });
     refreshRef.current = loop.refresh;
-    const connection = openRealtimeChannel(`proofly:project:${projectId}`, {
+    const connection = openRealtimeChannel(`proofly:project:${projectId}:version:${versionId}`, {
       config: { private: true, presence: { key: sessionId.current } },
     }, channel => {
     channel.on("presence", { event: "sync" }, () => {
@@ -123,6 +123,6 @@ export function useReviewCollaboration({ projectId, userId, name, role, onSnapsh
       window.removeEventListener("online", online);
       connection.dispose();
     };
-  }, [projectId, userId, name, role]);
+  }, [projectId, versionId, userId, name, role]);
   return { status, participants, refresh, loadError };
 }

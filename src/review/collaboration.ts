@@ -31,7 +31,7 @@ export const sameValue = (a: unknown, b: unknown): boolean => {
 
 export function issueRow(issue: Issue): Row {
   return {
-    project_id: issue.projectId, version_id: /^[0-9a-f-]{36}$/i.test(issue.versionId) ? issue.versionId : null,
+    project_id: issue.projectId, version_id: issue.versionId,
     code: issue.code, title: issue.title, description: issue.description || null,
     page_path: issue.pagePath, status: issue.status, priority: issue.priority, category: issue.category,
     type: issue.type || "Bug", author: issue.author, anchor_data: issue.anchor || null, area_data: issue.area || null,
@@ -91,6 +91,7 @@ export async function applyReviewOperations(operations: ReviewOperation[]): Prom
   if (!operations.length) return [];
   const { data, error } = await supabase.rpc("apply_review_operations", { operations }).abortSignal(AbortSignal.timeout(20_000));
   if (error) {
+    if (error.message.includes("VERSION_")) throw new Error("This version is no longer writable. Open Versions and switch to the current review; your unsent draft stays here.");
     if (error.code === "P0002" || error.code === "23505") throw new Error("This item was changed by another reviewer. Your edit was not saved. Review the latest version and try again.");
     if (error.code === "PGRST202") throw new Error("Collaboration setup is incomplete. Apply the latest database migration before saving.");
     throw new Error(error.message);

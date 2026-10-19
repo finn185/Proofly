@@ -40,9 +40,12 @@ import {
   ChangesPanel,
   FeedbackPanel,
   PagesPanel,
-  VersionsPanel,
 } from "@/review/panels";
-import { ACTIVITY, CHANGES, VERSIONS } from "@/review/mockData";
+import { ACTIVITY } from "@/review/mockData";
+import VersionsPanel from "@/review/VersionsPanel";
+import VersionHistoryView from "@/review/VersionHistoryView";
+import ApprovalRequest from "@/review/ApprovalRequest";
+import { useVersions } from "@/review/useVersions";
 import type {
   AppMode,
   Annotation,
@@ -51,7 +54,6 @@ import type {
   PanelTab,
   MarkupToolId,
   Participant,
-  ReviewVersion,
   ToolId,
   Issue,
   IssueArea,
@@ -77,7 +79,7 @@ const DEFAULT_PROJECT: ProjectData = {
 
 export default function ReviewPage({ initialProject, clientReview = false }: { initialProject?: ProjectData; clientReview?: boolean } = {}) {
   const navigate = useNavigate();
-  const { projectId: routeProjectId, id: routeId } = useParams();
+  const { projectId: routeProjectId, id: routeId, token: reviewToken } = useParams();
   const { user, profile } = useAuth();
   const authorName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Reviewer";
   const [project, setProject] = useState<ProjectData>(() => {
@@ -114,9 +116,6 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [activeColor, setActiveColor] = useState<string>("#087BFF");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [route, setRoute] = useState<DemoRoute>("/");
-  const [selectedVersionId, setSelectedVersionId] = useState(
-    VERSIONS.find((v) => v.isCurrent)?.id ?? VERSIONS[0]?.id ?? "v1",
-  );
   const [viewportPreset, setViewportPreset] = useState<ViewportPresetId>("desktop");
   const [customWidth, setCustomWidth] = useState(1024);
   const [canvasWidth, setCanvasWidth] = useState(1440);
@@ -130,6 +129,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [commentDrafts, setCommentDrafts] = useState<Record<string, CommentDraft>>({});
   const [dismissedDraftScopes, setDismissedDraftScopes] = useState<Record<string, true>>({});
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
+  const [relocatingIssueId, setRelocatingIssueId] = useState<string | null>(null);
   const [canvasIssueId, setCanvasIssueId] = useState<string | null>(null);
   const [hoveredIssueId, setHoveredIssueId] = useState<string | null>(null);
   const [canvasSelection, setCanvasSelection] = useState<"issue" | "annotation" | null>(null);
@@ -138,7 +138,14 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const isSpaceDown = useRef(false);
   const modeBeforeSpace = useRef<AppMode | null>(null);
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryProjectId = searchParams.get("project") || searchParams.get("projectId");
+  const versionStore = useVersions(accessStatus === "allowed" ? project.id : "", searchParams.get("version"), reviewToken, searchParams.get("grant"));
+  const { versions, selectedId: selectedVersionId } = versionStore;
+  const selectedVersion = versions.find(version => version.id === selectedVersionId);
+  const isHistory = !selectedVersion?.isCurrent || selectedVersion.state !== "in-review"
+    || selectedVersion.baselineStatus !== "READY" || selectedVersion.connectionChanged || selectedVersion.websiteUrl !== project.websiteUrl || !!versionStore.error;
+
 
   // Sync project & verify access from route parameter (/project/:projectId, query params, or default /review)
   useEffect(() => {
@@ -153,8 +160,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         return;
       }
 
-      const queryTarget = searchParams.get("project") || searchParams.get("projectId");
-      const targetId = routeProjectId || routeId || queryTarget;
+      const targetId = routeProjectId || routeId || queryProjectId;
 
       if (targetId) {
         setAccessStatus("loading");
@@ -216,7 +222,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     return () => {
       active = false;
     };
-  }, [routeProjectId, routeId, searchParams, user?.id, user?.email, initialProject]);
+  }, [routeProjectId, routeId, queryProjectId, user?.id, user?.email, initialProject]);
 
   const issuesRef = useRef(issues);
   const [textEdits, setTextEdits] = useState<TextEdit[]>([]);
@@ -234,7 +240,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setTextEdits(previous => sameValue(previous, edits) ? previous : edits);
   }, [writeIssues, writeAnnotations]);
   const collaboration = useReviewCollaboration({
-    projectId: accessStatus === "allowed" ? project.id : "", userId: user?.id, name: authorName, role: userRole,
+    projectId: accessStatus === "allowed" ? project.id : "", versionId: selectedVersionId, userId: user?.id, name: authorName, role: userRole,
     onSnapshot: applySnapshot, onMembers: setProjectMembers,
     onAccessLost: () => setAccessStatus("forbidden"),
   });
@@ -265,6 +271,15 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     if (targetIssueId) {
       const found = issues.find(i => i.projectId === project.id && (i.id === targetIssueId || i.code === targetIssueId || i.code === `#${targetIssueId}`));
       if (found) {
+        if (found.versionId !== selectedVersionId) {
+          // A link explicitly naming a version must not select feedback from a
+          // different milestone. Legacy issue-only links resolve its real scope.
+          if (!searchParams.get("version") && versions.some(version => version.id === found.versionId)) {
+            versionStore.select(found.versionId);
+            setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("version", found.versionId); return next; }, { replace: true });
+          }
+          return;
+        }
         setSelectedIssueId(found.id);
         setCanvasIssueId(found.id);
         setCanvasSelection("issue");
@@ -274,7 +289,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         }
       }
     }
-  }, [searchParams, issues, project.id]);
+  }, [searchParams, issues, project.id, selectedVersionId, versions, versionStore.select, setSearchParams]);
 
   const previousIssueStatuses = useRef(new Map(issues.map((issue) => [issue.id, issue.status])));
   useLayoutEffect(() => {
@@ -424,25 +439,19 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEffect(() => { clearHistory(); clearNotices(); }, [project.id, selectedVersionId, clearHistory, clearNotices]);
   useEffect(() => { try { localStorage.setItem("proofly-current-project-v1", JSON.stringify(project)); } catch { notify("Could not save project information.", true); } }, [project, notify]);
 
-  const selectedVersion: ReviewVersion =
-    VERSIONS.find((v) => v.id === selectedVersionId) ??
-    VERSIONS[0] ?? {
-      id: "v1",
-      ordinal: 1,
-      title: "Version 1.0",
-      notes: "Initial version",
-      state: "in-review",
-      createdBy: "System",
-      createdAt: "Today",
-      isCurrent: true,
-    };
-  const isHistory = Boolean(selectedVersion && !selectedVersion.isCurrent);
   const commentScope = `${project.id}:${selectedVersionId}:${route}`;
   const activeCommentScope = useRef(commentScope);
   activeCommentScope.current = commentScope;
   const commentDraft = commentDrafts[commentScope];
   const visibleCommentDraft = dismissedDraftScopes[commentScope] ? undefined : commentDraft;
-  const canComment = !isHistory;
+  const canComment = !isHistory && Boolean(selectedVersion?.pageScope.includes(route));
+  const previousVersion = useRef("");
+  useEffect(() => {
+    if (selectedVersion && previousVersion.current !== selectedVersion.id) {
+      previousVersion.current = selectedVersion.id;
+      if (!selectedVersion.pageScope.includes(route)) setRoute((selectedVersion.pageScope[0] || "/") as DemoRoute);
+    }
+  }, [selectedVersion, route]);
 
   const discardComment = useCallback(() => {
     setCommentDrafts((previous) => { const next = { ...previous }; delete next[commentScope]; return next; });
@@ -702,36 +711,40 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const inspectedResolvedId = activePanel === "feedback" && canvasSelection === "issue" && canvasIssueId === selectedIssueId ? selectedIssueId : null;
   const issuesForPage = useMemo(() => canvasFeedback(issuesForVersion, route, inspectedResolvedId), [issuesForVersion, route, inspectedResolvedId]);
   const changesForVersion = useMemo(
-    () => CHANGES.filter((c) => c.versionId === selectedVersionId),
-    [selectedVersionId],
+    () => textEdits.filter(edit => edit.version_key === selectedVersionId).map(edit => ({
+      id: edit.id, title: edit.selector, kind: "text" as const, status: "submitted" as const,
+      versionId: edit.version_key, pagePath: edit.page_path, before: edit.before_text, after: edit.after_text,
+    })),
+    [selectedVersionId, textEdits],
   );
 
   const reviewedPages = useMemo(() => {
-    const paths = Array.from(
-      new Set(
-        issuesForProject
-          .map((i) => (typeof i.pagePath === "string" ? i.pagePath.trim() : ""))
-          .filter((p): p is string => Boolean(p))
-      )
-    );
+    const paths = selectedVersion?.pageScope || [];
     return paths.map((path) => ({
       path,
       title: path === "/" ? "Homepage" : path.replace(/^\//, "").replace(/[-/]/g, " "),
       lastChecked: "Recently",
       feedbackCount: issuesForVersion.filter((issue) => issue.pagePath === path && isOpenFeedback(issue)).length,
     }));
-  }, [issuesForProject, issuesForVersion]);
+  }, [selectedVersion, issuesForVersion]);
 
   const panelCounts = {
     feedback: issuesForVersion.filter(isOpenFeedback).length,
     changes: changesForVersion.length,
-    versions: 0,
+    versions: versions.length,
     pages: reviewedPages.length,
     activity: 0,
   };
 
   function handleSelectVersion(id: string) {
-    setSelectedVersionId(id);
+    if (pendingSaves.current > 0 || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    setRelocatingIssueId(null);
+    versionStore.select(id);
+    setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("version", id); next.delete("issueId"); next.delete("issue"); return next; }, { replace: true });
+    setActiveTool("select");
+    setMode("inspect");
+    const nextVersion = versions.find(version => version.id === id);
+    if (nextVersion && !nextVersion.pageScope.includes(route)) setRoute((nextVersion.pageScope[0] || "/") as DemoRoute);
     setSelectedIssueId(null);
     setCanvasIssueId(null);
     setCanvasSelection(null);
@@ -1086,20 +1099,29 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const headlineKey = `${project.id}:${selectedVersionId}`;
 
   const reviewLayers = <>
-    <AnnotationLayer tool={mode === "browse" ? null : activeTool} markup={activeMarkup} color={activeColor} onColorChange={setActiveColor} scope={`${headlineKey}:${route}`} readOnly={isHistory}
+    <AnnotationLayer tool={mode === "browse" ? null : activeTool} markup={activeMarkup} color={activeColor} onColorChange={setActiveColor} scope={`${headlineKey}:${route}`} readOnly={!canComment}
       selectedIssueId={canvasSelection === "issue" ? canvasIssueId : null} onSelectionChange={handleAnnotationSelection}
       value={annotations} onChange={commitAnnotations} draftAnnotationId={visibleCommentDraft?.annotationId}
       onComment={placeComment} />
     {mode !== "browse" && <CommentLayer
       drawing={mode === "inspect" && activeTool === "markup"}
-      placing={canComment && activeTool === "comment" && !commentDraft}
-      draft={visibleCommentDraft} issues={issuesForPage}
+      placing={canComment && activeTool === "comment" && (!commentDraft || !!relocatingIssueId)}
+      draft={relocatingIssueId ? undefined : visibleCommentDraft} issues={issuesForPage}
       selectedId={canvasSelection === "issue" ? canvasIssueId : null}
       hoveredId={hoveredIssueId} onHover={setHoveredIssueId}
-      onMoveIssue={isHistory ? undefined : handleMoveIssue}
+      onMoveIssue={!canComment ? undefined : handleMoveIssue}
       onDeleteIssue={handleDeleteIssue} onEditIssue={requestEditIssue}
       onResolveIssue={(id, done) => handleUpdateIssues([id], { status: done ? "done" : "reopened" })}
-      onPlace={({ area, ...point }) => placeComment(point, area)}
+      onPlace={({ area, ...point }) => {
+        if (!relocatingIssueId) return placeComment(point, area);
+        if (!canComment || pendingSaves.current) return false;
+        const scope = historyScope.current;
+        void commitIssues("Placed carried feedback pin", previous => previous.map(issue => issue.id === relocatingIssueId
+          ? { ...issue, anchor: { ...point, viewportWidth: canvasTargetWidth }, area } : issue))
+          .then(() => { if (historyScope.current === scope) { setRelocatingIssueId(null); setActiveTool("select"); } })
+          .catch(error => notify(error.message, true));
+        return true;
+      }}
       onSelect={selectCanvasIssue} onOpenIssue={openIssue} pagePath={route}
       onDraftChange={updateCommentDraft} onDraftCancel={discardComment}
       onDraftDismiss={dismissComment} onDraftSubmit={submitComment}
@@ -1217,8 +1239,16 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
-            {project.websiteUrl ? (
-              <ProxyPreview mode={mode} activeTool={mode === "browse" || isHistory ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => setRoute(path as DemoRoute)} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
+            {isHistory || versionStore.invalidLink ? (
+              <VersionHistoryView version={selectedVersion} captures={versionStore.captures} loading={versionStore.loading}
+                error={versionStore.error || (versionStore.invalidLink ? "You do not have access to this version." : null)} onVersions={() => setActivePanel("versions")} />
+            ) : project.websiteUrl ? (
+              <ProxyPreview key={`${project.id}:${selectedVersionId}`} mode={mode} activeTool={mode === "browse" || !canComment ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => {
+                  setRoute(path as DemoRoute);
+                  if (versionStore.canManage && !versionStore.pages.includes(path.split(/[?#]/)[0])) {
+                    void supabase.rpc("register_review_page", { target_project: project.id, path: path.split(/[?#]/)[0] }).then(({ error }) => { if (!error) void versionStore.refresh(); });
+                  }
+                }} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
                 textEdits={textEdits.filter(edit => edit.version_key === selectedVersionId && edit.page_path === route)} onTextEdit={saveTextEdit}
                 width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
                 {reviewLayers}
@@ -1247,7 +1277,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
           {/* Compare overlay */}
           {compare && (
-            <CompareDialog selection={compare} versions={VERSIONS} issues={issuesForProject} changes={changesForVersion} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
+            <CompareDialog selection={compare} versions={versions} issues={issuesForProject} changes={textEdits.map(edit => ({ id: edit.id, title: edit.selector, kind: "text", status: "submitted", versionId: edit.version_key, pagePath: edit.page_path, before: edit.before_text, after: edit.after_text }))} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
           )}
 
           {/* Vertical Tabs Dock & Sliding Panel */}
@@ -1257,10 +1287,13 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                 <div className="feedback-panel-host" hidden={activePanel !== "feedback"}>
                   <FeedbackPanel
                     key={`${project.id}:${selectedVersionId}`}
+                    draftScope={`${user?.id || "guest"}:${project.id}:${selectedVersionId}`}
                     currentUserName={authorName}
                     currentUserId={reactionIdentity}
                     userRole={userRole}
                     readOnly={isHistory}
+                    onRelocate={(id) => { selectIssue(id); setRelocatingIssueId(id); setActiveTool("comment"); setMode("inspect"); notify("Click the page to place this feedback’s new pin."); }}
+                    onOpenSource={(id) => { const source = issuesForProject.find(issue => issue.id === id); if (source) { handleSelectVersion(source.versionId); openIssue(id); } else notify("The original thread is not included in your access grant.", true); }}
                     visible={activePanel === "feedback"}
                     completionRevision={completionRevision}
                     editRequest={editIssueRequest}
@@ -1310,12 +1343,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                   />
                 )}
                 {activePanel === "versions" && (
-                  <VersionsPanel
-                    versions={VERSIONS}
-                    selectedVersionId={selectedVersionId}
-                    onSelectVersion={handleSelectVersion}
-                    onClose={closePanel}
-                  />
+                  <VersionsPanel key={project.id} store={versionStore} issues={issuesForProject}
+                    onSelect={handleSelectVersion} onClose={closePanel} />
                 )}
                 {activePanel === "pages" && (
                   <PagesPanel
@@ -1337,7 +1366,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             <EdgeTabs active={activePanel} onSelect={handleSelectPanel} counts={panelCounts} collapsed={railCollapsed} onToggle={() => { setRailCollapsed((value) => !value); setActivePanel(null); }} />
           </div>
 
-          <ReviewFooter versions={VERSIONS} selectedVersionId={selectedVersionId}
+          <ReviewFooter versions={versions} selectedVersionId={selectedVersionId}
             onSelectVersion={handleSelectVersion} onCompareSelect={setCompare} compareSelection={compare}
             activeTool={mode === "browse" ? null : activeTool} activeMarkup={activeMarkup}
             activeColor={activeColor} onSelectColor={setActiveColor}
@@ -1348,20 +1377,28 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
               handleSelectTool("markup");
             }}
             onOpenShortcuts={() => setIsShortcutsOpen(true)}
-            disabled={isHistory}
+            disabled={!canComment}
           />
           <ReviewNotice notices={notices.map((notice) => ({ ...notice, undo: notice.undo && canUndo }))} onUndo={handleUndo} onDismiss={dismissNotice} />
-          {canComment && activeTool === "comment" && !commentDraft && <div className="comment-hint" role="status">
+          {relocatingIssueId && <div className="comment-hint" role="status"><span>Click the page to place the new feedback pin.</span><button type="button" onClick={() => { setRelocatingIssueId(null); setActiveTool("select"); }}>Cancel</button></div>}
+          {!relocatingIssueId && canComment && activeTool === "comment" && !commentDraft && <div className="comment-hint" role="status">
             <span>Click to drop a pin or drag to select an area.</span>
             <button type="button" onClick={() => placeComment({ x: 50, y: 20 })}>Comment on page</button>
             <button type="button" aria-label="Exit comment tool" onClick={() => handleSelectTool("select")}><X size={14} /></button>
           </div>}
           {collaboration.loadError && <div className="feedback-storage-error" role="alert">Could not load shared changes: {collaboration.loadError} <button type="button" onClick={() => void refreshReview()}>Retry</button></div>}
 
+          {!isHistory && <div className="version-live-label">V{selectedVersion?.ordinal} · Live now</div>}
+          {!isHistory && selectedVersion && <div className={`version-observation ${selectedVersion.observation?.status === "DRIFT" ? "has-drift" : ""}`}>
+            <span>{selectedVersion.observation?.status === "DRIFT" ? `Website changed since V${selectedVersion.ordinal}. Create a new version before approval.` : selectedVersion.observation?.status === "MATCH" ? `Server response matched at ${new Date(selectedVersion.observation.checked_at).toLocaleTimeString()}` : "Website changes have not been verified."}</span>
+            <button type="button" disabled={versionStore.busy} onClick={() => void versionStore.checkWebsite(selectedVersion).then(() => notify("Website check queued.")).catch(error => notify(error.message, true))}>Check now</button>
+          </div>}
+          {(versionStore.newVersionAvailable || versions.some(v => v.isCurrent && v.id !== selectedVersionId)) && <div className="version-new-banner">A different version is current. Your draft stays with this milestone. <button type="button" onClick={() => void versionStore.openCurrent().then(id => { if (id) handleSelectVersion(id); }).catch(error => notify(error.message, true))}>Open current version</button></div>}
+          {searchParams.get("approval") && <ApprovalRequest token={searchParams.get("approval")!} selectedVersionId={selectedVersionId} onClose={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete("approval"); return next; }, { replace: true })} />}
           {/* History read-only banner */}
           {isHistory && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 border-b border-amber-200 bg-amber-50/95 px-4 py-1.5 text-center text-xs font-medium text-amber-900">
-              Read-only version — Live preview reflects current site.
+              {selectedVersion ? `V${selectedVersion.ordinal} · ${selectedVersion.state} · Read-only` : "Preparing review version"}
             </div>
           )}
         </div>

@@ -55,7 +55,7 @@ export default function ReviewFooter(props: {
               }
             }}
           >
-            <DropdownMenuItem onSelect={() => openCompare({ kind: "versions", left: "V1", right: "V2" })}>
+            <DropdownMenuItem disabled={props.versions.length < 2} onSelect={() => openCompare({ kind: "versions", left: props.selectedVersionId, right: props.versions.find(version => version.id !== props.selectedVersionId)?.id || "" })}>
               Feedback by Version
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => openCompare({ kind: "proposal", left: "Before", right: "After" })}>

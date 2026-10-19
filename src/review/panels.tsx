@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Check, MessageSquare, Search, FileText, Clock, GitBranch } from "lucide-react";
+import { Check, MessageSquare, Search, FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import PanelShell, { PanelEmpty } from "@/review/PanelShell";
-import type { ActivityEvent, ChangeDraft, DemoPage, ReviewVersion } from "@/review/types";
+import type { ActivityEvent, ChangeDraft, DemoPage } from "@/review/types";
 
 function Avatar({ name }: { name: string }) {
   return <span className="panel-avatar" aria-label={name}>{name.slice(0, 2).toUpperCase()}</span>;
@@ -96,48 +96,6 @@ export function ChangesPanel({ changes, onClose }: { changes: ChangeDraft[]; onC
           </article>
         ))}
       </div>
-    </PanelShell>
-  );
-}
-
-export function VersionsPanel({
-  versions,
-  selectedVersionId,
-  onSelectVersion,
-  onClose,
-}: {
-  versions: ReviewVersion[];
-  selectedVersionId: string;
-  onSelectVersion: (id: string) => void;
-  onClose?: () => void;
-}) {
-  return (
-    <PanelShell title="Versions" description="Switch between review milestones" count={versions.length} onClose={onClose}>
-      <div className="panel-content p-3 space-y-2">
-        {versions.length === 0 && <PanelEmpty>No review versions created yet.</PanelEmpty>}
-        {versions.map((version) => (
-          <button
-            key={version.id}
-            type="button"
-            onClick={() => onSelectVersion(version.id)}
-            aria-pressed={version.id === selectedVersionId}
-            className={cn("panel-card panel-selectable", version.id === selectedVersionId && "is-selected")}
-          >
-            <div className="flex items-center gap-2">
-              <GitBranch className="size-4 text-zinc-400" />
-              <span className="flex-1 text-xs font-semibold">{version.title}</span>
-              {version.isCurrent && <span className="panel-status bg-emerald-50 text-emerald-700">Current</span>}
-              {version.id === selectedVersionId && <Check className="size-4 text-[#087BFF]" />}
-            </div>
-            <p className="mt-2 text-xs leading-5 text-zinc-500">{version.notes}</p>
-            <p className="mt-3 flex items-center gap-1.5 text-[10px] text-zinc-400">
-              <Clock className="size-3" />
-              {version.createdBy} · {version.createdAt}
-            </p>
-          </button>
-        ))}
-      </div>
-      <footer className="panel-footer">Historical versions are view-only</footer>
     </PanelShell>
   );
 }

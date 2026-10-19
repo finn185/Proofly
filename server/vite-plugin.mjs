@@ -10,6 +10,7 @@
 export default function prooflyGateway() {
   let gateway;
   let loading;
+  let versionWorker;
 
   function create() {
     loading ??= import('./gateway.mjs')
@@ -20,6 +21,9 @@ export default function prooflyGateway() {
   }
 
   async function configure(server) {
+    const { startVersionWorker } = await import('./version-worker.mjs');
+    const { loadEnv } = await import('vite');
+    versionWorker ??= startVersionWorker({ ...loadEnv(server.config.mode, server.config.envDir, ''), ...process.env });
     let created;
     try {
       created = await create();
@@ -53,13 +57,13 @@ export default function prooflyGateway() {
       next();
     });
     server.middlewares.use(created.middleware);
-    server.httpServer?.once('close', () => created.close());
+    server.httpServer?.once('close', () => { created.close(); versionWorker?.close(); });
   }
 
   return {
     name: 'proofly-preview-gateway',
     configureServer: configure,
     configurePreviewServer: configure,
-    closeBundle() { gateway?.close(); },
+    closeBundle() { gateway?.close(); versionWorker?.close(); },
   };
 }

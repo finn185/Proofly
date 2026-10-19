@@ -66,6 +66,17 @@ export interface ReviewVersion {
   createdBy: string;
   createdAt: string;
   isCurrent: boolean;
+  revision: number;
+  baselineStatus: "PENDING" | "CAPTURING" | "READY" | "FAILED";
+  baselineError?: string;
+  baselineDigest?: string;
+  capturedAt?: string;
+  websiteUrl: string;
+  pageScope: string[];
+  connectionChanged: boolean;
+  approval?: { status: string; required: number; approved: number };
+  requiredIssueIds?: string[];
+  observation?: { status: "MATCH" | "DRIFT" | "UNKNOWN"; checked_at: string };
 }
 
 export type IssueStatus = "new" | "in-progress" | "in-review" | "done" | "reopened";
@@ -104,6 +115,7 @@ export interface IssueArea {
 }
 
 export interface Issue {
+  sourceIssueId?: string;
   projectId?: string;
   editedAt?: string;
   anchor?: { x: number; y: number; viewportWidth: number; documentHeight?: number };

@@ -110,6 +110,9 @@ function pageName(path: string) {
 }
 
 export default function FeedbackPanel({
+  draftScope,
+  onOpenSource,
+  onRelocate,
   issues,
   selectedIssueId,
   hoveredIssueId,
@@ -133,6 +136,9 @@ export default function FeedbackPanel({
   currentUserId,
   userRole = "reviewer",
 }: {
+  draftScope: string;
+  onOpenSource?: (issueId: string) => void;
+  onRelocate?: (issueId: string) => void;
   currentUserName?: string;
   currentUserId?: string;
   userRole?: "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
@@ -162,7 +168,12 @@ export default function FeedbackPanel({
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [editing, setEditing] = useState<Editing>(null);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => {
+    try { return JSON.parse(sessionStorage.getItem(`proofly-reply-drafts:${draftScope}`) || "{}"); } catch { return {}; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem(`proofly-reply-drafts:${draftScope}`, JSON.stringify(drafts)); } catch { /* In-memory drafts remain available. */ }
+  }, [draftScope, drafts]);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
@@ -642,7 +653,7 @@ export default function FeedbackPanel({
                         <strong>{issue.author}</strong>
                         <time>{issue.createdAt}</time>
                       </span>
-                      <span className="feedback-row-title">{issue.title}</span>
+                      <span className="feedback-row-title">{issue.title}</span>{issue.sourceIssueId && <small className="block text-amber-700">Carried forward · {!issue.anchor ? "needs a new pin" : "pin updated"}</small>}
                     </span>
                   </span>
                   <span className="feedback-row-meta">
@@ -702,6 +713,7 @@ export default function FeedbackPanel({
             </div>
 
             <div className="feedback-thread-scroll" ref={thread}>
+              {active.sourceIssueId && <div className="version-confirm">Carried forward from an earlier version. {!active.anchor && "This feedback needs a new pin."} <button type="button" className="underline" onClick={() => onOpenSource?.(active.sourceIssueId!)}>Open original thread</button>{!readOnly && !active.anchor && <button type="button" className="underline ml-2" onClick={() => onRelocate?.(active.id)}>Place new pin</button>}</div>}
               <div className="feedback-thread-author">
                 <Avatar name={active.author} />
                 <div className="min-w-0 flex-1">

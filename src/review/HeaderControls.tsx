@@ -100,8 +100,9 @@ export function VersionControl({
   selectedVersionId,
   onSelectVersion,
 }: VersionControlProps) {
-  const selectedVersion = versions.find((v) => v.id === selectedVersionId) ?? versions[0];
-  const isHistory = !selectedVersion.isCurrent;
+  const selectedVersion = versions.find((v) => v.id === selectedVersionId) ?? (!selectedVersionId ? versions[0] : undefined);
+  if (!selectedVersion) return <span className="px-3 text-xs text-zinc-500">No accessible version</span>;
+  const isHistory = !selectedVersion.isCurrent || selectedVersion.state !== "in-review";
 
   return (
     <div className="flex items-center gap-2">
@@ -119,7 +120,7 @@ export function VersionControl({
         >
           {isHistory ? <History className="size-3.5 text-amber-600" /> : <Eye className="size-3.5 text-zinc-500" />}
           <span className="font-semibold text-zinc-900">
-            {selectedVersion.title.split("—")[0].trim()}
+            V{selectedVersion.ordinal} — {selectedVersion.title.split("—")[0].trim()}
           </span>
           <span className={cn("text-zinc-500 font-normal max-w-[150px] truncate", compact ? "hidden" : "hidden sm:inline")}>
             {selectedVersion.title.split("—")[1]}
@@ -144,7 +145,7 @@ export function VersionControl({
             >
               <span className="flex w-full items-center justify-between gap-2">
                 <span className="text-sm font-medium text-zinc-900">
-                  {v.title.split("—")[0].trim()}
+                  V{v.ordinal} — {v.title.split("—")[0].trim()}
                   <span className="ml-1.5 font-normal text-zinc-500">{v.title.split("—")[1]}</span>
                 </span>
                 {v.isCurrent ? (

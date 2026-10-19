@@ -4,7 +4,7 @@
 
 [← README](../README.md) · [Full Portal](REVIEW_PORTAL_FULL_SPEC.md) · [API](API_SPEC.md) · [Schema](DATABASE_SCHEMA.md)
 
-> Đặc tả bổ sung ngày 17/10/2026, chưa triển khai. **Version là chức năng P0 riêng**, không chỉ một filter Activity hoặc mục Compare P1. Lưu ảnh evidence và so sánh ảnh nâng cao vẫn P1. Tài liệu này thay các mô tả trước chỉ gọi version là “review round” chưa có lifecycle.
+> Đặc tả bổ sung ngày 17/10/2026. Code P0 được bổ sung ngày 19/10/2026 bằng Supabase RPC + Node worker; xem [VERSIONING_IMPLEMENTATION](VERSIONING_IMPLEMENTATION.md) để chạy ba migration thủ công và cấu hình backend. Chưa áp dụng migration lên production; kiểm thử runtime được để lại theo yêu cầu. **Version là chức năng P0 riêng**, không chỉ một filter Activity hoặc mục Compare P1. Lưu ảnh evidence và so sánh ảnh nâng cao vẫn P1.
 
 ## 1. Version là gì?
 
@@ -82,7 +82,7 @@ Capture job phải idempotent theo version/connection revision, không publish k
 
 ## 8. API và dữ liệu thiết kế
 
-Endpoints dự kiến (chưa triển khai):
+Các route dưới đây là thiết kế REST tham chiếu. Code hiện tại dùng các RPC tương ứng trong [VERSIONING_IMPLEMENTATION](VERSIONING_IMPLEMENTATION.md), không đăng ký các route REST này:
 
 | Action | Route | Quyền / invariant |
 | --- | --- | --- |

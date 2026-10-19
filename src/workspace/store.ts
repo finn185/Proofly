@@ -192,7 +192,8 @@ export function mapDbIssue(row: any): Issue {
   return {
     id: row.id,
     projectId: row.project_id,
-    versionId: row.version_id || "v1",
+    versionId: row.version_id,
+    sourceIssueId: row.source_issue_id || undefined,
     code: row.code || "#1",
     title: row.title,
     description: row.description,
@@ -461,27 +462,7 @@ export async function createProject(input: {
     throw pErr || new Error("Failed to create project in database");
   }
 
-  // Create initial review version & homepage record
-  await supabase.from("review_versions").upsert(
-    {
-      project_id: id,
-      ordinal: 1,
-      title: "Version 1",
-      state: "in-review",
-      is_current: true,
-      created_by: user?.id || null,
-    },
-    { onConflict: "project_id, ordinal" }
-  );
-
-  await supabase.from("project_pages").upsert(
-    {
-      project_id: id,
-      pathname: "/",
-      title: "Homepage",
-    },
-    { onConflict: "project_id, pathname" }
-  );
+  // The database creates V1, its entry page and capture outbox atomically with the project.
 
   if (user) {
     await supabase.from("project_members").upsert(
@@ -615,7 +596,7 @@ export async function syncIssueToSupabase(issue: Issue): Promise<any> {
     .upsert({
       id: issue.id,
       project_id: issue.projectId,
-      version_id: issue.versionId && /^[0-9a-f-]{36}$/i.test(issue.versionId) ? issue.versionId : null,
+      version_id: issue.versionId,
       code: issue.code,
       title: issue.title,
       description: issue.description || null,

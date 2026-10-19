@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { createGateway } from './gateway.mjs';
+import { startVersionWorker } from './version-worker.mjs';
 
 const port = Number(process.env.PORT ?? 3001);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be an integer from 1 to 65535.');
@@ -29,6 +30,7 @@ try {
 }
 
 const gateway = await createGateway({ publicOrigin, listenLocally: false });
+const versionWorker = startVersionWorker();
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -126,6 +128,7 @@ let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
   if (stopping) return;
   stopping = true;
+  versionWorker.close();
   server.close(() => { gateway.close(); process.exitCode = 0; });
   setTimeout(() => { server.closeAllConnections(); gateway.close(); }, 10_000).unref();
 });

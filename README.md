@@ -51,6 +51,7 @@ Sơ đồ chi tiết, status/state machine, mẫu API và bảng lỗi xem **[CR
 | [PROXY_ENGINE.md](docs/PROXY_ENGINE.md) | Gateway, request policies, URL rewrite, SDK |
 | [SECURITY_MODEL.md](docs/SECURITY_MODEL.md) | SSRF, session, origin isolation và abuse |
 | [VERSIONING.md](docs/VERSIONING.md) | **Versions P0:** V1/V2/V3, baseline, feedback theo phiên bản, carry-forward, compare và approval |
+| [VERSIONING_IMPLEMENTATION.md](docs/VERSIONING_IMPLEMENTATION.md) | Code Version, thứ tự ba migration chạy thủ công và cấu hình worker backend |
 | [REALTIME_COLLABORATION.md](docs/REALTIME_COLLABORATION.md) | **Cộng tác P1:** People/cursors/follow/shared drafts; layout theo REVIEW_UI_CURRENT |
 | [REVIEW_PORTAL_FULL_SPEC.md](docs/REVIEW_PORTAL_FULL_SPEC.md) | Full Review Portal, chức năng và phân kỳ; Assets hoãn |
 | [INSPECT_STUDIO.md](docs/INSPECT_STUDIO.md) | **Inspect hiện hành:** toolbar footer, markup, comment và sửa headline |

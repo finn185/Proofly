@@ -1,0 +1,160 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { supabase } from "@/lib/supabase";
+import { liveRefresh } from "@/lib/liveRefresh";
+import { openRealtimeChannel } from "@/lib/realtimeChannel";
+import { reviewSession, setReviewSession } from "@/lib/reviewSessions";
+import type { ReviewVersion } from "./types";
+
+export interface VersionPage {
+  version_id: string; page_path: string; observed_url: string;
+  fingerprint: string; observed_at: string; http_status: number; coverage: string;
+}
+export interface VersionForm { title: string; notes: string; pages: string[] }
+export interface VersionEvent { id: string; version_id: string; action: string; created_at: string }
+export function versionError(error: unknown): string {
+  const message = error && typeof error === "object" && "message" in error ? String(error.message) : "Could not save the version. Please retry.";
+  if (message.includes("VERSION_FORBIDDEN")) return "You do not have access to this version or action. Open an authorized review link or contact the project owner.";
+  if (message.includes("VERSION_CONFLICT")) return "The version changed while you were working. Review the latest details and retry.";
+  if (message.includes("VERSION_BASELINE_CHANGED")) return "The project URL has changed. Capture this draft again or create a new version.";
+  if (message.includes("VERSION_BASELINE_NOT_READY")) return "Wait for every selected page to finish capture before publishing.";
+  if (message.includes("VERSION_READ_ONLY")) return "This version is read-only. Switch to the current open review.";
+  return message;
+}
+
+export function useVersions(projectId: string, requestedVersion: string | null, reviewToken?: string, historyGrant?: string | null) {
+  const [loadedProject, setLoadedProject] = useState("");
+  const [versions, setVersions] = useState<ReviewVersion[]>([]);
+  const [pages, setPages] = useState<string[]>([]);
+  const [captures, setCaptures] = useState<VersionPage[]>([]);
+  const [events, setEvents] = useState<VersionEvent[]>([]);
+  const [canManage, setCanManage] = useState(false);
+  const [selectedId, setSelectedId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [invalidLink, setInvalidLink] = useState(false);
+  const [newVersionAvailable, setNewVersionAvailable] = useState(false);
+  const grantedVersion = useRef<string | null>(null);
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
+  const refresh = useCallback(() => refreshRef.current(), []);
+  const context = useRef(projectId);
+  context.current = projectId;
+  const requested = useRef(requestedVersion);
+  requested.current = requestedVersion;
+  const initialized = useRef(false);
+  const pendingMutation = useRef(false);
+  useEffect(() => {
+    initialized.current = false;
+    setVersions([]); setPages([]); setCaptures([]); setEvents([]); setSelectedId(""); setCanManage(false);
+    setLoading(true); setError(null); setInvalidLink(false); setBusy(false); setNewVersionAvailable(false);
+    if (!projectId) return;
+    const loop = liveRefresh(async signal => {
+      const grant = await supabase.rpc("open_review_version", {
+        target_project: projectId, review_token: reviewToken || null,
+        requested_version: requested.current || null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
+      }).abortSignal(signal);
+      if (grant.error) throw grant.error;
+      if (signal.aborted) throw new Error("Review session was cancelled.");
+      if (grant.data?.sessionToken) setReviewSession(projectId, grant.data.sessionToken);
+      grantedVersion.current = grant.data?.versionId || null;
+      const [rows, pageRows, captureRows, owner, health, eventRows] = await Promise.all([
+        supabase.from("review_versions").select("*").eq("project_id", projectId).order("ordinal", { ascending: false }).abortSignal(signal),
+        supabase.from("project_pages").select("pathname").eq("project_id", projectId).order("pathname").abortSignal(signal),
+        supabase.from("version_pages").select("*, review_versions!inner(project_id)").eq("review_versions.project_id", projectId).abortSignal(signal),
+        supabase.rpc("owns_review_project", { target: projectId }).abortSignal(signal),
+        supabase.rpc("review_version_health", { target_project: projectId }).abortSignal(signal),
+        supabase.from("version_events").select("id,version_id,action,created_at").eq("project_id", projectId).order("created_at", { ascending: false }).limit(100).abortSignal(signal),
+      ]);
+      for (const result of [rows, pageRows, captureRows, owner, health, eventRows]) if (result.error) throw result.error;
+      const next: ReviewVersion[] = (rows.data || []).map(row => {
+        const context = (health.data || []).find((entry: { id: string }) => entry.id === row.id);
+        return {
+        id: row.id, ordinal: row.ordinal, title: row.title, notes: row.notes || "", state: row.state,
+        createdBy: context?.creator || "Project owner", createdAt: new Date(row.created_at).toLocaleString(),
+        isCurrent: row.is_current, revision: row.revision, baselineStatus: row.baseline_status,
+        baselineError: row.baseline_error, baselineDigest: row.baseline_digest, capturedAt: row.captured_at,
+        websiteUrl: row.website_url, pageScope: row.page_scope || [],
+        connectionChanged: Boolean(context?.connectionChanged),
+        approval: context?.approval, requiredIssueIds: context?.requiredIssueIds, observation: context?.observation,
+      }; });
+      return () => {
+        setLoadedProject(projectId); setVersions(next); setPages((pageRows.data || []).map(row => row.pathname));
+        setCaptures(captureRows.data || []); setCanManage(Boolean(owner.data)); setLoading(false); setError(null);
+        setEvents(eventRows.data || []);
+        setNewVersionAvailable(Boolean(grant.data?.newVersionAvailable));
+        if (!initialized.current) {
+          const id = requested.current;
+          setInvalidLink(Boolean(id && !next.some(v => v.id === id)));
+          setSelectedId(id || grantedVersion.current || next.find(v => v.isCurrent)?.id || next[0]?.id || "");
+          // A preparing public V1 may be invisible until capture finishes.
+          initialized.current = Boolean(id || next.length);
+        }
+      };
+    }, failure => { setError(versionError(failure)); setLoading(false); });
+    refreshRef.current = loop.refresh;
+    const connection = openRealtimeChannel(`proofly:versions:${projectId}`, { config: {} }, channel => {
+      channel.on("postgres_changes", { event: "*", schema: "public", table: "review_versions", filter: `project_id=eq.${projectId}` }, () => void loop.refresh());
+      channel.subscribe(() => void loop.refresh());
+    });
+    void loop.refresh();
+    return () => { loop.dispose(); connection.dispose(); refreshRef.current = async () => {}; };
+  }, [projectId, reviewToken, historyGrant]);
+
+  // Back/forward navigation respects explicit links without silently switching
+  // a reviewer to a newly published milestone on a background refresh.
+  useEffect(() => {
+    if (requestedVersion && initialized.current) {
+      setSelectedId(requestedVersion);
+      setInvalidLink(!versions.some(v => v.id === requestedVersion));
+    }
+  }, [requestedVersion, versions]);
+  useEffect(() => { void refresh(); }, [requestedVersion, refresh]);
+  const select = useCallback((id: string) => { setSelectedId(id); setInvalidLink(false); }, []);
+  async function mutation<T>(run: () => PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
+    if (pendingMutation.current) throw new Error("Wait for the current version change to finish.");
+    pendingMutation.current = true;
+    const target = projectId;
+    setBusy(true);
+    try {
+      const { data, error: failure } = await run();
+      if (failure) throw new Error(versionError(failure));
+      window.dispatchEvent(new Event("proofly-review-saved"));
+      if (context.current === target) await refresh();
+      return data as T;
+    } catch (failure) { if (context.current === target) await refresh(); throw failure; }
+    finally { pendingMutation.current = false; if (context.current === target) setBusy(false); }
+  }
+  const create = (form: VersionForm, requestId: string) => mutation<string>(() => supabase.rpc("create_review_version", {
+    target_project: projectId, ...form, request_id: requestId,
+  }));
+  const change = (version: ReviewVersion, action: "edit" | "retry" | "publish" | "close" | "archive", form?: VersionForm) => mutation(() => supabase.rpc("change_review_version", {
+    target_version: version.id, expected_revision: version.revision, action,
+    expected_current: versions.find(v => v.isCurrent)?.id || null, ...form,
+  }));
+  const carry = (version: ReviewVersion, ids: string[]) => mutation<number>(() => supabase.rpc("carry_review_issues", {
+    target_version: version.id, expected_revision: version.revision, source_ids: ids,
+  }));
+  const shareHistory = (version: ReviewVersion) => mutation<string>(() => supabase.rpc("share_review_version", { target_version: version.id }));
+  const requireIssues = (version: ReviewVersion, ids: string[]) => mutation(() => supabase.rpc("set_version_required_issues", { target_version: version.id, issue_ids: ids }));
+  const inviteApproval = (issueId: string, email: string) => mutation<string>(() => supabase.rpc("invite_version_approval", { target_issue: issueId, reviewer_email: email }));
+  const checkWebsite = (version: ReviewVersion) => mutation(() => supabase.rpc("refresh_version_observation", { target_version: version.id }));
+  const shareUrl = async (versionId: string, grant?: string, approval?: string) => {
+    const { data, error } = await supabase.from("projects").select("token").eq("id", projectId).single();
+    if (error || !data?.token) throw new Error("The project does not have an active review link.");
+    const url = new URL(`/r/${encodeURIComponent(data.token)}`, window.location.origin);
+    url.searchParams.set("version", versionId);
+    if (grant) url.searchParams.set("grant", grant);
+    if (approval) url.searchParams.set("approval", approval);
+    return url.href;
+  };
+  const openCurrent = async () => {
+    const result = await supabase.rpc("open_review_version", { target_project: projectId, review_token: reviewToken || null });
+    if (result.error) throw new Error(versionError(result.error));
+    if (result.data?.sessionToken) setReviewSession(projectId, result.data.sessionToken);
+    const id = result.data?.versionId || result.data?.currentVersionId;
+    // The caller updates the URL before refreshing. Refreshing against the old
+    // URL here would redeem the previous guest grant again and undo the switch.
+    return id as string | undefined;
+  };
+  return { versions: loadedProject === projectId ? versions : [], events: loadedProject === projectId ? events : [], pages: loadedProject === projectId ? pages : [], captures: loadedProject === projectId ? captures : [], canManage: loadedProject === projectId && canManage, selectedId: loadedProject === projectId ? selectedId : "", select, loading: loading || !!projectId && loadedProject !== projectId && !error, error, busy, invalidLink, newVersionAvailable, refresh, create, change, carry, shareHistory, openCurrent, requireIssues, inviteApproval, checkWebsite, shareUrl };
+}
