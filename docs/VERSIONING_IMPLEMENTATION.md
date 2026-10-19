@@ -14,18 +14,16 @@ Prerequisites are the current core schema, RLS recursion fix, review-link access
 
 The first migration assigns existing unversioned feedback/proposals and the old `v1` text edits/markups to each project's real V1 UUID. Existing reviewed routes are included in the legacy baseline scope. It queues initial baseline capture for existing open milestones. Old decisions remain stored; legacy pending invitations without a version baseline/revision are expired because their scope cannot be proved.
 
-## Configure the backend worker
+## Configure database connection
 
-Set these variables **on the Node gateway server**:
+Set these variables in your environment:
 
 ```dotenv
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-server-only-service-role-key
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-public-anon-key
 ```
 
-Keep the service role key out of frontend hosting/build variables and never prefix it with `VITE_`. The frontend continues to use `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the same database.
-
-The worker starts with `npm start`. Local `npm run dev` and `npm run preview` also load the worker through the gateway plugin and can read the server variables from the local ignored `.env`. A static `dist/` deployment alone does not process captures. If the key is missing, the UI remains in Preparing/Pending; it does not fabricate a successful baseline.
+The app connects to the database using the public anonymous key provided by your Supabase/Bolt configuration.
 
 Jobs live in the database, with leases, bounded requests and retry scheduling. Multiple gateway replicas can claim separate jobs. Interrupted work becomes available after its lease expires. Capture failures retry up to three completed attempts; owners can use Retry capture after addressing the cause.
 
