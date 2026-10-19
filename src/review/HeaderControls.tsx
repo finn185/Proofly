@@ -389,7 +389,7 @@ export function ViewControls({
   );
 }
 
-export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "participants">) {
+export function PeopleControl({ participants, collaborationStatus = "connecting", isSaving = false }: Pick<ReviewHeaderProps, "participants" | "collaborationStatus" | "isSaving">) {
   const onlineCount = participants.filter((p) => p.online).length;
   const visibleParticipants = participants.slice(0, 4);
   const extraCount = participants.length > 4 ? participants.length - 4 : 0;
@@ -446,7 +446,7 @@ export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "partici
                 <span>{onlineCount} online</span>
               </>
             ) : (
-              <span>Collaborators</span>
+              <span>{collaborationStatus === "offline" ? "Offline" : collaborationStatus === "live" ? "Collaborators" : "Connecting…"}</span>
             )}
           </span>
         </PopoverTrigger>
@@ -461,7 +461,7 @@ export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "partici
                 </span>
               )}
             </div>
-            <p className="text-xs text-zinc-500 mt-0.5">Realtime collaboration enabled</p>
+            <p className="text-xs text-zinc-500 mt-0.5" role="status">{isSaving ? "Saving changes…" : collaborationStatus === "live" ? "Live updates connected" : collaborationStatus === "offline" ? "Offline · reconnect to save" : "Reconnecting · checking for updates"}</p>
           </div>
           <ul className="p-1.5 space-y-0.5 max-h-72 overflow-y-auto">
             {participants.length === 0 ? (

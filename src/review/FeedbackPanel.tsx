@@ -19,11 +19,15 @@ const POPULAR_EMOJIS = ["👍", "❤️", "😂", "🎉", "🚀", "👀", "🔥"
 
 function ReactionChips({
   reactions = {},
+  reactionActors,
+  currentUserId,
   currentUserName,
   onToggleReaction,
   disabled,
 }: {
   reactions?: Record<string, string[]>;
+  reactionActors?: Record<string, Record<string, string>>;
+  currentUserId?: string;
   currentUserName?: string;
   onToggleReaction: (emoji: string) => void;
   disabled?: boolean;
@@ -33,7 +37,8 @@ function ReactionChips({
   return (
     <div className="flex flex-wrap items-center gap-1.5 mt-2">
       {entries.map(([emoji, users]) => {
-        const hasReacted = currentUserName ? users.includes(currentUserName) : false;
+        const hasReacted = reactionActors?.[emoji] && currentUserId
+          ? Boolean(reactionActors[emoji][currentUserId]) : currentUserName ? users.includes(currentUserName) : false;
         const tooltip = users.length <= 3
           ? users.join(", ")
           : `${users.slice(0, 3).join(", ")} and ${users.length - 3} others`;
@@ -125,9 +130,11 @@ export default function FeedbackPanel({
   onCreate,
   onClose,
   currentUserName,
+  currentUserId,
   userRole = "reviewer",
 }: {
   currentUserName?: string;
+  currentUserId?: string;
   userRole?: "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
   issues: Issue[];
   selectedIssueId: string | null;
@@ -138,8 +145,8 @@ export default function FeedbackPanel({
   onStatusChange: (issueId: string, status: IssueStatus) => void;
   onDeleteIssue?: (issueId: string) => void;
   onDeleteIssues: (ids: string[]) => void;
-  onUpdateIssues: (ids: string[], patch: IssuePatch) => Promise<boolean> | boolean;
-  onChangeReply: (issueId: string, replyId: string, patch: ReplyPatch | null) => Promise<boolean> | boolean;
+  onUpdateIssues: (ids: string[], patch: IssuePatch, expected?: IssuePatch) => Promise<boolean> | boolean;
+  onChangeReply: (issueId: string, replyId: string, patch: ReplyPatch | null, expected?: ReplyPatch) => Promise<boolean> | boolean;
   onToggleReaction?: (issueId: string, replyId: string | undefined, emoji: string) => void;
   onNotify: (message: string, error?: boolean) => void;
   readOnly: boolean;
@@ -714,9 +721,8 @@ export default function FeedbackPanel({
                   label="Edit comment title"
                   text={active.title}
                   onCancel={() => setEditing(null)}
-                  onSave={(text) => {
-                    onUpdateIssues([active.id], { title: text });
-                    setEditing(null);
+                  onSave={async (text, _attachments, expected) => {
+                    if (await onUpdateIssues([active.id], { title: text }, { title: expected.text })) setEditing(null);
                   }}
                 />
               ) : (
@@ -724,6 +730,8 @@ export default function FeedbackPanel({
                   <p className="feedback-message">{active.title}</p>
                   <ReactionChips
                     reactions={active.reactions}
+                    reactionActors={active.reactionActors}
+                    currentUserId={currentUserId}
                     currentUserName={currentUserName}
                     disabled={readOnly}
                     onToggleReaction={(emoji) => onToggleReaction?.(active.id, undefined, emoji)}
@@ -845,9 +853,8 @@ export default function FeedbackPanel({
                         text={reply.body}
                         attachments={reply.attachments}
                         onCancel={() => setEditing(null)}
-                        onSave={(text, attachments) => {
-                          onChangeReply(active.id, reply.id, { body: text, attachments });
-                          setEditing(null);
+                        onSave={async (text, attachments, expected) => {
+                          if (await onChangeReply(active.id, reply.id, { body: text, attachments }, { body: expected.text, attachments: expected.attachments })) setEditing(null);
                         }}
                       />
                     ) : (
@@ -867,6 +874,8 @@ export default function FeedbackPanel({
                         ))}
                         <ReactionChips
                           reactions={reply.reactions}
+                          reactionActors={reply.reactionActors}
+                          currentUserId={currentUserId}
                           currentUserName={currentUserName}
                           disabled={readOnly}
                           onToggleReaction={(emoji) => onToggleReaction?.(active.id, reply.id, emoji)}
@@ -1070,11 +1079,13 @@ function InlineEditor({
   attachments?: CommentAttachment[];
   label: string;
   visible: boolean;
-  onSave: (text: string, attachments: CommentAttachment[]) => void;
+  onSave: (text: string, attachments: CommentAttachment[], expected: Draft) => void | Promise<void>;
   onCancel: () => void;
 }) {
   const [value, setValue] = useState(text);
   const [images, setImages] = useState(attachments);
+  const baseline = useRef({ text, attachments });
+  const [saving, setSaving] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -1087,9 +1098,12 @@ function InlineEditor({
   return (
     <form
       className="feedback-inline-editor"
-      onSubmit={(event) => {
+      onSubmit={async (event) => {
         event.preventDefault();
-        if (value.trim() || images.length) onSave(value.trim(), images);
+        if (saving || (!value.trim() && !images.length)) return;
+        setSaving(true);
+        try { await onSave(value.trim(), images, baseline.current); }
+        finally { setSaving(false); }
       }}
     >
       <textarea
@@ -1128,7 +1142,7 @@ function InlineEditor({
         </button>
         <button
           type="submit"
-          disabled={(!value.trim() && !images.length) || (value.trim() === text && images === attachments)}
+          disabled={saving || (!value.trim() && !images.length) || (value.trim() === text && images === attachments)}
         >
           Save changes
         </button>

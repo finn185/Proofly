@@ -6,20 +6,14 @@ import {
   projects,
   fetchProjectById,
   fetchProjectsFromSupabase,
-  fetchIssuesForProject,
   fetchProjectMembersFromSupabase,
   getProjectRole,
-  syncIssueToSupabase,
-  updateIssueInSupabase,
-  syncIssueStatusToSupabase,
-  deleteIssueFromSupabase,
-  syncCommentToSupabase,
-  updateCommentInSupabase,
-  deleteCommentFromSupabase,
   type ProjectMember,
 } from "@/workspace/store";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
+import { annotationOperations, applyReviewOperations, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
+import { useReviewCollaboration } from "@/review/useReviewCollaboration";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X, Globe, Lock, AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -47,7 +41,7 @@ import {
   PagesPanel,
   VersionsPanel,
 } from "@/review/panels";
-import { ACTIVITY, CHANGES, ISSUES, VERSIONS } from "@/review/mockData";
+import { ACTIVITY, CHANGES, VERSIONS } from "@/review/mockData";
 import type {
   AppMode,
   Annotation,
@@ -62,6 +56,8 @@ import type {
   IssueArea,
   CommentAttachment,
   ViewportPresetId,
+  TextEdit,
+  TextEditDraft,
 } from "@/review/types";
 
 interface ProjectData {
@@ -126,42 +122,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [canvasHeight, setCanvasHeight] = useState(900);
   const desktopWidth = 1440;
   const [compare, setCompare] = useState<CompareSelection | null>(null);
-  const [issues, setIssues] = useState<Issue[]>(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem("proofly-feedback-v2") ??
-        localStorage.getItem("proofly-demo-feedback-v1") ??
-        "null"
-      );
-      if (Array.isArray(saved) && saved.every((item) => item && typeof item.id === "string" && typeof item.title === "string" && typeof item.code === "string" && typeof item.pagePath === "string" && typeof item.versionId === "string" && typeof item.createdAtTimestamp === "number" && Array.isArray(item.comments))) {
-        const mapped = saved.map((item) => {
-          const fallback = ISSUES.find((d) => d.id === item.id);
-          const base = fallback ? { ...item, anchor: item.anchor ?? fallback.anchor, area: item.area ?? fallback.area } : item;
-          if (base.area && (!base.area.color || base.area.color === "#8b5cf6" || base.area.color === "#7c3aed")) {
-            base.area = { ...base.area, color: fallback?.area?.color || "#087BFF" };
-          }
-          return base;
-        });
-
-        return mapped;
-      }
-    } catch { /* Fall back to empty feedback */ }
-    return [];
-  });
-  const [annotations, setAnnotations] = useState<Annotation[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("proofly-annotations-v1") ?? "[]");
-      if (Array.isArray(saved)) {
-        return saved
-          .filter((item) => item && typeof item.id === "string" && typeof item.scope === "string" && ["arrow", "rectangle", "circle", "pen", "highlight"].includes(item.kind) && [item.x, item.y, item.w, item.h].every(Number.isFinite) && Array.isArray(item.points) && item.points.every((point: DocumentPoint) => Number.isFinite(point.x) && Number.isFinite(point.y)))
-          .map((item) => (item.color === "#8b5cf6" || item.color === "#7c3aed" ? { ...item, color: "#087BFF" } : item));
-      }
-    } catch { /* Keep review usable when browser storage is unavailable. */ }
-    return [];
-  });
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const annotationsRef = useRef(annotations);
   const writeAnnotations = useCallback((next: Annotation[]) => { annotationsRef.current = next; setAnnotations(next); }, []);
-  const [storageError, setStorageError] = useState(false);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, CommentDraft>>({});
   const [dismissedDraftScopes, setDismissedDraftScopes] = useState<Record<string, true>>({});
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
@@ -250,163 +214,47 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     };
   }, [routeProjectId, routeId, searchParams, user?.id, user?.email, initialProject]);
 
-  const [onlinePresence, setOnlinePresence] = useState<Record<string, any>>({});
-  const realtimeChannelRef = useRef<any>(null);
-
-  // Load issues and members from Supabase for this project
+  const issuesRef = useRef(issues);
+  const [textEdits, setTextEdits] = useState<TextEdit[]>([]);
+  const textEditsRef = useRef(textEdits);
+  const nextIssueNumber = useRef(0);
+  const writeIssues = useCallback((next: Issue[]) => {
+    issuesRef.current = next;
+    nextIssueNumber.current = Math.max(0, ...next.map(issue => Number(issue.code.slice(1)) || 0));
+    setIssues(previous => sameValue(previous, next) ? previous : next);
+  }, []);
+  const applySnapshot = useCallback((next: Issue[], shapes: Annotation[], edits: TextEdit[]) => {
+    writeIssues(next);
+    writeAnnotations(shapes);
+    textEditsRef.current = edits;
+    setTextEdits(previous => sameValue(previous, edits) ? previous : edits);
+  }, [writeIssues, writeAnnotations]);
+  const collaboration = useReviewCollaboration({
+    projectId: accessStatus === "allowed" ? project.id : "", userId: user?.id, name: authorName, role: userRole,
+    onSnapshot: applySnapshot, onMembers: setProjectMembers,
+    onAccessLost: () => setAccessStatus("forbidden"),
+  });
+  const refreshReview = collaboration.refresh;
+  const historyScope = useRef(`${project.id}:${selectedVersionId}`);
+  historyScope.current = `${project.id}:${selectedVersionId}`;
   useEffect(() => {
-    if (project?.id) {
-      fetchIssuesForProject(project.id).then((fetched) => {
-        if (fetched && fetched.length > 0) {
-          setIssues(fetched);
-        }
-      });
-      fetchProjectMembersFromSupabase(project.id).then((m) => {
-        if (m) setProjectMembers(m);
-      });
-    }
-  }, [project?.id]);
-
-  // Realtime presence & broadcast sync
-  useEffect(() => {
-    if (!project?.id) return;
-
-    const channel = supabase.channel(`proofly:project:${project.id}`, {
-      config: { presence: { key: user?.id || `anon-${Math.random().toString(36).slice(2, 7)}` } },
-    });
-    realtimeChannelRef.current = channel;
-
-    channel
-      .on("presence", { event: "sync" }, () => {
-        const state = channel.presenceState();
-        const pres: Record<string, any> = {};
-        for (const key in state) {
-          const items = state[key];
-          if (items && items.length > 0) {
-            const item = items[items.length - 1] as any;
-            pres[item.id || key] = item;
-          }
-        }
-        setOnlinePresence(pres);
-      })
-      .on("broadcast", { event: "REACTION_TOGGLED" }, ({ payload }) => {
-        const { issueId, replyId, emoji, userName, added } = payload;
-        setIssues((prev) =>
-          prev.map((issue) => {
-            if (issue.id !== issueId) return issue;
-            if (!replyId) {
-              const reactions = { ...(issue.reactions || {}) };
-              const users = new Set(reactions[emoji] || []);
-              if (added) users.add(userName);
-              else users.delete(userName);
-              if (users.size === 0) delete reactions[emoji];
-              else reactions[emoji] = Array.from(users);
-              return { ...issue, reactions };
-            } else {
-              const comments = issue.comments.map((c) => {
-                if (c.id !== replyId) return c;
-                const reactions = { ...(c.reactions || {}) };
-                const users = new Set(reactions[emoji] || []);
-                if (added) users.add(userName);
-                else users.delete(userName);
-                if (users.size === 0) delete reactions[emoji];
-                else reactions[emoji] = Array.from(users);
-                return { ...c, reactions };
-              });
-              return { ...issue, comments };
-            }
-          })
-        );
-      })
-      .on("broadcast", { event: "ISSUE_SYNC" }, ({ payload }) => {
-        if (payload?.type === "upsert" && payload.issue) {
-          setIssues((prev) => {
-            const idx = prev.findIndex((i) => i.id === payload.issue.id);
-            if (idx >= 0) {
-              const copy = [...prev];
-              copy[idx] = { ...copy[idx], ...payload.issue };
-              return copy;
-            }
-            return [...prev, payload.issue];
-          });
-        } else if (payload?.type === "delete" && payload.id) {
-          setIssues((prev) => prev.filter((i) => i.id !== payload.id));
-        }
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "issues", filter: `project_id=eq.${project.id}` }, () => {
-        fetchIssuesForProject(project.id).then((fetched) => {
-          if (fetched) setIssues(fetched);
-        });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, () => {
-        fetchIssuesForProject(project.id).then((fetched) => {
-          if (fetched) setIssues(fetched);
-        });
-      })
-      .subscribe(async (status) => {
-        if (status === "SUBSCRIBED") {
-          await channel.track({
-            id: user?.id || `guest-${authorName}`,
-            name: authorName,
-            email: user?.email || "",
-            role: userRole,
-            color: "#087BFF",
-            online: true,
-            onlineAt: Date.now(),
-          });
-        }
-      });
-
-    return () => {
-      supabase.removeChannel(channel);
-      realtimeChannelRef.current = null;
-    };
-  }, [project?.id, user?.id, user?.email, authorName, userRole]);
-
+    writeIssues([]);
+    writeAnnotations([]);
+    textEditsRef.current = [];
+    setTextEdits([]);
+    setSelectedIssueId(null);
+    setCanvasIssueId(null);
+  }, [project.id, writeIssues, writeAnnotations]);
   const participants: Participant[] = useMemo(() => {
-    const list: Participant[] = projectMembers.map((m) => {
-      const isOnline = Boolean(
-        (m.userId && onlinePresence[m.userId]) ||
-        (m.email && Object.values(onlinePresence).some((p: any) => p.email === m.email)) ||
-        (m.name && Object.values(onlinePresence).some((p: any) => p.name === m.name))
-      );
-      return {
-        id: m.id,
-        name: m.name,
-        role: m.role as any,
-        color: m.avatarColor || "#087BFF",
-        online: isOnline,
-      };
+    const online = new Map(collaboration.participants.map(person => [person.id, person]));
+    const list: Participant[] = projectMembers.map(member => {
+      const person = member.userId ? online.get(member.userId) : undefined;
+      if (person) online.delete(person.id);
+      return { id: member.userId || member.id, name: member.name, role: member.role,
+        color: person?.color || member.avatarColor || "#087BFF", online: Boolean(person) };
     });
-
-    for (const key in onlinePresence) {
-      const pres = onlinePresence[key];
-      const exists = list.some(
-        (p) => p.id === pres.id || (pres.email && p.name === pres.name) || p.name === pres.name
-      );
-      if (!exists) {
-        list.unshift({
-          id: pres.id || key,
-          name: pres.name || "Guest",
-          role: pres.role || "reviewer",
-          color: pres.color || "#087BFF",
-          online: true,
-        });
-      }
-    }
-
-    if (!list.some((p) => p.name === authorName)) {
-      list.unshift({
-        id: user?.id || "current-user",
-        name: authorName,
-        role: userRole as any,
-        color: "#087BFF",
-        online: true,
-      });
-    }
-
-    return list.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
-  }, [projectMembers, onlinePresence, user?.id, authorName, userRole]);
+    return [...online.values(), ...list].sort((a, b) => Number(b.online) - Number(a.online));
+  }, [projectMembers, collaboration.participants]);
 
   useEffect(() => {
     const targetIssueId = searchParams.get("issueId") || searchParams.get("issue");
@@ -450,44 +298,65 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const recordAction = useCallback((action: ReviewAction) => {
     record(action);
   }, [record]);
+  const pendingSaves = useRef(0);
   const handleUndo = useCallback(() => {
-    undo();
+    if (pendingSaves.current) return;
+    void undo().catch(error => notify(error.message || "Could not undo this change.", true));
     invalidateUndo();
-  }, [undo, invalidateUndo]);
+  }, [undo, invalidateUndo, notify]);
   const handleRedo = useCallback(() => {
-    redo();
+    if (pendingSaves.current) return;
+    void redo().catch(error => notify(error.message || "Could not redo this change.", true));
     invalidateUndo();
-  }, [redo, invalidateUndo]);
-  const issuesRef = useRef(issues);
-  const nextIssueNumber = useRef(Math.max(0, ...issues.map((issue) => Number(issue.code.slice(1)) || 0)));
-  useEffect(() => {
-    try {
-      const saved = Number(localStorage.getItem("proofly-next-feedback-number-v1"));
-      if (Number.isSafeInteger(saved) && saved >= 0) nextIssueNumber.current = Math.max(nextIssueNumber.current, saved);
-    } catch { /* The issue list still provides a safe starting number. */ }
-  }, []);
-  const writeIssues = useCallback((next: Issue[]) => { issuesRef.current = next; setIssues(next); }, []);
-  const commitIssues = useCallback((label: string, update: (previous: Issue[]) => Issue[], removeAnnotationId?: string) => {
-    const before = issuesRef.current;
-    const after = update(before);
-    if (after === before) return false;
-    writeIssues(after);
-    const beforeShapes = annotationsRef.current;
-    const afterShapes = removeAnnotationId ? beforeShapes.filter((item) => item.id !== removeAnnotationId) : beforeShapes;
-    if (afterShapes !== beforeShapes) writeAnnotations(afterShapes);
-    recordAction({ label, undo: () => { writeIssues(before); if (afterShapes !== beforeShapes) writeAnnotations(beforeShapes); }, redo: () => { writeIssues(after); if (afterShapes !== beforeShapes) writeAnnotations(afterShapes); } });
+  }, [redo, invalidateUndo, notify]);
+  const [savingCount, setSavingCount] = useState(0);
+  const executeOperations = useCallback(async (operations: ReviewOperation[]) => {
+    if (!navigator.onLine) throw new Error("You are offline. Reconnect before saving changes.");
+    setSavingCount(count => count + 1);
+    pendingSaves.current++;
+    try { return await applyReviewOperations(operations); }
+    finally { await refreshReview(); pendingSaves.current--; setSavingCount(count => count - 1); }
+  }, [refreshReview]);
+  const commitOperations = useCallback(async (label: string, operations: ReviewOperation[]) => {
+    if (!operations.length) return false;
+    const projectId = project.id;
+    const scope = `${projectId}:${selectedVersionId}`;
+    let saved = await executeOperations(operations);
+    if (historyScope.current !== scope) return true;
+    recordAction({ label,
+      undo: async () => { saved = reverseOperations(await executeOperations(reverseOperations(saved))); },
+      redo: async () => { saved = await executeOperations(saved); },
+    });
     return true;
-  }, [writeIssues, writeAnnotations, recordAction]);
-  const commitAnnotations = useCallback((next: Annotation[], label: string) => {
-    const before = annotationsRef.current;
-    if (JSON.stringify(before) === JSON.stringify(next)) return;
-    writeAnnotations(next);
-    recordAction({ label, undo: () => writeAnnotations(before), redo: () => writeAnnotations(next) });
-  }, [writeAnnotations, recordAction]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-annotations-v1", JSON.stringify(annotations)); } catch { notify("Could not save markups to browser storage.", true); } }, 450);
-    return () => clearTimeout(timer);
-  }, [annotations, notify]);
+  }, [executeOperations, recordAction, project.id, selectedVersionId]);
+  const commitIssues = useCallback(async (label: string, update: (previous: Issue[]) => Issue[], removeAnnotationId?: string) => {
+    const before = issuesRef.current;
+    const operations = issueOperations(before, update(before));
+    if (removeAnnotationId) operations.push(...annotationOperations(project.id, annotationsRef.current,
+      annotationsRef.current.filter(item => item.id !== removeAnnotationId)));
+    return commitOperations(label, operations);
+  }, [commitOperations, project.id]);
+  const commitAnnotations = useCallback((next: Annotation[], label: string, before = annotationsRef.current) => {
+    const operations = annotationOperations(project.id, before, next);
+    void commitOperations(label, operations).catch(error => notify(error.message || "Could not save markup.", true));
+  }, [project.id, commitOperations, notify]);
+
+  const saveTextEdit = async (draft: TextEditDraft) => {
+    if (isHistory) throw new Error("This version is read-only.");
+    const existing = draft.editId ? textEditsRef.current.find(edit => edit.id === draft.editId) : undefined;
+    const operation: ReviewOperation = draft.editId ? {
+      table: "review_text_edits", id: draft.editId,
+      before: { after_text: draft.before }, after: { after_text: draft.after },
+    } : {
+      table: "review_text_edits", id: crypto.randomUUID(), before: null,
+      after: { project_id: project.id, version_key: selectedVersionId, page_path: route,
+        selector: draft.selector, before_text: draft.before, after_text: draft.after },
+    };
+    if (draft.editId && (!existing || existing.page_path !== route || existing.version_key !== selectedVersionId)) {
+      throw new Error("This text changed or was removed. Reload the current proposal before saving.");
+    }
+    await commitOperations("Edited website text", [operation]);
+  };
 
   useEffect(() => {
     if (selectedIssueId && !issues.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
@@ -510,41 +379,11 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     };
   const isHistory = Boolean(selectedVersion && !selectedVersion.isCurrent);
   const commentScope = `${project.id}:${selectedVersionId}:${route}`;
+  const activeCommentScope = useRef(commentScope);
+  activeCommentScope.current = commentScope;
   const commentDraft = commentDrafts[commentScope];
   const visibleCommentDraft = dismissedDraftScopes[commentScope] ? undefined : commentDraft;
   const canComment = !isHistory;
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem("proofly-feedback-v2", JSON.stringify(issues));
-        localStorage.setItem("proofly-demo-feedback-v1", JSON.stringify(issues));
-        localStorage.setItem("proofly-next-feedback-number-v1", String(nextIssueNumber.current));
-        window.dispatchEvent(new Event("proofly-workspace-change"));
-        setStorageError(false);
-      } catch {
-        setStorageError(true);
-      }
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [issues]);
-
-  useEffect(() => {
-    const handleWorkspaceChange = () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem("proofly-feedback-v2") ?? "null");
-        if (Array.isArray(saved) && saved.length > 0) {
-          setIssues((prev) => {
-            const currentStr = JSON.stringify(prev);
-            const newStr = JSON.stringify(saved);
-            return currentStr === newStr ? prev : saved;
-          });
-        }
-      } catch { /* ignore */ }
-    };
-    window.addEventListener("proofly-workspace-change", handleWorkspaceChange);
-    return () => window.removeEventListener("proofly-workspace-change", handleWorkspaceChange);
-  }, []);
 
   const discardComment = useCallback(() => {
     setCommentDrafts((previous) => { const next = { ...previous }; delete next[commentScope]; return next; });
@@ -614,13 +453,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       };
 
       try {
-        if (project.id && !project.id.startsWith("proj_demo")) {
-          await syncIssueToSupabase(newIssue);
-          if (initialComments.length > 0) {
-            await syncCommentToSupabase(newIssue.id, initialComments[0]);
-          }
-        }
-        commitIssues(`Created feedback #${nextNum}`, (previous) => [
+        await commitIssues(`Created feedback #${nextNum}`, (previous) => [
           ...previous,
           newIssue,
         ], commentDraft.annotationId);
@@ -633,6 +466,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     }
 
     discardComment();
+    if (activeCommentScope.current !== commentScope) { isSubmittingComment.current = false; return; }
     setSelectedIssueId(targetIssueId);
     setCanvasIssueId(targetIssueId);
     setCanvasSelection("issue");
@@ -652,16 +486,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length) return;
     try {
-      await Promise.all(
-        targets.map((issue) => {
-          if (issue.id && !issue.id.startsWith("issue-")) {
-            return deleteIssueFromSupabase(issue.id);
-          }
-          return Promise.resolve();
-        })
-      );
       const label = targets.length === 1 ? `Deleted feedback ${targets[0].code}` : `Deleted ${targets.length} comments`;
-      commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
+      await commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
       if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
       if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
       setHoveredIssueId(null);
@@ -671,26 +497,16 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     }
   }
 
-  async function handleUpdateIssues(ids: string[], patch: IssuePatch) {
+  async function handleUpdateIssues(ids: string[], patch: IssuePatch, expected?: IssuePatch) {
     if (isHistory) return false;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length || (patch.title !== undefined && !patch.title.trim())) return false;
     const change = patch.title !== undefined ? { ...patch, title: patch.title.trim(), editedAt: "Just now" } : patch;
     
     try {
-      await Promise.all(
-        targets.map((issue) => {
-          if (issue.id && !issue.id.startsWith("issue-")) {
-            if (change.status && Object.keys(change).length === 1) {
-              return syncIssueStatusToSupabase(issue.id, change.status);
-            }
-            return updateIssueInSupabase(issue.id, change);
-          }
-          return Promise.resolve();
-        })
-      );
       const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
-      const ok = commitIssues(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
+      const before = targets.map(issue => ({ ...issue, ...expected }));
+      const ok = await commitOperations(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, issueOperations(before, updateFeedback(before, ids, change)));
       return ok;
     } catch (err: any) {
       notify(err?.message || "Failed to update feedback on server", true);
@@ -698,84 +514,45 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     }
   }
 
-  async function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null) {
+  async function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null, expected?: ReplyPatch) {
     if (isHistory || !issuesRef.current.some((issue) => issue.id === issueId && issue.versionId === selectedVersionId)) return false;
     if (patch && patch.body !== undefined && !patch.body.trim() && !patch.attachments?.length) return false;
 
     try {
-      if (patch === null) {
-        if (!replyId.startsWith("demo-")) {
-          await deleteCommentFromSupabase(replyId);
-        }
-      } else {
-        if (!replyId.startsWith("demo-")) {
-          await updateCommentInSupabase(replyId, patch);
-        }
-      }
-      return commitIssues(patch ? "Edited reply" : "Deleted reply", (previous) => changeReply(previous, issueId, replyId, patch));
+      const before = issuesRef.current.map(issue => issue.id !== issueId ? issue : {
+        ...issue, comments: issue.comments.map(reply => reply.id === replyId ? { ...reply, ...expected } : reply),
+      });
+      return await commitOperations(patch ? "Edited reply" : "Deleted reply", issueOperations(before, changeReply(before, issueId, replyId, patch)));
     } catch (err: any) {
       notify(err?.message || "Failed to update reply on server", true);
       return false;
     }
   }
 
+  const reactionRequests = useRef(new Set<string>());
+  const [guestReactionId] = useState(guestReviewerIdentity);
+  const reactionIdentity = user?.id || guestReactionId;
   const handleToggleReaction = useCallback((issueId: string, replyId: string | undefined, emoji: string) => {
-    let added = false;
-    let nextReactions: Record<string, string[]> = {};
-
-    setIssues((prev) =>
-      prev.map((issue) => {
-        if (issue.id !== issueId) return issue;
-        if (!replyId) {
-          const reactions = { ...(issue.reactions || {}) };
-          const users = new Set(reactions[emoji] || []);
-          if (users.has(authorName)) {
-            users.delete(authorName);
-            added = false;
-          } else {
-            users.add(authorName);
-            added = true;
-          }
-          if (users.size === 0) delete reactions[emoji];
-          else reactions[emoji] = Array.from(users);
-          nextReactions = reactions;
-          return { ...issue, reactions };
-        } else {
-          const comments = issue.comments.map((c) => {
-            if (c.id !== replyId) return c;
-            const reactions = { ...(c.reactions || {}) };
-            const users = new Set(reactions[emoji] || []);
-            if (users.has(authorName)) {
-              users.delete(authorName);
-              added = false;
-            } else {
-              users.add(authorName);
-              added = true;
-            }
-            if (users.size === 0) delete reactions[emoji];
-            else reactions[emoji] = Array.from(users);
-            nextReactions = reactions;
-            return { ...c, reactions };
-          });
-          return { ...issue, comments };
-        }
-      })
-    );
-
-    // Broadcast to peer clients via Realtime
-    realtimeChannelRef.current?.send({
-      type: "broadcast",
-      event: "REACTION_TOGGLED",
-      payload: { issueId, replyId, emoji, userName: authorName, added },
-    });
-
-    // Persist to Supabase
-    if (!replyId) {
-      void updateIssueInSupabase(issueId, { reactions: nextReactions }).catch(() => {});
-    } else {
-      void updateCommentInSupabase(replyId, { reactions: nextReactions }).catch(() => {});
-    }
-  }, [authorName]);
+    const key = [issueId, replyId, emoji].join(":");
+    if (reactionRequests.current.has(key)) return;
+    const issue = issuesRef.current.find(item => item.id === issueId);
+    const target = replyId ? issue?.comments.find(comment => comment.id === replyId) : issue;
+    if (!target) return;
+    const added = target.reactionActors?.[emoji]
+      ? !target.reactionActors[emoji][reactionIdentity] : !target.reactions?.[emoji]?.includes(authorName);
+    reactionRequests.current.add(key);
+    setSavingCount(count => count + 1);
+    void (async () => {
+      try {
+        if (!navigator.onLine) throw new Error("You are offline. Reconnect before saving reactions.");
+        const { error } = await supabase.rpc("set_review_reaction", {
+          target_id: replyId || issueId, reply: Boolean(replyId), emoji, reviewer: authorName, added, actor: reactionIdentity,
+        });
+        if (error) throw new Error(error.message);
+      } catch (error) { notify(error instanceof Error ? error.message : "Could not save reaction.", true); }
+      finally { await refreshReview(); reactionRequests.current.delete(key); setSavingCount(count => count - 1); }
+    })();
+  }, [authorName, reactionIdentity, notify, refreshReview]);
 
   const [issueFocusRequest, setIssueFocusRequest] = useState(0);
   const selectIssue = useCallback((id: string | null) => {
@@ -795,7 +572,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const handleMoveIssue = useCallback((issueId: string, point: DocumentPoint, area?: IssueArea) => {
     const before = issuesRef.current.find((issue) => issue.id === issueId)?.area;
     const resizing = area && before && (area.w !== before.w || area.h !== before.h);
-    commitIssues(resizing ? "Resized feedback area" : "Repositioned feedback pin", (previous) =>
+    void commitIssues(resizing ? "Resized feedback area" : "Repositioned feedback pin", (previous) =>
       previous.map((issue) =>
         issue.id === issueId
           ? {
@@ -805,8 +582,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             }
           : issue
       )
-    );
-  }, [commitIssues]);
+    ).catch(error => notify(error.message || "Could not move feedback.", true));
+  }, [commitIssues, notify]);
 
   const handleAnnotationSelection = useCallback((id: string | null) => {
     setCanvasSelection((previous) => id ? "annotation" : previous === "annotation" ? null : previous);
@@ -1206,18 +983,21 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           desktopWidth={desktopWidth}
           previewScale={canvasRatio}
           onViewportChange={handleViewportChange}
-          canUndo={canUndo}
-          canRedo={canRedo}
+          canUndo={canUndo && savingCount === 0}
+          canRedo={canRedo && savingCount === 0}
           onUndo={handleUndo}
           onRedo={handleRedo}
           participants={participants}
+          collaborationStatus={collaboration.status}
+          isSaving={savingCount > 0}
         />
 
         {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
             {project.websiteUrl ? (
-              <ProxyPreview mode={mode} activeTool={mode === "browse" ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => setRoute(path as DemoRoute)} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
+              <ProxyPreview mode={mode} activeTool={mode === "browse" || isHistory ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => setRoute(path as DemoRoute)} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
+                textEdits={textEdits.filter(edit => edit.version_key === selectedVersionId && edit.page_path === route)} onTextEdit={saveTextEdit}
                 width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
                 {reviewLayers}
               </ProxyPreview>
@@ -1256,6 +1036,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                   <FeedbackPanel
                     key={`${project.id}:${selectedVersionId}`}
                     currentUserName={authorName}
+                    currentUserId={reactionIdentity}
                     userRole={userRole}
                     readOnly={isHistory}
                     visible={activePanel === "feedback"}
@@ -1284,12 +1065,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                         authorRole: userRole,
                       };
                       try {
-                        let finalComment = c;
-                        if (project.id && !project.id.startsWith("proj_demo")) {
-                          const saved = await syncCommentToSupabase(issueId, c);
-                          if (saved) finalComment = { ...c, id: saved.id };
-                        }
-                        return commitIssues("Posted reply", (previous) =>
+                        const finalComment = { ...c, id: /^[0-9a-f-]{36}$/i.test(c.id) ? c.id : crypto.randomUUID() };
+                        return await commitIssues("Posted reply", (previous) =>
                           previous.map((issue) =>
                             issue.versionId === selectedVersionId && issue.id === issueId
                               ? { ...issue, comments: [...issue.comments, finalComment] }
@@ -1356,7 +1133,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             <button type="button" onClick={() => placeComment({ x: 50, y: 20 })}>Comment on page</button>
             <button type="button" aria-label="Exit comment tool" onClick={() => handleSelectTool("select")}><X size={14} /></button>
           </div>}
-          {storageError && <div className="feedback-storage-error" role="alert">Could not save to browser storage. Changes will only persist for this session.</div>}
+          {collaboration.loadError && <div className="feedback-storage-error" role="alert">Could not load shared changes: {collaboration.loadError} <button type="button" onClick={() => void refreshReview()}>Retry</button></div>}
 
           {/* History read-only banner */}
           {isHistory && (

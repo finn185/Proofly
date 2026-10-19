@@ -18,6 +18,7 @@ import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import type { AppMode, DemoRoute, Participant, ViewportPresetId } from "@/review/types";
 import { PeopleControl, ProjectControls, ViewportControl } from "./HeaderControls";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
+import type { CollaborationStatus } from "./useReviewCollaboration";
 
 export interface ReviewHeaderProps {
   clientReview?: boolean;
@@ -40,6 +41,8 @@ export interface ReviewHeaderProps {
   onUndo: () => void;
   onRedo: () => void;
   participants: Participant[];
+  collaborationStatus?: CollaborationStatus;
+  isSaving?: boolean;
 }
 
 const MODES = [
@@ -263,7 +266,7 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
             </Tooltip>
           </div>
 
-          <PeopleControl participants={props.participants} />
+          <PeopleControl participants={props.participants} collaborationStatus={props.collaborationStatus} isSaving={props.isSaving} />
           <ShareButton />
         </div>
       </div>

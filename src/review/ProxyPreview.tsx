@@ -3,7 +3,7 @@ import { LoaderCircle, AlertCircle } from "lucide-react";
 import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
-import type { AppMode, ToolId } from "./types";
+import type { AppMode, TextEdit, TextEditDraft, ToolId } from "./types";
 import { PREVIEW_API as API, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
@@ -20,10 +20,12 @@ interface Props {
   onNavigate: (path: string) => void;
   selectedIssueId: string | null;
   focusRequest: number;
+  textEdits?: TextEdit[];
+  onTextEdit?: (edit: TextEditDraft) => Promise<void>;
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-export default function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest }: Props) {
+export default function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -31,6 +33,11 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
   const [phase, setPhase] = useState<Phase>("connecting");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [failedTextEdit, setFailedTextEdit] = useState<{ text: string; message: string } | null>(null);
+  const editCallback = useRef(onTextEdit);
+  editCallback.current = onTextEdit;
+  const sharedEdits = useRef(textEdits);
+  sharedEdits.current = textEdits;
   const [geometry, setGeometry] = useState({ x: 0, y: 0, width, height, viewportWidth: width, viewportHeight: height });
   const [isDraggingScrollbar, setIsDraggingScrollbar] = useState(false);
   const scrollbarDragStart = useRef<{ startY: number; startScrollY: number } | null>(null);
@@ -77,6 +84,9 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
       send("SET_TEXT_EDIT_MODE", { enabled: activeTool === "edit-text" });
     }
   }, [activeTool, phase]);
+  useEffect(() => {
+    if (phase === "live") send("SYNC_TEXT_EDITS", { edits: textEdits });
+  }, [textEdits, phase, pagePath]);
   const prevDims = useRef({ width: geometry.width, height: geometry.height });
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("scroll"));
@@ -286,6 +296,19 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
         } catch { /* Ignore malformed navigation metadata. */ }
       }
       if (message.type === "CANVAS_POINTER_DOWN") frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
+      if (message.type === "TEXT_EDIT_COMMITTED") {
+        const edit = message.edit;
+        if (edit && typeof edit.selector === "string" && edit.selector.length <= 2000
+          && typeof edit.before === "string" && edit.before.length <= 10000
+          && typeof edit.after === "string" && edit.after.length <= 10000
+          && (edit.editId === undefined || typeof edit.editId === "string") && editCallback.current) {
+          void editCallback.current(edit).then(() => {
+            if (!stopped) send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+          }).catch(error => {
+            if (!stopped) setFailedTextEdit({ text: edit.after, message: error instanceof Error ? error.message : "Could not save text edit." });
+          });
+        }
+      }
       if (message.type === "LOADED") {
         clearTimeout(timer);
         pending = false;
@@ -365,6 +388,11 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
 
   return <div className="flex h-full flex-col bg-zinc-100">
     {notice && <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="status">{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss preview notice" className="ml-3 underline">Dismiss</button></div>}
+    {failedTextEdit && <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-900" role="alert">
+      <p>{failedTextEdit.message} Your draft is preserved below. Copy it before reopening the latest text.</p>
+      <textarea aria-label="Unsaved text edit" readOnly value={failedTextEdit.text} className="mt-2 w-full rounded border border-red-200 bg-white p-2" />
+      <button type="button" className="underline" onClick={() => setFailedTextEdit(null)}>Dismiss draft</button>
+    </div>}
     <div ref={container} className="relative flex flex-1 items-center justify-center overflow-hidden p-3">
       {phase === "error" ? <div className="max-w-lg rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm" role="alert">
         <AlertCircle className="mx-auto mb-3 size-7 text-amber-600" /><h2 className="font-semibold text-zinc-900">Unable to load preview</h2>

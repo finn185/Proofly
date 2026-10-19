@@ -9,6 +9,7 @@ import { useReviewSurfaceScale } from "./ReviewSurface";
 import { annotationHits, chooseAnnotationHit } from "./annotationHitTest";
 import { useDocumentHeight, useLegacyDocumentHeight, projectArea, type DocumentPoint } from "./documentCoordinates";
 import CanvasToolbar from "./CanvasToolbar";
+import { sameValue } from "./collaboration";
 
 type Point = { x: number; y: number };
 type Gesture = {
@@ -195,7 +196,7 @@ export default memo(function AnnotationLayer({
   readOnly: boolean;
   onComment: (point: DocumentPoint, area?: IssueArea, annotationId?: string) => boolean;
   value: Annotation[];
-  onChange: (next: Annotation[], label: string) => void;
+  onChange: (next: Annotation[], label: string, before?: Annotation[]) => void;
   selectedIssueId: string | null;
   onSelectionChange: (id: string | null) => void;
   draftAnnotationId?: string;
@@ -203,7 +204,15 @@ export default memo(function AnnotationLayer({
   const documentHeight = useDocumentHeight();
   const legacyHeight = useLegacyDocumentHeight();
   const value = useMemo(() => storedValue.map(item => item.scope === scope ? { ...projectArea(item, item.documentHeight ?? legacyHeight, documentHeight), documentHeight } : item), [storedValue, scope, documentHeight, legacyHeight]);
-  const onChange = useCallback((next: Annotation[], label: string) => saveChanges(next.map(item => item.scope === scope ? { ...item, documentHeight } : item), label), [saveChanges, scope, documentHeight]);
+  const onChange = useCallback((next: Annotation[], label: string) => {
+    // Compare against the gesture's own baseline, not a snapshot received mid-drag.
+    const converted = next.map(item => {
+      const original = value.find(previous => previous.id === item.id);
+      if (original && sameValue(original, item)) return storedValue.find(previous => previous.id === item.id)!;
+      return item.scope === scope ? { ...item, documentHeight } : item;
+    });
+    saveChanges(converted, label, storedValue);
+  }, [saveChanges, scope, documentHeight, value, storedValue]);
   const onComment = (point: DocumentPoint, area?: IssueArea, id?: string) => saveComment({ ...point, documentHeight }, area, id);
   const [annotations, setLocalAnnotations] = useState<Annotation[]>(value);
   const displayScale = useReviewSurfaceScale();

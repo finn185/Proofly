@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type { CommentAttachment, Issue, IssueStatus } from "@/review/types";
 import { PREVIEW_API, previewAncestors, readPreviewResponse } from "@/review/previewSession";
 import { supabase } from "@/lib/supabase";
+import { liveRefresh } from "@/lib/liveRefresh";
+import { openRealtimeChannel } from "@/lib/realtimeChannel";
+import { applyReviewOperations, issueOperations } from "@/review/collaboration";
 
 export const LIVE_STATES = ["PROBING", "READY", "TEMPORARY_ERROR", "UNSUPPORTED"] as const;
 export type LiveState = typeof LIVE_STATES[number];
@@ -204,8 +207,13 @@ export function mapDbIssue(row: any): Issue {
     anchor: row.anchor_data || undefined,
     area: row.area_data || undefined,
     clientDeviceInfo: row.client_device_info || undefined,
+    tags: row.tags || [],
+    devNotes: row.dev_notes || undefined,
+    assignee: row.assignee_id ? { id: row.assignee_id, name: row.assignee?.name || row.assignee_id } : undefined,
+    editedAt: row.updated_at && row.updated_at !== row.created_at ? dateLabel(new Date(row.updated_at).getTime()) : undefined,
     anchorLabel: row.area_data ? "Area" : "Pin",
     reactions: issueReactions,
+    reactionActors: row.client_device_info?.reactionActors,
     comments: Array.isArray(row.comments)
       ? row.comments.map((c: any) => {
           const reactionsAttachment = Array.isArray(c.attachments)
@@ -221,6 +229,8 @@ export function mapDbIssue(row: any): Issue {
             body: c.body,
             attachments: cleanAttachments,
             reactions: reactionsAttachment?.reactions || c.reactions || undefined,
+            reactionActors: reactionsAttachment?.reactionActors,
+            editedAt: c.edited_at ? dateLabel(new Date(c.edited_at).getTime()) : undefined,
             createdAt: c.created_at ? dateLabel(new Date(c.created_at).getTime()) : "Just now",
             createdAtTimestamp: c.created_at ? new Date(c.created_at).getTime() : Date.now(),
           };
@@ -570,6 +580,16 @@ export async function deleteProject(id: string): Promise<void> {
   save(projects().filter((p) => p.id !== id));
 }
 
+export function cacheProjectIssues(projectId: string, items: Issue[]) {
+  const updated = [...feedback().filter(i => i.projectId !== projectId), ...items];
+  try {
+    const serialized = JSON.stringify(updated);
+    if (localStorage.getItem(FEEDBACK) === serialized) return;
+    localStorage.setItem(FEEDBACK, serialized);
+    window.dispatchEvent(new Event(EVENT));
+  } catch { /* A storage failure must not prevent live updates. */ }
+}
+
 export async function fetchIssuesForProject(projectId: string): Promise<Issue[]> {
   try {
     const { data, error } = await supabase
@@ -580,11 +600,7 @@ export async function fetchIssuesForProject(projectId: string): Promise<Issue[]>
 
     if (error || !data) return projectIssues(feedback(), projectId);
     const mapped = data.map(mapDbIssue);
-    const all = feedback();
-    const other = all.filter((i) => i.projectId !== projectId);
-    const updated = [...other, ...mapped];
-    localStorage.setItem(FEEDBACK, JSON.stringify(updated));
-    window.dispatchEvent(new Event(EVENT));
+    cacheProjectIssues(projectId, mapped);
     return mapped;
   } catch {
     return projectIssues(feedback(), projectId);
@@ -628,33 +644,23 @@ export async function syncIssueToSupabase(issue: Issue): Promise<any> {
 }
 
 export async function updateIssueInSupabase(id: string, updates: Partial<Issue>): Promise<void> {
-  const patch: Record<string, any> = { updated_at: new Date().toISOString() };
-  if (updates.title !== undefined) patch.title = updates.title;
-  if (updates.description !== undefined) patch.description = updates.description;
-  if (updates.status !== undefined) patch.status = updates.status;
-  if (updates.priority !== undefined) patch.priority = updates.priority;
-  if (updates.category !== undefined) patch.category = updates.category;
-  if (updates.anchor !== undefined) patch.anchor_data = updates.anchor;
-  if (updates.area !== undefined) patch.area_data = updates.area;
-  if (updates.reactions !== undefined || updates.clientDeviceInfo !== undefined) {
-    patch.client_device_info = {
-      ...(updates.clientDeviceInfo || {}),
-      ...(updates.reactions !== undefined ? { reactions: updates.reactions } : {}),
-    };
+  const current = feedback().find(issue => issue.id === id);
+  if (!current) throw new Error("Reload the feedback before editing it.");
+  const next = { ...current, ...updates };
+  if (updates.reactions !== undefined) {
+    next.clientDeviceInfo = { ...current.clientDeviceInfo, ...updates.clientDeviceInfo, reactions: updates.reactions };
   }
-
-  const { error } = await supabase.from("issues").update(patch).eq("id", id);
-  if (error) throw error;
+  await applyReviewOperations(issueOperations([current], [next]));
 }
 
 export async function syncIssueStatusToSupabase(id: string, status: IssueStatus): Promise<void> {
-  const { error } = await supabase.from("issues").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
-  if (error) throw error;
+  await updateIssueInSupabase(id, { status });
 }
 
 export async function deleteIssueFromSupabase(id: string): Promise<void> {
-  const { error } = await supabase.from("issues").delete().eq("id", id);
-  if (error) throw error;
+  const current = feedback().find(issue => issue.id === id);
+  if (!current) throw new Error("Reload the feedback before deleting it.");
+  await applyReviewOperations(issueOperations([current], []));
 }
 
 export async function syncCommentToSupabase(issueId: string, comment: any): Promise<any> {
@@ -792,6 +798,13 @@ export function projectMembers(projectId: string): ProjectMember[] {
   return members().filter((m) => m.projectId === projectId);
 }
 
+export function mapDbProjectMember(m: any): ProjectMember {
+  return { id: m.id, projectId: m.project_id, userId: m.user_id,
+    name: m.name || m.email?.split("@")[0] || "Member", email: m.email, role: m.role,
+    status: m.status, avatarColor: m.avatar_color || "#087BFF",
+    joinedAt: m.joined_at ? dateLabel(new Date(m.joined_at).getTime()) : "Recently" };
+}
+
 /** Fetch members directly from Supabase project_members table. */
 export async function fetchProjectMembersFromSupabase(projectId: string): Promise<ProjectMember[]> {
   try {
@@ -803,17 +816,7 @@ export async function fetchProjectMembersFromSupabase(projectId: string): Promis
 
     if (error || !data) return projectMembers(projectId);
 
-    const mapped: ProjectMember[] = data.map((m: any) => ({
-      id: m.id,
-      projectId: m.project_id,
-      userId: m.user_id,
-      name: m.name || m.email?.split("@")[0] || "Member",
-      email: m.email,
-      role: m.role as ProjectRole,
-      status: m.status as ProjectMember["status"],
-      avatarColor: m.avatar_color || "#087BFF",
-      joinedAt: m.joined_at ? dateLabel(new Date(m.joined_at).getTime()) : "Recently",
-    }));
+    const mapped = data.map(mapDbProjectMember);
 
     const other = members().filter((m) => m.projectId !== projectId);
     saveMembers([...other, ...mapped]);
@@ -940,6 +943,43 @@ export function canChangeIssueStatus(role: string): boolean {
   return role === "owner" || role === "admin" || role === "reviewer" || role === "approver";
 }
 
+let workspaceSubscribers = 0;
+let stopWorkspaceRealtime: (() => void) | undefined;
+
+function subscribeWorkspaceRealtime() {
+  workspaceSubscribers++;
+  if (!stopWorkspaceRealtime) {
+    const loop = liveRefresh(async signal => {
+      const [projectResult, issueResult, memberResult] = await Promise.all([
+        supabase.from("projects").select("*").order("created_at", { ascending: false }).abortSignal(signal),
+        supabase.from("issues").select("*, comments(*)").order("created_at").abortSignal(signal),
+        supabase.from("project_members").select("*").abortSignal(signal),
+      ]);
+      if (projectResult.error || issueResult.error || memberResult.error) throw projectResult.error || issueResult.error || memberResult.error;
+      return () => {
+        try {
+          localStorage.setItem(KEY, JSON.stringify((projectResult.data || []).map(mapDbProject)));
+          localStorage.setItem(FEEDBACK, JSON.stringify((issueResult.data || []).map(mapDbIssue)));
+          localStorage.setItem(MEMBERS_KEY, JSON.stringify((memberResult.data || []).map(mapDbProjectMember)));
+          window.dispatchEvent(new Event(EVENT));
+        } catch { /* Keep the previous cache when browser storage is unavailable. */ }
+      };
+    }, error => console.warn("Workspace refresh failed", error));
+    const connection = openRealtimeChannel("proofly:workspace", { config: {} }, channel => {
+      for (const table of ["projects", "issues", "comments", "project_members"]) {
+        channel.on("postgres_changes", { event: "*", schema: "public", table }, () => { void loop.refresh(); });
+      }
+      channel.subscribe(status => { if (status === "SUBSCRIBED") void loop.refresh(); });
+    });
+    const auth = supabase.auth.onAuthStateChange(() => { void loop.refresh(); });
+    void loop.refresh();
+    stopWorkspaceRealtime = () => { loop.dispose(); auth.data.subscription.unsubscribe(); connection.dispose(); };
+  }
+  return () => {
+    if (--workspaceSubscribers === 0) { stopWorkspaceRealtime?.(); stopWorkspaceRealtime = undefined; }
+  };
+}
+
 export function useWorkspace() {
   const [value, setValue] = useState(() => ({
     projects: projects(),
@@ -948,8 +988,7 @@ export function useWorkspace() {
   }));
 
   useEffect(() => {
-    // Initial fetch from Supabase to sync real projects
-    void fetchProjectsFromSupabase();
+    const unsubscribe = subscribeWorkspaceRealtime();
 
     const refresh = () =>
       setValue({
@@ -960,6 +999,7 @@ export function useWorkspace() {
     window.addEventListener(EVENT, refresh);
     window.addEventListener("storage", refresh);
     return () => {
+      unsubscribe();
       window.removeEventListener(EVENT, refresh);
       window.removeEventListener("storage", refresh);
     };

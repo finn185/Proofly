@@ -179,29 +179,80 @@ export function previewBridge(config) {
     if (message.type === 'SET_TEXT_EDIT_MODE') {
       setTextEditMode(Boolean(message.enabled));
     }
+    if (message.type === 'SYNC_TEXT_EDITS' && Array.isArray(message.edits) && message.edits.length <= 500) {
+      sharedTextEdits = message.edits.filter(edit => edit && typeof edit.id === 'string'
+        && typeof edit.selector === 'string' && edit.selector.length <= 2000
+        && typeof edit.before_text === 'string' && edit.before_text.length <= 10000
+        && typeof edit.after_text === 'string' && edit.after_text.length <= 10000);
+      applySharedTextEdits();
+    }
   });
 
   let textEditEnabled = false;
   let activeEditingEl = null;
   let hoveredTextEl = null;
+  let editingBaseline = null;
+  let sharedTextEdits = [];
+  const appliedTextEdits = new Map();
+
+  function textSelector(el) {
+    const parts = [];
+    for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
+      const siblings = [...(node.parentElement?.children || [])].filter(child => child.localName === node.localName);
+      parts.unshift(node.localName + ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')');
+    }
+    return 'html > ' + parts.join(' > ');
+  }
+
+  function applySharedTextEdits() {
+    const selectors = new Set(sharedTextEdits.map(edit => edit.selector));
+    for (const [selector, previous] of appliedTextEdits) {
+      if (!selectors.has(selector) && previous.el !== activeEditingEl) {
+        if (previous.el.textContent === previous.after) previous.el.textContent = previous.before;
+        appliedTextEdits.delete(selector);
+      }
+    }
+    for (const edit of sharedTextEdits) {
+      let el;
+      try { el = document.querySelector(edit.selector); } catch { continue; }
+      if (!el || el === activeEditingEl || el.childElementCount || !findTextTarget(el)) continue;
+      const previous = appliedTextEdits.get(edit.selector);
+      // A selector alone cannot prove that a changed upstream element is the same target.
+      if (el.textContent !== edit.before_text && !(previous?.el === el && el.textContent === previous.after)) continue;
+      if (el.textContent !== edit.after_text) el.textContent = edit.after_text;
+      appliedTextEdits.set(edit.selector, { el, before: edit.before_text, after: edit.after_text, id: edit.id });
+    }
+    scheduleGeometry();
+  }
 
   function findTextTarget(target) {
     if (!(target instanceof Element)) return null;
     const textTag = target.closest('h1, h2, h3, h4, h5, h6, p, span, a, button, li, label, strong, em, b, i, blockquote, td, th');
-    if (textTag && textTag !== document.body && textTag !== document.documentElement) return textTag;
+    if (textTag && !textTag.childElementCount && textTag.textContent.length <= 10000 && textTag !== document.body && textTag !== document.documentElement) return textTag;
+    if (target.childElementCount || target.closest('input, textarea, select, script, style, [contenteditable="true"]')) return null;
     for (const node of target.childNodes) {
       if (node.nodeType === Node.TEXT_NODE && node.textContent && node.textContent.trim().length > 0) return target;
     }
     return null;
   }
 
-  function finishEditing(el) {
+  function finishEditing(el, cancel = false) {
     if (!el) return;
+    const baseline = editingBaseline;
+    const after = el.textContent || '';
+    editingBaseline = null;
+    // Restore confirmed content until the host acknowledges the database write.
+    if (baseline) el.textContent = baseline.before;
     el.removeAttribute('contenteditable');
     el.style.removeProperty('outline');
     el.style.removeProperty('outline-offset');
     el.style.removeProperty('cursor');
     if (activeEditingEl === el) activeEditingEl = null;
+    if (!cancel && baseline && baseline.before !== after) {
+      if (after.length <= 10000) report('TEXT_EDIT_COMMITTED', '', { edit: { ...baseline, after } });
+      else report('BLOCKED', 'Text edits must be under 10,000 characters.');
+    }
+    applySharedTextEdits();
     scheduleGeometry();
   }
 
@@ -250,10 +301,13 @@ export function previewBridge(config) {
     if (target) {
       e.preventDefault();
       e.stopPropagation();
+      if (activeEditingEl === target) return;
       if (activeEditingEl && activeEditingEl !== target) {
         finishEditing(activeEditingEl);
       }
       activeEditingEl = target;
+      const selector = textSelector(target);
+      editingBaseline = { selector, before: target.textContent || '', editId: appliedTextEdits.get(selector)?.id };
       target.setAttribute('contenteditable', 'plaintext-only');
       target.style.outline = '2px solid #087BFF';
       target.style.outlineOffset = '3px';
@@ -265,7 +319,7 @@ export function previewBridge(config) {
     if (!textEditEnabled || !activeEditingEl) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      finishEditing(activeEditingEl);
+      finishEditing(activeEditingEl, true);
     }
   }, true);
 
@@ -274,6 +328,12 @@ export function previewBridge(config) {
       finishEditing(activeEditingEl);
     }
   }, true);
+  let textSyncTimer;
+  const textObserver = new MutationObserver(() => {
+    clearTimeout(textSyncTimer);
+    textSyncTimer = setTimeout(applySharedTextEdits, 100);
+  });
+  textObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   let reportedLoaded = false;
   const markLoaded = () => {
     if (reportedLoaded) return;

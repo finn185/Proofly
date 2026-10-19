@@ -1,5 +1,7 @@
 # Proofly — Cộng tác trực tiếp và giao diện review gọn
 
+> **Cập nhật triển khai 19/10/2026:** Đồng bộ dữ liệu đã lưu, presence theo project, phát hiện xung đột, undo/redo trên server và phục hồi kết nối đã có trong mã nguồn. Xem [REALTIME_SETUP](REALTIME_SETUP.md) để áp dụng migration và biết phạm vi đã triển khai. Live cursor, typing, follow và lease trong thiết kế bên dưới vẫn là backlog; không phải chức năng đã hoàn thành.
+
 > **UI cập nhật 18/10/2026:** [REVIEW_UI_CURRENT](REVIEW_UI_CURRENT.md) là nguồn chuẩn về layout và hành vi frontend. Các phần thiết kế cũ bên dưới chỉ giữ làm tham chiếu/backlog: không còn rail 6 tab, Tools panel, Style/Measure/Text Note hoặc Version/Compare trên header. Toolbar hiện có Select/Comment/Markup/Edit Text ở footer; rail chỉ Feedback/Versions/Pages. Contract backend và bảo mật không thay đổi.
 
 [← README](../README.md) · [Full Portal](REVIEW_PORTAL_FULL_SPEC.md) · [Versions](VERSIONING.md)

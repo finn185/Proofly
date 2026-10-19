@@ -28,6 +28,17 @@ export type MarkupColor = (typeof MARKUP_COLORS)[number]["value"];
 
 export type Annotation = { documentHeight?: number; id: string; scope: string; kind: MarkupToolId; x: number; y: number; w: number; h: number; points: { x: number; y: number }[]; note: string; color?: string; reverseX?: boolean; reverseY?: boolean };
 
+export interface TextEdit {
+  id: string;
+  project_id: string;
+  version_key: string;
+  page_path: string;
+  selector: string;
+  before_text: string;
+  after_text: string;
+}
+export interface TextEditDraft { selector: string; before: string; after: string; editId?: string }
+
 export type DemoRoute = "/" | "/products" | "/about" | `/products/${string}`;
 
 export type ViewportPresetId = "desktop" | "tablet" | "mobile" | "custom";
@@ -79,6 +90,7 @@ export interface Comment {
   body: string;
   createdAt: string;
   reactions?: Record<string, string[]>;
+  reactionActors?: Record<string, Record<string, string>>;
 }
 
 export interface IssueArea {
@@ -102,7 +114,7 @@ export interface Issue {
   title: string;
   description?: string;
   elementSelector?: string;
-  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string; reactions?: Record<string, string[]> };
+  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string; reactions?: Record<string, string[]>; reactionActors?: Record<string, Record<string, string>> };
   assignee?: { id: string; name: string; avatarColor?: string };
   tags?: string[];
   devNotes?: string;
@@ -118,6 +130,7 @@ export interface Issue {
   comments: Comment[];
   anchorLabel?: string;
   reactions?: Record<string, string[]>;
+  reactionActors?: Record<string, Record<string, string>>;
 }
 
 export interface ChangeDraft {
@@ -160,7 +173,7 @@ export interface ActivityEvent {
 export interface Participant {
   id: string;
   name: string;
-  role: "owner" | "guest" | "approver";
+  role: UserRole;
   color: string;
   online: boolean;
   avatar?: string;
