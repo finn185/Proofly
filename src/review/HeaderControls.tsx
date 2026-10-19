@@ -400,43 +400,54 @@ export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "partici
           aria-label="Team and participants"
         >
           <span className="flex -space-x-2 items-center">
-            {participants.slice(0, 3).map((p) => (
-              <span
-                key={p.id}
-                className="relative size-7 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
-                title={`${p.name} (${p.role})`}
-              >
-                {p.avatar ? (
-                  <img src={p.avatar} alt={p.name} className="size-full object-cover" />
-                ) : (
-                  <span
-                    className="grid size-full place-items-center text-[10px] font-semibold text-white"
-                    style={{ backgroundColor: p.color }}
-                  >
-                    {p.name
-                      .split(" ")
-                      .map((w) => w[0])
-                      .slice(0, 2)
-                      .join("")}
-                  </span>
-                )}
-                {p.online && (
-                  <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-                )}
+            {participants.length === 0 ? (
+              <span className="grid size-7 rounded-full ring-2 ring-white bg-blue-50 text-[#087BFF] place-items-center text-xs font-semibold shadow-xs">
+                You
               </span>
-            ))}
+            ) : (
+              participants.slice(0, 3).map((p) => (
+                <span
+                  key={p.id}
+                  className="relative size-7 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
+                  title={`${p.name} (${p.role})`}
+                >
+                  {p.avatar ? (
+                    <img src={p.avatar} alt={p.name} className="size-full object-cover" />
+                  ) : (
+                    <span
+                      className="grid size-full place-items-center text-[10px] font-semibold text-white"
+                      style={{ backgroundColor: p.color }}
+                    >
+                      {p.name
+                        .split(" ")
+                        .map((w) => w[0])
+                        .slice(0, 2)
+                        .join("")}
+                    </span>
+                  )}
+                  {p.online && (
+                    <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                  )}
+                </span>
+              ))
+            )}
           </span>
           <span className="text-xs text-zinc-600 font-normal select-none hidden sm:inline">
-            {onlineCount} online
+            {onlineCount > 0 ? `${onlineCount} online` : "Live Review"}
           </span>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-68 p-0 shadow-lg border-zinc-200">
           <div className="border-b border-zinc-100 px-3.5 py-2.5 bg-zinc-50/60">
             <p className="text-sm font-semibold text-zinc-900">Team & Reviewers</p>
-            <p className="text-xs text-zinc-500">{onlineCount} currently online</p>
+            <p className="text-xs text-zinc-500">{onlineCount > 0 ? `${onlineCount} currently online` : "Ready for realtime collaboration"}</p>
           </div>
           <ul className="p-1.5 space-y-0.5">
-            {participants.map((p) => (
+            {participants.length === 0 ? (
+              <li className="px-3 py-4 text-xs text-zinc-400 text-center">
+                Invite teammates or clients to review together in realtime.
+              </li>
+            ) : (
+              participants.map((p) => (
               <li
                 key={p.id}
                 className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-50 transition-colors"
@@ -473,7 +484,7 @@ export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "partici
                   )}
                 />
               </li>
-            ))}
+            )))}
           </ul>
         </PopoverContent>
       </Popover>

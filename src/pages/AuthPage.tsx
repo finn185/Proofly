@@ -10,6 +10,7 @@ import {
   Mail,
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
+import { authRedirect } from "@/lib/authRedirect";
 import ProoflyLogo from "@/components/ProoflyLogo";
 import "./AuthPage.css";
 
@@ -134,15 +135,7 @@ export default function AuthPage({ mode: initialMode = "login" }: { mode?: "logi
   // If already logged in and not in recovery mode, redirect to target
   useEffect(() => {
     if (user && currentMode !== "recovery") {
-      const redirectTo = searchParams.get("redirectTo");
-      const stateFrom = (location.state as { from?: { pathname: string; search?: string } })?.from;
-      let target = "/projects";
-      if (redirectTo) {
-        target = decodeURIComponent(redirectTo);
-      } else if (stateFrom?.pathname) {
-        target = stateFrom.pathname + (stateFrom.search || "");
-      }
-      navigate(target, { replace: true });
+      navigate(authRedirect(location.search, location.state), { replace: true });
     }
   }, [user, currentMode, searchParams, location, navigate]);
 
@@ -191,15 +184,7 @@ export default function AuthPage({ mode: initialMode = "login" }: { mode?: "logi
   };
 
   const redirectAfterSuccess = () => {
-    const redirectTo = searchParams.get("redirectTo");
-    const stateFrom = (location.state as { from?: { pathname: string; search?: string } })?.from;
-    let target = "/projects";
-    if (redirectTo) {
-      target = decodeURIComponent(redirectTo);
-    } else if (stateFrom?.pathname) {
-      target = stateFrom.pathname + (stateFrom.search || "");
-    }
-    navigate(target, { replace: true });
+    navigate(authRedirect(location.search, location.state), { replace: true });
   };
 
   const handleSubmit = async (event: FormEvent) => {

@@ -1,8 +1,19 @@
 import type { DocumentPoint } from "@/review/documentCoordinates";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { createProject, updateProject } from "@/workspace/store";
+import { useNavigate, useSearchParams, useParams } from "react-router-dom";
+import {
+  createProject,
+  updateProject,
+  projects,
+  fetchProjectById,
+  fetchIssuesForProject,
+  syncIssueToSupabase,
+  syncIssueStatusToSupabase,
+  deleteIssueFromSupabase,
+  syncCommentToSupabase,
+} from "@/workspace/store";
+import { useAuth } from "@/lib/AuthContext";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { X, Globe } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, focusAfterDismiss, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { useReviewHistory } from "@/review/useReviewHistory";
@@ -18,8 +29,6 @@ import ReviewFooter from "@/review/ReviewFooter";
 import EdgeTabs from "@/review/EdgeTabs";
 import AnnotationLayer from "@/review/AnnotationLayer";
 import { CommentLayer, type CommentDraft } from "@/review/CommentLayer";
-import DemoSite from "@/review/DemoSite";
-import ReviewSurface from "@/review/ReviewSurface";
 import ProxyPreview from "@/review/ProxyPreview";
 import { fitViewport, viewportWidth } from "@/review/viewport";
 import NewProjectModal from "@/components/NewProjectModal";
@@ -30,7 +39,7 @@ import {
   PagesPanel,
   VersionsPanel,
 } from "@/review/panels";
-import { ACTIVITY, CHANGES, DEMO_PAGES, ISSUES, PARTICIPANTS, VERSIONS } from "@/review/mockData";
+import { ACTIVITY, CHANGES, ISSUES, PARTICIPANTS, VERSIONS } from "@/review/mockData";
 import type {
   AppMode,
   Annotation,
@@ -42,6 +51,7 @@ import type {
   ToolId,
   Issue,
   IssueArea,
+  CommentAttachment,
   ViewportPresetId,
 } from "@/review/types";
 
@@ -53,25 +63,46 @@ interface ProjectData {
 }
 
 const DEFAULT_PROJECT: ProjectData = {
-  id: "proj_demo",
-  name: "Studio Shoes",
-  websiteUrl: "https://studio-shoes.com",
-  isCustom: false,
+  id: "",
+  name: "My Project",
+  websiteUrl: "",
+  isCustom: true,
 };
 
-export default function ReviewPage({ initialProject }: { initialProject?: ProjectData } = {}) {
+export default function ReviewPage({ initialProject, clientReview = false }: { initialProject?: ProjectData; clientReview?: boolean } = {}) {
   const navigate = useNavigate();
+  const { projectId: routeProjectId, id: routeId } = useParams();
+  const { user, profile } = useAuth();
+  const authorName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Reviewer";
   const [project, setProject] = useState<ProjectData>(() => {
     if (initialProject) return initialProject;
-    try { const saved = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null"); if (saved && typeof saved.id === "string" && typeof saved.name === "string" && typeof saved.websiteUrl === "string" && typeof saved.isCustom === "boolean" && ["http:", "https:"].includes(new URL(saved.websiteUrl).protocol)) return saved; } catch { /* Start with demo. */ }
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const queryId = urlParams.get("project") || urlParams.get("projectId");
+      const all = projects();
+      if (queryId) {
+        const match = all.find((p) => p.id === queryId);
+        if (match) return { id: match.id, name: match.name, websiteUrl: match.websiteUrl, isCustom: true };
+      }
+      if (all.length > 0) {
+        return { id: all[0].id, name: all[0].name, websiteUrl: all[0].websiteUrl, isCustom: true };
+      }
+      const saved = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null");
+      if (saved && typeof saved.id === "string" && !saved.id.startsWith("proj_demo") && typeof saved.name === "string" && typeof saved.websiteUrl === "string" && ["http:", "https:"].includes(new URL(saved.websiteUrl).protocol)) {
+        return saved;
+      }
+    } catch {
+      // Fallback
+    }
     return DEFAULT_PROJECT;
   });
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const newProjectTrigger = useRef<HTMLElement | null>(null);
   const openNewProject = useCallback(() => {
+    if (clientReview) return;
     newProjectTrigger.current = document.activeElement as HTMLElement | null;
     setIsNewProjectModalOpen(true);
-  }, []);
+  }, [clientReview]);
   const closeNewProject = useCallback(() => {
     setIsNewProjectModalOpen(false);
     requestAnimationFrame(() => {
@@ -85,13 +116,9 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   const [activeMarkup, setActiveMarkup] = useState<MarkupToolId>("rectangle");
   const [activeColor, setActiveColor] = useState<string>("#087BFF");
   const [railCollapsed, setRailCollapsed] = useState(false);
-  const [headlines, setHeadlines] = useState<Record<string, string>>(() => {
-    try { const saved = JSON.parse(localStorage.getItem("proofly-headlines-v1") ?? "{}"); if (saved && typeof saved === "object" && !Array.isArray(saved)) return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, string] => typeof entry[1] === "string")); } catch { /* Use default copy. */ }
-    return {};
-  });
   const [route, setRoute] = useState<DemoRoute>("/");
   const [selectedVersionId, setSelectedVersionId] = useState(
-    VERSIONS.find((v) => v.isCurrent)?.id ?? VERSIONS[0].id,
+    VERSIONS.find((v) => v.isCurrent)?.id ?? VERSIONS[0]?.id ?? "v1",
   );
   const [viewportPreset, setViewportPreset] = useState<ViewportPresetId>("desktop");
   const [customWidth, setCustomWidth] = useState(1024);
@@ -118,8 +145,8 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
 
         return mapped;
       }
-    } catch { /* Fall back to sample feedback when storage is unavailable. */ }
-    return ISSUES;
+    } catch { /* Fall back to empty feedback */ }
+    return [];
   });
   const [annotations, setAnnotations] = useState<Annotation[]>(() => {
     try {
@@ -144,10 +171,44 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   const [completionRevision, setCompletionRevision] = useState(0);
 
   const [searchParams] = useSearchParams();
+
+  // Sync project from route parameter (/project/:projectId or /projects/:id)
+  useEffect(() => {
+    if (initialProject) return;
+    const targetId = routeProjectId || routeId;
+    if (targetId && targetId !== project.id) {
+      const match = projects().find((p) => p.id === targetId);
+      if (match) {
+        setProject({ id: match.id, name: match.name, websiteUrl: match.websiteUrl, isCustom: match.isCustom });
+      } else {
+        fetchProjectById(targetId).then((found) => {
+          if (found) {
+            setProject({ id: found.id, name: found.name, websiteUrl: found.websiteUrl, isCustom: found.isCustom });
+          }
+        });
+      }
+    }
+  }, [routeProjectId, routeId, project.id, initialProject]);
+
+  useEffect(() => {
+    if (initialProject) setProject(initialProject);
+  }, [initialProject]);
+
+  // Load issues from Supabase for this project
+  useEffect(() => {
+    if (project?.id) {
+      fetchIssuesForProject(project.id).then((fetched) => {
+        if (fetched && fetched.length > 0) {
+          setIssues(fetched);
+        }
+      });
+    }
+  }, [project?.id]);
+
   useEffect(() => {
     const targetIssueId = searchParams.get("issueId") || searchParams.get("issue");
     if (targetIssueId) {
-      const found = issues.find(i => i.id === targetIssueId || i.code === targetIssueId || i.code === `#${targetIssueId}`);
+      const found = issues.find(i => i.projectId === project.id && (i.id === targetIssueId || i.code === targetIssueId || i.code === `#${targetIssueId}`));
       if (found) {
         setSelectedIssueId(found.id);
         setCanvasIssueId(found.id);
@@ -158,7 +219,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
         }
       }
     }
-  }, [searchParams, issues]);
+  }, [searchParams, issues, project.id]);
 
   const previousIssueStatuses = useRef(new Map(issues.map((issue) => [issue.id, issue.status])));
   useLayoutEffect(() => {
@@ -227,10 +288,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-annotations-v1", JSON.stringify(annotations)); } catch { notify("Could not save markups to browser storage.", true); } }, 450);
     return () => clearTimeout(timer);
   }, [annotations, notify]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { try { localStorage.setItem("proofly-headlines-v1", JSON.stringify(headlines)); } catch { notify("Could not save text edits to browser storage.", true); } }, 450);
-    return () => clearTimeout(timer);
-  }, [headlines, notify]);
+
   useEffect(() => {
     if (selectedIssueId && !issues.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
     if (canvasIssueId && !issues.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection((previous) => previous === "issue" ? null : previous); }
@@ -239,8 +297,18 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   useEffect(() => { try { localStorage.setItem("proofly-current-project-v1", JSON.stringify(project)); } catch { notify("Could not save project information.", true); } }, [project, notify]);
 
   const selectedVersion: ReviewVersion =
-    VERSIONS.find((v) => v.id === selectedVersionId) ?? VERSIONS[0];
-  const isHistory = !selectedVersion.isCurrent;
+    VERSIONS.find((v) => v.id === selectedVersionId) ??
+    VERSIONS[0] ?? {
+      id: "v1",
+      ordinal: 1,
+      title: "Version 1.0",
+      notes: "Initial version",
+      state: "in-review",
+      createdBy: "System",
+      createdAt: "Today",
+      isCurrent: true,
+    };
+  const isHistory = Boolean(selectedVersion && !selectedVersion.isCurrent);
   const commentScope = `${project.id}:${selectedVersionId}:${route}`;
   const commentDraft = commentDrafts[commentScope];
   const visibleCommentDraft = dismissedDraftScopes[commentScope] ? undefined : commentDraft;
@@ -285,21 +353,23 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   const submittedDraft = useRef<CommentDraft | null>(null);
 
   function submitComment() {
-    if (!canComment || !commentDraft?.text.trim()) return;
+    if (!canComment || (!commentDraft?.text.trim() && !commentDraft?.attachments?.length)) return;
     if (submittedDraft.current === commentDraft) return;
     submittedDraft.current = commentDraft;
 
     const draftText = commentDraft.text.trim();
+    const draftAttachments = commentDraft.attachments || [];
     const draftX = commentDraft.x;
     const draftY = commentDraft.y;
     const draftArea = commentDraft.area;
     const draftViewport = commentDraft.viewportWidth;
 
     const now = Date.now();
+    const fallbackTitle = draftAttachments.length > 0 ? "Visual reference attached" : "Comment";
     const existing = issues.find(
       (prev) =>
         (prev.projectId ?? DEFAULT_PROJECT.id) === project.id &&
-        prev.title.trim().toLowerCase() === draftText.toLowerCase() &&
+        prev.title.trim().toLowerCase() === (draftText || fallbackTitle).toLowerCase() &&
         prev.pagePath === route &&
         prev.versionId === selectedVersionId &&
         Math.abs((prev.anchor?.x ?? 0) - draftX) < 2 &&
@@ -309,27 +379,44 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     const targetIssueId = existing?.id ?? crypto.randomUUID();
     if (!existing) {
       const nextNum = ++nextIssueNumber.current;
+      const initialComments = draftAttachments.length > 0
+        ? [
+            {
+              id: crypto.randomUUID(),
+              author: authorName,
+              authorRole: "owner" as const,
+              body: draftText || fallbackTitle,
+              createdAt: "Just now",
+              attachments: draftAttachments,
+            },
+          ]
+        : [];
+      const newIssue: Issue = {
+        id: targetIssueId,
+        projectId: project.id,
+        code: `#${nextNum}`,
+        title: draftText || fallbackTitle,
+        pagePath: route,
+        status: "new",
+        priority: "medium",
+        category: "content",
+        versionId: selectedVersionId,
+        author: authorName,
+        createdAt: "Just now",
+        createdAtTimestamp: now,
+        comments: initialComments,
+        anchor: { x: draftX, y: draftY, viewportWidth: draftViewport, documentHeight: commentDraft.documentHeight },
+        area: draftArea,
+        anchorLabel: draftArea ? "Area" : "Pin",
+      };
       commitIssues(`Created feedback #${nextNum}`, (previous) => [
         ...previous,
-        {
-          id: targetIssueId,
-          projectId: project.id,
-          code: `#${nextNum}`,
-          title: draftText,
-          pagePath: route,
-          status: "new",
-          priority: "medium",
-          category: "content",
-          versionId: selectedVersionId,
-          author: "Lan",
-          createdAt: "Just now",
-          createdAtTimestamp: now,
-          comments: [],
-          anchor: { x: draftX, y: draftY, viewportWidth: draftViewport, documentHeight: commentDraft.documentHeight },
-          area: draftArea,
-          anchorLabel: draftArea ? "Area" : "Pin",
-        },
+        newIssue,
       ], commentDraft.annotationId);
+      void syncIssueToSupabase(newIssue);
+      if (initialComments.length > 0) {
+        void syncCommentToSupabase(newIssue.id, initialComments[0]);
+      }
     }
 
     discardComment();
@@ -352,6 +439,9 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     if (!targets.length) return;
     const label = targets.length === 1 ? `Deleted feedback ${targets[0].code}` : `Deleted ${targets.length} comments`;
     commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
+    targets.forEach((issue) => {
+      void deleteIssueFromSupabase(issue.id);
+    });
     if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
     if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
     setHoveredIssueId(null);
@@ -364,7 +454,15 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     if (!targets.length || patch.title !== undefined && !patch.title.trim()) return false;
     const change = patch.title !== undefined ? { ...patch, title: patch.title.trim(), editedAt: "Just now" } : patch;
     const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
-    return commitIssues(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
+    const ok = commitIssues(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
+    if (ok) {
+      targets.forEach((issue) => {
+        if (change.status) {
+          void syncIssueStatusToSupabase(issue.id, change.status);
+        }
+      });
+    }
+    return ok;
   }
 
   function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null) {
@@ -466,11 +564,27 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     [selectedVersionId],
   );
 
+  const reviewedPages = useMemo(() => {
+    const paths = Array.from(
+      new Set(
+        issuesForProject
+          .map((i) => (typeof i.pagePath === "string" ? i.pagePath.trim() : ""))
+          .filter((p): p is string => Boolean(p))
+      )
+    );
+    return paths.map((path) => ({
+      path,
+      title: path === "/" ? "Homepage" : path.replace(/^\//, "").replace(/[-/]/g, " "),
+      lastChecked: "Recently",
+      feedbackCount: issuesForVersion.filter((issue) => issue.pagePath === path && isOpenFeedback(issue)).length,
+    }));
+  }, [issuesForProject, issuesForVersion]);
+
   const panelCounts = {
     feedback: issuesForVersion.filter(isOpenFeedback).length,
     changes: changesForVersion.length,
     versions: 0,
-    pages: 0,
+    pages: reviewedPages.length,
     activity: 0,
   };
 
@@ -537,9 +651,16 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     return true;
   }, [canComment, hasCommentDraft, commentScope, canvasTargetWidth, handleSelectTool]);
 
-  const updateCommentDraft = useCallback((text: string) => {
+  const updateCommentDraft = useCallback((text: string, attachments?: CommentAttachment[]) => {
     setCommentDrafts((previous) => previous[commentScope]
-      ? { ...previous, [commentScope]: { ...previous[commentScope], text } }
+      ? {
+          ...previous,
+          [commentScope]: {
+            ...previous[commentScope],
+            text,
+            ...(attachments !== undefined ? { attachments } : {}),
+          },
+        }
       : previous);
   }, [commentScope]);
 
@@ -566,6 +687,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   }
 
   function handleUrlChange(newUrl: string) {
+    if (clientReview) return;
     let normalized = newUrl.trim();
     if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
       normalized = `https://${normalized}`;
@@ -654,12 +776,6 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
   const customCanvasWidth = Math.max(1, canvasWidth - 24);
   const customCanvasRatio = fitViewport(canvasTargetWidth, customCanvasWidth).scale;
   const headlineKey = `${project.id}:${selectedVersionId}`;
-  const handleHeadlineChange = useCallback((value: string) => {
-    const before = headlines[headlineKey] ?? "Step into comfort & style";
-    if (before === value) return;
-    setHeadlines((previous) => ({ ...previous, [headlineKey]: value }));
-    recordAction({ label: "Edited page headline", undo: () => setHeadlines((previous) => ({ ...previous, [headlineKey]: before })), redo: () => setHeadlines((previous) => ({ ...previous, [headlineKey]: value })) });
-  }, [headlineKey, headlines, recordAction]);
 
   const reviewLayers = <>
     <AnnotationLayer tool={mode === "browse" ? null : activeTool} markup={activeMarkup} color={activeColor} onColorChange={setActiveColor} scope={`${headlineKey}:${route}`} readOnly={isHistory}
@@ -686,6 +802,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
     <TooltipProvider>
       <div className="proofly-review fixed inset-0 flex h-full w-full flex-col bg-zinc-50 overflow-hidden">
         <ReviewHeader
+          clientReview={clientReview}
           projectName={project.name}
           websiteUrl={project.websiteUrl}
           onOpenNewProject={openNewProject}
@@ -710,26 +827,36 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
         {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
-            {project.isCustom ? (
+            {project.websiteUrl ? (
               <ProxyPreview mode={mode} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => setRoute(path as DemoRoute)} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
                 width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
                 {reviewLayers}
               </ProxyPreview>
             ) : (
-              <ReviewSurface width={canvasTargetWidth} availableWidth={canvasWidth}>
-                <DemoSite route={route} onNavigate={setRoute}
-                  headline={headlines[headlineKey] ?? "Step into comfort & style"}
-                  canEditText={!isHistory && mode === "inspect" && activeTool === "edit-text"}
-                  onHeadlineChange={handleHeadlineChange}
-                />
-                {reviewLayers}
-              </ReviewSurface>
+              <div className="flex flex-col items-center justify-center h-full text-slate-500 gap-4 p-8 text-center bg-slate-50">
+                <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#087BFF] shadow-sm">
+                  <Globe size={32} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-800">No Website to Review</h3>
+                  <p className="text-sm text-slate-500 mt-1 max-w-md">
+                    Please select or create a project with a valid website URL to begin live interactive review and markup.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openNewProject}
+                  className="px-5 py-2.5 text-sm font-semibold text-white bg-[#087BFF] hover:bg-[#0052CC] rounded-xl shadow-md shadow-[#087BFF]/20 transition-all hover:shadow-lg active:scale-95"
+                >
+                  Create Project
+                </button>
+              </div>
             )}
           </div>
 
           {/* Compare overlay */}
           {compare && (
-            <CompareDialog selection={compare} versions={VERSIONS} issues={issuesForProject} changes={headlines[headlineKey] ? [{ id: "current-headline", title: "Updated homepage headline", before: "Step into comfort & style", after: headlines[headlineKey], versionId: selectedVersionId, pagePath: "/", kind: "text", status: "draft" }, ...changesForVersion] : changesForVersion} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
+            <CompareDialog selection={compare} versions={VERSIONS} issues={issuesForProject} changes={changesForVersion} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
           )}
 
           {/* Vertical Tabs Dock & Sliding Panel */}
@@ -739,6 +866,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
                 <div className="feedback-panel-host" hidden={activePanel !== "feedback"}>
                   <FeedbackPanel
                     key={`${project.id}:${selectedVersionId}`}
+                    currentUserName={authorName}
                     readOnly={isHistory}
                     visible={activePanel === "feedback"}
                     completionRevision={completionRevision}
@@ -759,7 +887,13 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
                     onSelectIssue={selectIssue}
                     onReply={(issueId, comment) => {
                       if (isHistory) return false;
-                      return commitIssues("Posted reply", (previous) => previous.map((issue) => issue.versionId === selectedVersionId && issue.id === issueId ? { ...issue, comments: [...issue.comments, comment] } : issue));
+                      const c = {
+                        ...comment,
+                        author: authorName,
+                        authorRole: user ? ("owner" as const) : ("guest" as const),
+                      };
+                      void syncCommentToSupabase(issueId, c);
+                      return commitIssues("Posted reply", (previous) => previous.map((issue) => issue.versionId === selectedVersionId && issue.id === issueId ? { ...issue, comments: [...issue.comments, c] } : issue));
                     }}
                     onClose={closePanel}
                   />
@@ -780,7 +914,7 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
                 )}
                 {activePanel === "pages" && (
                   <PagesPanel
-                    pages={DEMO_PAGES.map((page) => ({ ...page, feedbackCount: issuesForVersion.filter((issue) => issue.pagePath === page.path && isOpenFeedback(issue)).length }))}
+                    pages={reviewedPages}
                     currentRoute={route}
                     onNavigate={(path) => setRoute(path as DemoRoute)}
                     onClose={closePanel}
@@ -823,11 +957,11 @@ export default function ReviewPage({ initialProject }: { initialProject?: Projec
         </div>
 
         {/* Create new project modal (P0 Create Project Flow) */}
-        <NewProjectModal
+        {!clientReview && <NewProjectModal
           isOpen={isNewProjectModalOpen}
           onClose={closeNewProject}
           onCreateProject={handleCreateProject}
-        />
+        />}
       </div>
     </TooltipProvider>
   );

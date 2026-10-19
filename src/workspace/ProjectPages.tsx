@@ -12,16 +12,13 @@ import { Badge, MetricCard, SearchField } from "./WorkspaceUI";
 import ProjectThumbnail from "./ProjectThumbnail";
 
 export function projectRoutes(issues: Issue[]) {
-  return [
-    ...new Set([
-      ...issues.map((issue) => issue.pagePath).filter(Boolean),
-      "/",
-      "/pricing",
-      "/features",
-      "/about",
-      "/contact",
-    ]),
-  ];
+  return Array.from(
+    new Set(
+      issues
+        .map((issue) => (typeof issue.pagePath === "string" ? issue.pagePath.trim() : ""))
+        .filter((path): path is string => Boolean(path)),
+    ),
+  );
 }
 
 export function ProjectPagesTab({
@@ -46,11 +43,73 @@ export function ProjectPagesTab({
       .sort((a, b) => b.createdAtTimestamp - a.createdAtTimestamp);
     return {
       path,
-      title: path === "/" ? "Homepage" : path.slice(1).replace(/[-/]/g, " "),
+      title: path === "/" ? "Homepage" : path.replace(/^\//, "").replace(/[-/]/g, " "),
       feedback,
       open: feedback.filter((issue) => issue.status !== "done").length,
     };
   });
+
+  if (pages.length === 0) {
+    return (
+      <div className="ws-audited-pages">
+        <div className="ws-table-card" style={{ padding: "56px 24px", textAlign: "center" }}>
+          <div style={{ maxWidth: 440, margin: "0 auto" }}>
+            <div
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: "50%",
+                background: "#F1F5F9",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                margin: "0 auto 16px",
+                color: "#64748B",
+              }}
+            >
+              <FileText size={26} />
+            </div>
+            <h3
+              style={{
+                fontSize: "1.15rem",
+                fontWeight: 700,
+                color: "#1E293B",
+                marginBottom: 8,
+              }}
+            >
+              No Reviewed Pages Yet
+            </h3>
+            <p
+              style={{
+                color: "#64748B",
+                fontSize: "0.9rem",
+                lineHeight: 1.5,
+                marginBottom: 24,
+              }}
+            >
+              Pages will appear here automatically when someone reviews or drops
+              a pin on any page (e.g. <code>/</code>, <code>/product</code>).
+            </p>
+            {project.token && (
+              <Link
+                className="ws-btn-primary"
+                to={`/r/${project.token}`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "8px 16px",
+                }}
+              >
+                <span>Start Review & Drop Pin</span>
+                <ExternalLink size={14} />
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const filteredPages = pages
     .filter((p) =>

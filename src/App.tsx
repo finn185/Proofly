@@ -6,8 +6,8 @@ import {
   WorkspaceDashboard,
   ExecutiveDashboard,
   ProjectPage,
-  SharedReviewPage,
 } from "@/workspace/WorkspacePages";
+import SharedReviewPage from "@/pages/SharedReviewPage";
 import ReviewPage from "@/pages/ReviewPage";
 import NotFoundPage from "@/pages/NotFoundPage";
 import { AuthProvider } from "@/lib/AuthContext";
@@ -100,6 +100,8 @@ export default function App() {
 
           {/* Client Review Portal (Public with token, enriched with user session if logged in) */}
           <Route path="/r/:token" element={<SharedReviewPage />} />
+          <Route path="/r" element={<SharedReviewPage />} />
+          <Route path="/r/*" element={<SharedReviewPage />} />
 
           {/* Protected Internal Review Studio */}
           <Route

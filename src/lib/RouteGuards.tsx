@@ -3,6 +3,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import ProoflyLogo from "@/components/ProoflyLogo";
 import { Loader2 } from "lucide-react";
+import { authRedirect } from "./authRedirect";
 
 /**
  * Screen displayed while checking active Supabase session
@@ -68,7 +69,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (!user) {
     // Preserve full target URL including search query (e.g. /projects/proj_techstore?tab=settings)
-    const targetUrl = encodeURIComponent(location.pathname + location.search);
+    const targetUrl = encodeURIComponent(location.pathname + location.search + location.hash);
     return (
       <Navigate
         to={`/login?redirectTo=${targetUrl}`}
@@ -86,26 +87,17 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
  * If user is already authenticated, redirects them back to their requested page or /projects.
  */
 export function PublicOnlyRoute({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, isRecovery } = useAuth();
   const location = useLocation();
+  const recovery = isRecovery || new URLSearchParams(location.search).get("mode") === "recovery" ||
+    new URLSearchParams(location.hash.slice(1)).get("type") === "recovery";
 
   if (loading) {
     return <AuthLoadingScreen message="Connecting..." />;
   }
 
-  if (user) {
-    const searchParams = new URLSearchParams(location.search);
-    const redirectTo = searchParams.get("redirectTo");
-    const stateFrom = (location.state as { from?: { pathname: string; search?: string } })?.from;
-
-    let destination = "/projects";
-    if (redirectTo) {
-      destination = decodeURIComponent(redirectTo);
-    } else if (stateFrom?.pathname) {
-      destination = stateFrom.pathname + (stateFrom.search || "");
-    }
-
-    return <Navigate to={destination} replace />;
+  if (user && !recovery) {
+    return <Navigate to={authRedirect(location.search, location.state)} replace />;
   }
 
   return <>{children}</>;

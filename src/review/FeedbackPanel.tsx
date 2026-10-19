@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { ArrowLeft, ArrowUp, AtSign, Check, CheckCheck, ChevronLeft, ChevronRight, Crop, LocateFixed, MapPin, MessageSquare, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Smile, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, AtSign, Check, CheckCheck, ChevronLeft, ChevronRight, Crop, Loader2, LocateFixed, MapPin, MessageSquare, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Smile, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
@@ -8,6 +8,7 @@ import { ISSUE_STATUS_LABEL, type Comment, type CommentAttachment, type Issue, t
 import { findFeedback, type FeedbackFilter, type IssuePatch, type ReplyPatch } from "./feedback";
 import IssueActions from "./IssueActions";
 import AttachmentPreview from "./AttachmentPreview";
+import { uploadImage } from "@/lib/upload";
 
 type Draft = { text: string; attachments: CommentAttachment[] };
 type Editing = { kind: "issue" | "reply"; id: string } | null;
@@ -49,7 +50,9 @@ export default function FeedbackPanel({
   editRequest,
   onCreate,
   onClose,
+  currentUserName,
 }: {
+  currentUserName?: string;
   issues: Issue[];
   selectedIssueId: string | null;
   hoveredIssueId?: string | null;
@@ -78,6 +81,7 @@ export default function FeedbackPanel({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [picker, setPicker] = useState<"mention" | "emoji" | null>(null);
   const [preview, setPreview] = useState<CommentAttachment | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -178,42 +182,65 @@ export default function FeedbackPanel({
     });
   }
 
-  async function attachFiles(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
+  async function handleFileUpload(files: File[]) {
     if (!active || readOnly || !files.length || uploading) return;
     const id = active.id;
-    if (files.length + draft.attachments.length > 3) {
-      setError("Maximum 3 images per reply.");
+    if (files.length + draft.attachments.length > 5) {
+      setError("Maximum 5 images per reply.");
       return;
     }
-    if (
-      files.some(
-        (file) => !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type) || file.size > 4 * 1024 * 1024
-      )
-    ) {
-      setError("Choose PNG, JPG, WebP, or GIF, max 4 MB per image.");
+    const invalidFile = files.find(
+      (file) =>
+        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/svg+xml"].includes(file.type.toLowerCase()) ||
+        file.size > 10 * 1024 * 1024
+    );
+    if (invalidFile) {
+      setError("Choose PNG, JPG, WebP, GIF, or SVG, max 10 MB per image.");
       return;
     }
     setUploading(true);
     setError("");
     try {
       const attachments = await Promise.all(
-        files.map(
-          (file) =>
-            new Promise<CommentAttachment>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve({ id: crypto.randomUUID(), name: file.name, url: String(reader.result) });
-              reader.onerror = () => reject(new Error("read failed"));
-              reader.readAsDataURL(file);
-            })
-        )
+        files.map(async (file) => {
+          const res = await uploadImage(file);
+          return {
+            id: res.id || crypto.randomUUID(),
+            name: res.name || file.name,
+            url: res.url,
+            size: res.size || file.size,
+            mimeType: res.mimeType || file.type,
+            createdAt: res.createdAt || new Date().toISOString(),
+          };
+        })
       );
-      updateDraft(id, (previous) => ({ ...previous, attachments: [...previous.attachments, ...attachments] }));
-    } catch {
-      setError("Could not read image. Please try again.");
+      updateDraft(id, (previous) => ({
+        ...previous,
+        attachments: [...previous.attachments, ...attachments],
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upload image. Please try again.");
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function attachFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    await handleFileUpload(files);
+  }
+
+  async function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+
+    if (imageFiles.length > 0) {
+      event.preventDefault();
+      await handleFileUpload(imageFiles);
     }
   }
 
@@ -223,7 +250,7 @@ export default function FeedbackPanel({
     if (
       !onReply(active.id, {
         id: crypto.randomUUID(),
-        author: "Alex",
+        author: currentUserName || "Reviewer",
         authorRole: "owner",
         body: draft.text.trim(),
         createdAt: "Just now",
@@ -748,7 +775,24 @@ export default function FeedbackPanel({
               <div className="feedback-readonly">Read-only milestone · Cannot edit historical versions</div>
             ) : (
               <form
-                className="feedback-composer"
+                className={cn("feedback-composer", isDragOver && "feedback-composer-dragover")}
+                onDragOver={(event) => {
+                  if (event.dataTransfer.types.includes("Files")) {
+                    event.preventDefault();
+                    setIsDragOver(true);
+                  }
+                }}
+                onDragLeave={() => setIsDragOver(false)}
+                onDrop={async (event) => {
+                  event.preventDefault();
+                  setIsDragOver(false);
+                  const files = Array.from(event.dataTransfer.files).filter((file) =>
+                    file.type.startsWith("image/")
+                  );
+                  if (files.length > 0) {
+                    await handleFileUpload(files);
+                  }
+                }}
                 onSubmit={(event) => {
                   event.preventDefault();
                   sendReply();
@@ -757,10 +801,11 @@ export default function FeedbackPanel({
                 <textarea
                   ref={replyInput}
                   aria-label="Reply to thread"
-                  placeholder="Write a reply…"
+                  placeholder="Write a reply… (Ctrl+V to paste screenshot)"
                   rows={2}
                   maxLength={4000}
                   value={draft.text}
+                  onPaste={handlePaste}
                   onChange={(event) =>
                     updateDraft(active.id, (previous) => ({ ...previous, text: event.target.value }))
                   }
@@ -772,6 +817,12 @@ export default function FeedbackPanel({
                     }
                   }}
                 />
+                {uploading && (
+                  <div className="feedback-upload-indicator">
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Uploading attachment...</span>
+                  </div>
+                )}
                 {!!draft.attachments.length && (
                   <div className="feedback-attachments">
                     {draft.attachments.map((attachment) => (
@@ -802,7 +853,7 @@ export default function FeedbackPanel({
                   <input
                     ref={fileInput}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml"
                     multiple
                     hidden
                     onChange={attachFiles}

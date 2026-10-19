@@ -1,414 +1,33 @@
 import { useEffect, useState } from "react";
 import type { CommentAttachment, Issue, IssueStatus } from "@/review/types";
 import { PREVIEW_API, previewAncestors, readPreviewResponse } from "@/review/previewSession";
+import { supabase } from "@/lib/supabase";
 
 export const LIVE_STATES = ["PROBING", "READY", "TEMPORARY_ERROR", "UNSUPPORTED"] as const;
 export type LiveState = typeof LIVE_STATES[number];
 export const ISSUE_STATES = ["new", "in-progress", "in-review", "done"] as const;
 export const issueLabel: Record<string, string> = { new: "NEW", "in-progress": "IN_PROGRESS", "in-review": "IN_REVIEW", done: "DONE", reopened: "NEW" };
+
 export interface Project {
-  id: string; name: string; slug: string; websiteUrl: string; isCustom: boolean;
-  status: LiveState; token: string | null; archived: boolean; createdAt: number; updatedAt: number;
-  checkedAt?: number; checkMessage?: string;
+  id: string;
+  name: string;
+  slug: string;
+  websiteUrl: string;
+  isCustom: boolean;
+  status: LiveState;
+  token: string | null;
+  archived: boolean;
+  createdAt: number;
+  updatedAt: number;
+  checkedAt?: number;
+  checkMessage?: string;
   previewImageUrl?: string;
   pinned?: boolean;
-}
-const KEY = "proofly-projects-v2";
-const FEEDBACK = "proofly-feedback-v2";
-const EVENT = "proofly-workspace-change";
-
-const now = Date.now();
-const seed: Project[] = [
-  {
-    id: "proj_demo",
-    name: "Glo Landing Page",
-    slug: "glo-landing-page",
-    websiteUrl: "https://glo-demo.com",
-    isCustom: false,
-    status: "READY",
-    token: "8f3K9nQ2",
-    archived: false,
-    createdAt: now - 86400000 * 2,
-    updatedAt: now - 7200000,
-    checkedAt: now - 7200000,
-    checkMessage: "Your website is ready for live review.",
-  },
-  {
-    id: "proj_healthi",
-    name: "Healthi",
-    slug: "healthi",
-    websiteUrl: "https://healthi-demo.com",
-    isCustom: true,
-    status: "PROBING",
-    token: "9f4L1aZ3",
-    archived: false,
-    createdAt: now - 86400000,
-    updatedAt: now - 600000,
-    checkedAt: now - 600000,
-    checkMessage: "Checking if your website supports live review...",
-  },
-  {
-    id: "proj_techstore",
-    name: "TechStore",
-    slug: "techstore",
-    websiteUrl: "https://techstore-demo.com",
-    isCustom: true,
-    status: "TEMPORARY_ERROR",
-    token: "4b7M2kX9",
-    archived: false,
-    createdAt: now - 86400000 * 3,
-    updatedAt: now - 86400000,
-    checkedAt: now - 86400000,
-    checkMessage: "Connection timed out reaching upstream server. Please retry.",
-  },
-  {
-    id: "proj_furni",
-    name: "Furni",
-    slug: "furni",
-    websiteUrl: "https://furni-demo.com",
-    isCustom: true,
-    status: "UNSUPPORTED",
-    token: "7c1N5pQ8",
-    archived: false,
-    createdAt: now - 86400000 * 4,
-    updatedAt: now - 86400000 * 3,
-    checkedAt: now - 86400000 * 3,
-    checkMessage: "Upstream security policy restricts live frame injection.",
-  },
-  {
-    id: "proj_novu",
-    name: "Novu Mobile App",
-    slug: "novu-mobile-app",
-    websiteUrl: "https://novu-app-demo.com",
-    isCustom: false,
-    status: "READY",
-    token: "3e9K1wL7",
-    archived: false,
-    createdAt: now - 86400000 * 5,
-    updatedAt: now - 86400000 * 2,
-    checkedAt: now - 86400000 * 2,
-    checkMessage: "Your website is ready for live review.",
-  },
-  {
-    id: "proj_ecofood",
-    name: "EcoFood Delivery",
-    slug: "ecofood-delivery",
-    websiteUrl: "https://ecofood-organic.com",
-    isCustom: true,
-    status: "PROBING",
-    token: "5d8R4tY2",
-    archived: false,
-    createdAt: now - 86400000 * 6,
-    updatedAt: now - 86400000 * 3,
-    checkedAt: now - 86400000 * 3,
-    checkMessage: "Checking reverse proxy connection...",
-  },
-  {
-    id: "proj_apex",
-    name: "Apex SaaS Platform",
-    slug: "apex-saas-platform",
-    websiteUrl: "https://apex-platform.io",
-    isCustom: false,
-    status: "READY",
-    token: "2a7P9mK4",
-    archived: false,
-    createdAt: now - 86400000 * 7,
-    updatedAt: now - 86400000 * 4,
-    checkedAt: now - 86400000 * 4,
-    checkMessage: "Your website is ready for live review.",
-  },
-  {
-    id: "proj_zenith",
-    name: "Zenith Studio",
-    slug: "zenith-studio",
-    websiteUrl: "https://zenith-design.agency",
-    isCustom: false,
-    status: "READY",
-    token: "6c2N8vB1",
-    archived: false,
-    createdAt: now - 86400000 * 8,
-    updatedAt: now - 86400000 * 5,
-    checkedAt: now - 86400000 * 5,
-    checkMessage: "Your website is ready for live review.",
-  },
-];
-
-const seedIssues: Issue[] = [
-  // Glo Landing Page (12 issues: 5 New, 3 In Progress, 2 In Review, 2 Done)
-  {
-    id: "glo-1", projectId: "proj_demo", versionId: "v1", code: "#1", title: "Hero headline text needs improvement", pagePath: "/",
-    description: "Khách hàng muốn tiêu đề chính của trang chủ cần ấn tượng hơn, làm nổi bật giá trị cốt lõi và tỷ lệ chuyển đổi thay vì câu chữ chung chung.",
-    elementSelector: "section.hero > h1.hero-title",
-    clientDeviceInfo: { browser: "Chrome 124.0", os: "macOS Sonoma", viewport: "1440 × 900" },
-    anchor: { x: 420, y: 180, viewportWidth: 1440 },
-    assignee: { id: "mem_1", name: "Anh Tuấn", avatarColor: "#087BFF" },
-    tags: ["Copywriting", "Hero", "A/B Test"],
-    devNotes: "Đã viết 3 tiêu đề thử nghiệm A/B, chuẩn bị review với khách hàng vào sáng mai.",
-    status: "new", priority: "high", category: "text", type: "Question", subStatus: "Hero Section Fix", author: "Sarah Chen", createdAt: "30m ago",
-    createdAtTimestamp: now - 1800000,
-    comments: [
-      { id: "c1", author: "Sarah Chen", authorRole: "guest", body: "Let's make this headline punchier and focus on benefits.", createdAt: "30m ago" },
-      { id: "c2", author: "Tuấn", authorRole: "owner", body: "Drafting 3 alternative copy variations now.", createdAt: "15m ago" }
-    ]
-  },
-  {
-    id: "glo-2", projectId: "proj_demo", versionId: "v1", code: "#2", title: "Button should be primary style", pagePath: "/",
-    description: "Nút CTA 'Get Started' trên banner đang dùng viền xám mờ nhạt, cần đổi sang style Solid Brand Blue để thu hút người dùng bấm vào.",
-    elementSelector: "a.cta-btn.btn-outline",
-    clientDeviceInfo: { browser: "Edge 123.0", os: "Windows 11", viewport: "1440 × 900" },
-    anchor: { x: 580, y: 320, viewportWidth: 1440 },
-    assignee: { id: "mem_2", name: "Sarah Chen", avatarColor: "#7C3AED" },
-    tags: ["UI/UX", "CTA", "Design System"],
-    devNotes: "Đang sửa class trong Tailwind sang bg-brand-blue hover:bg-brand-dark.",
-    status: "in-progress", priority: "medium", category: "style", type: "Incident", subStatus: "Hero Section Fix", author: "Alex Morgan", createdAt: "2h ago",
-    createdAtTimestamp: now - 7200000,
-    comments: [
-      { id: "c3", author: "Alex Morgan", authorRole: "guest", body: "The secondary button doesn't stand out enough next to the dark hero background.", createdAt: "2h ago" }
-    ]
-  },
-  {
-    id: "glo-3", projectId: "proj_demo", versionId: "v1", code: "#3", title: "Spacing is not consistent on mobile", pagePath: "/features",
-    description: "Khi xem trên màn hình iPhone, padding của thẻ tính năng bị tràn mép ngoài 12px, chữ bị ép sát viền màn hình làm giao diện khó đọc.",
-    elementSelector: ".features-grid > .feature-card:first-child",
-    clientDeviceInfo: { browser: "Mobile Safari 17.2", os: "iOS 17", viewport: "390 × 844" },
-    anchor: { x: 195, y: 540, viewportWidth: 390 },
-    assignee: { id: "mem_3", name: "Alex Morgan", avatarColor: "#10B981" },
-    tags: ["Mobile", "CSS", "Responsive"],
-    devNotes: "Đã thêm class px-4 container responsive, chờ Sarah duyệt lại trên thiết bị thật.",
-    status: "in-review", priority: "high", category: "style", type: "Question", subStatus: "Mobile Layout Collapse", author: "Sarah Chen", createdAt: "1d ago",
-    createdAtTimestamp: now - 86400000,
-    comments: [
-      { id: "c4", author: "Sarah Chen", authorRole: "guest", body: "Check the 375px viewport, grid margin collapses.", createdAt: "1d ago" },
-      { id: "c5", author: "Tuấn", authorRole: "owner", body: "Applied responsive px-4 tokens. Ready to review.", createdAt: "4h ago" },
-      { id: "c6", author: "Sarah Chen", authorRole: "guest", body: "Looks much better on iPhone 15.", createdAt: "2h ago" },
-      { id: "c7", author: "Tuấn", authorRole: "owner", body: "Closing loop.", createdAt: "1h ago" }
-    ]
-  },
-  {
-    id: "glo-4", projectId: "proj_demo", versionId: "v1", code: "#4", title: "Update this image", pagePath: "/about",
-    description: "Hình ảnh nhóm đội ngũ ở trang Giới thiệu bị mờ và bể hạt khi xem trên màn hình Retina, cần thay ảnh sắc nét độ phân giải cao chuẩn WebP.",
-    elementSelector: ".team-showcase img.hero-team",
-    clientDeviceInfo: { browser: "Chrome 124.0", os: "Windows 11", viewport: "1440 × 900" },
-    anchor: { x: 720, y: 460, viewportWidth: 1440 },
-    assignee: { id: "mem_1", name: "Anh Tuấn", avatarColor: "#087BFF" },
-    tags: ["Assets", "Retina", "WebP"],
-    devNotes: "Đã nén WebP 2x và thay thế file trong public/assets/.",
-    status: "done", priority: "low", category: "content", type: "Problem", subStatus: "Asset Replacement", author: "Alex Morgan", createdAt: "2d ago",
-    createdAtTimestamp: now - 86400000 * 2,
-    comments: [
-      { id: "c8", author: "Alex Morgan", authorRole: "guest", body: "Need high-resolution team photo asset.", createdAt: "2d ago" },
-      { id: "c9", author: "Tuấn", authorRole: "owner", body: "Replaced asset with WebP 2x.", createdAt: "1d ago" }
-    ]
-  },
-  {
-    id: "glo-5", projectId: "proj_demo", versionId: "v1", code: "#5", title: "Change color to match brand", pagePath: "/pricing",
-    description: "Màu sắc thẻ bảng giá đang bị lệch tông so với quy chuẩn thiết kế nhận diện thương hiệu của Glo.",
-    elementSelector: ".pricing-card.is-popular",
-    clientDeviceInfo: { browser: "Firefox 125.0", os: "macOS Sonoma", viewport: "1440 × 900" },
-    anchor: { x: 620, y: 380, viewportWidth: 1440 },
-    assignee: { id: "mem_2", name: "Sarah Chen", avatarColor: "#7C3AED" },
-    tags: ["Brand", "Theme", "Pricing"],
-    devNotes: "Đã cập nhật mã màu #087BFF theo đúng guidelines.",
-    status: "new", priority: "medium", category: "style", type: "Problem", subStatus: "General Feedback", author: "Sarah Chen", createdAt: "2d ago",
-    createdAtTimestamp: now - 86400000 * 2,
-    comments: [{ id: "c10", author: "Sarah Chen", authorRole: "guest", body: "Check brand guidelines page 14 for the exact cyan accent code.", createdAt: "2d ago" }]
-  },
-  {
-    id: "glo-6", projectId: "proj_demo", versionId: "v1", code: "#6", title: "Add testimonial video modal", pagePath: "/",
-    description: "Khách hàng muốn bổ sung một popup xem video phản hồi của đối tác khách hàng trên trang đích.",
-    elementSelector: "section.testimonials > .video-trigger",
-    clientDeviceInfo: { browser: "Chrome 124.0", os: "macOS Sonoma", viewport: "1440 × 900" },
-    anchor: { x: 800, y: 700, viewportWidth: 1440 },
-    assignee: { id: "mem_1", name: "Anh Tuấn", avatarColor: "#087BFF" },
-    tags: ["Feature", "Video", "Modal"],
-    devNotes: "Tích hợp YouTube modal lazy load để không ảnh hưởng PageSpeed.",
-    status: "new", priority: "medium", category: "layout", type: "Bug", subStatus: "Feature Enhancement", author: "Alex Morgan", createdAt: "3d ago",
-    createdAtTimestamp: now - 86400000 * 3,
-    comments: [{ id: "c11", author: "Alex Morgan", authorRole: "guest", body: "Client requested an embed for customer case study.", createdAt: "3d ago" }]
-  },
-  {
-    id: "glo-7", projectId: "proj_demo", versionId: "v1", code: "#7", title: "Footer privacy policy link broken", pagePath: "/",
-    description: "Đường dẫn Chính sách bảo mật ở chân trang đang dẫn tới trang 404 Not Found.",
-    elementSelector: "footer a[href*='privacy']",
-    clientDeviceInfo: { browser: "Chrome 124.0", os: "Windows 11", viewport: "1440 × 900" },
-    anchor: { x: 300, y: 1200, viewportWidth: 1440 },
-    assignee: { id: "mem_3", name: "Alex Morgan", avatarColor: "#10B981" },
-    tags: ["Bug", "SEO", "Footer"],
-    devNotes: "Sửa href thành /privacy thay vì /privacy-terms.",
-    status: "new", priority: "low", category: "content", type: "Bug", subStatus: "General Feedback", author: "Sarah Chen", createdAt: "3d ago",
-    createdAtTimestamp: now - 86400000 * 3,
-    comments: [{ id: "c12", author: "Sarah Chen", authorRole: "guest", body: "Links to /privacy-terms which 404s.", createdAt: "3d ago" }]
-  },
-  {
-    id: "glo-8", projectId: "proj_demo", versionId: "v1", code: "#8", title: "Fix typography scale on tablet", pagePath: "/features",
-    description: "Cỡ chữ tiêu đề phụ trên iPad (820px) quá to khiến dòng chữ bị gãy thành 4 hàng.",
-    elementSelector: "h2.features-headline",
-    clientDeviceInfo: { browser: "Safari", os: "iPadOS 17", viewport: "820 × 1180" },
-    anchor: { x: 410, y: 280, viewportWidth: 820 },
-    assignee: { id: "mem_1", name: "Anh Tuấn", avatarColor: "#087BFF" },
-    tags: ["Typography", "Tablet"],
-    devNotes: "Chỉnh text-4xl md:text-3xl lg:text-5xl.",
-    status: "new", priority: "medium", category: "style", type: "Problem", subStatus: "Hero Section Fix", author: "Tuấn", createdAt: "4d ago",
-    createdAtTimestamp: now - 86400000 * 4,
-    comments: []
-  },
-  {
-    id: "glo-9", projectId: "proj_demo", versionId: "v1", code: "#9", title: "Add currency selector dropdown", pagePath: "/pricing",
-    description: "Thêm nút chuyển đổi tiền tệ giữa USD ($) và VND (đ) trên trang thanh toán bảng giá.",
-    elementSelector: ".pricing-header .currency-switch",
-    clientDeviceInfo: { browser: "Chrome 124.0", os: "macOS Sonoma", viewport: "1440 × 900" },
-    anchor: { x: 920, y: 140, viewportWidth: 1440 },
-    assignee: { id: "mem_2", name: "Sarah Chen", avatarColor: "#7C3AED" },
-    tags: ["Billing", "i18n", "Pricing"],
-    devNotes: "Đã làm currency context, tự động quy đổi tỷ giá.",
-    status: "in-progress", priority: "high", category: "layout", type: "Incident", subStatus: "Payment Currency Toggle", author: "Sarah Chen", createdAt: "4d ago",
-    createdAtTimestamp: now - 86400000 * 4,
-    comments: [{ id: "c13", author: "Sarah Chen", authorRole: "guest", body: "Need USD and EUR toggle.", createdAt: "4d ago" }]
-  },
-  {
-    id: "glo-10", projectId: "proj_demo", versionId: "v1", code: "#10", title: "Optimize hero LCP load time", pagePath: "/",
-    description: "Chỉ số LCP đang đạt 3.8s do ảnh bìa lớn chưa nén, cần tối ưu dưới 2.0s để đạt Core Web Vitals.",
-    elementSelector: "img.hero-cover-image",
-    clientDeviceInfo: { browser: "Lighthouse Audit", os: "Server", viewport: "1440 × 900" },
-    anchor: { x: 720, y: 250, viewportWidth: 1440 },
-    assignee: { id: "mem_1", name: "Anh Tuấn", avatarColor: "#087BFF" },
-    tags: ["Performance", "CoreWebVitals", "Speed"],
-    devNotes: "Preloaded hero font and compressed poster image.",
-    status: "in-progress", priority: "high", category: "style", type: "Incident", subStatus: "Hero Section Fix", author: "Tuấn", createdAt: "5d ago",
-    createdAtTimestamp: now - 86400000 * 5,
-    comments: [{ id: "c14", author: "Tuấn", authorRole: "owner", body: "Preloaded hero font and compressed poster image.", createdAt: "5d ago" }]
-  },
-  {
-    id: "glo-11", projectId: "proj_demo", versionId: "v1", code: "#11", title: "Contact form validation error state", pagePath: "/contact",
-    description: "Form liên hệ khi nhập sai định dạng email chưa hiện thông báo lỗi rõ ràng cho người dùng.",
-    elementSelector: "form.contact-form input[name='email']",
-    clientDeviceInfo: { browser: "Chrome 124.0", os: "Windows 11", viewport: "1440 × 900" },
-    anchor: { x: 450, y: 400, viewportWidth: 1440 },
-    assignee: { id: "mem_3", name: "Alex Morgan", avatarColor: "#10B981" },
-    tags: ["Forms", "Validation", "UX"],
-    devNotes: "Thêm border đỏ và helper text 'Vui lòng nhập đúng định dạng email'.",
-    status: "in-review", priority: "medium", category: "layout", type: "Question", subStatus: "Mobile Layout Collapse", author: "Alex Morgan", createdAt: "5d ago",
-    createdAtTimestamp: now - 86400000 * 5,
-    comments: [{ id: "c15", author: "Alex Morgan", authorRole: "guest", body: "Please check the red outline when email format is invalid.", createdAt: "5d ago" }]
-  },
-  {
-    id: "glo-12", projectId: "proj_demo", versionId: "v1", code: "#12", title: "Favicon and meta tags updated", pagePath: "/",
-    description: "Cập nhật favicon biểu tượng chính thức và thẻ OpenGraph khi chia sẻ link lên Facebook, Zalo.",
-    elementSelector: "head > link[rel='icon']",
-    clientDeviceInfo: { browser: "System", os: "All", viewport: "1440 × 900" },
-    anchor: { x: 50, y: 50, viewportWidth: 1440 },
-    assignee: { id: "mem_1", name: "Anh Tuấn", avatarColor: "#087BFF" },
-    tags: ["Metadata", "Social", "Favicon"],
-    devNotes: "OG tags and favicon SVG verified.",
-    status: "done", priority: "low", category: "text", type: "Bug", subStatus: "Asset Replacement", author: "Tuấn", createdAt: "6d ago",
-    createdAtTimestamp: now - 86400000 * 6,
-    comments: [{ id: "c16", author: "Tuấn", authorRole: "owner", body: "OG tags and favicon SVG verified.", createdAt: "6d ago" }]
-  },
-
-  // Healthi (5 issues: 2 New, 1 In Progress, 1 In Review, 1 Done)
-  { id: "h-1", projectId: "proj_healthi", versionId: "v1", code: "#1", title: "Nutrition label contrast too low", pagePath: "/product", status: "new", priority: "high", category: "style", type: "Incident", subStatus: "General Feedback", author: "Santi Carloza", createdAt: "10m ago", createdAtTimestamp: now - 600000, comments: [] },
-  { id: "h-2", projectId: "proj_healthi", versionId: "v1", code: "#2", title: "Check ingredients list spacing", pagePath: "/product", status: "new", priority: "high", category: "style", type: "Problem", subStatus: "General Feedback", author: "Oliver Grant", createdAt: "20m ago", createdAtTimestamp: now - 1200000, comments: [] },
-  { id: "h-3", projectId: "proj_healthi", versionId: "v1", code: "#3", title: "Add subscribe & save banner", pagePath: "/pricing", status: "in-progress", priority: "high", category: "layout", type: "Bug", subStatus: "Payment Currency Toggle", author: "Sarah Chen", createdAt: "1h ago", createdAtTimestamp: now - 3600000, comments: [] },
-  { id: "h-4", projectId: "proj_healthi", versionId: "v1", code: "#4", title: "Doctor endorsement quotes review", pagePath: "/about", status: "in-review", priority: "medium", category: "text", type: "Problem", subStatus: "Asset Replacement", author: "Kevin Vance", createdAt: "3h ago", createdAtTimestamp: now - 10800000, comments: [] },
-  { id: "h-5", projectId: "proj_healthi", versionId: "v1", code: "#5", title: "SSL certificate configured", pagePath: "/", status: "done", priority: "high", category: "content", type: "Bug", subStatus: "Hero Section Fix", author: "Tuấn Lê", createdAt: "1d ago", createdAtTimestamp: now - 86400000, comments: [] },
-
-  // TechStore (3 issues: 1 New, 1 In Progress, 0 In Review, 1 Done)
-  { id: "ts-1", projectId: "proj_techstore", versionId: "v1", code: "#1", title: "Headphones specs table formatting", pagePath: "/headphones-pro", status: "new", priority: "medium", category: "style", type: "Problem", subStatus: "General Feedback", author: "Felix Wilder", createdAt: "1d ago", createdAtTimestamp: now - 86400000, comments: [] },
-  { id: "ts-2", projectId: "proj_techstore", versionId: "v1", code: "#2", title: "Warranty FAQ accordion issue", pagePath: "/support", status: "in-progress", priority: "high", category: "layout", type: "Bug", subStatus: "Mobile Layout Collapse", author: "Emma Stone", createdAt: "1d ago", createdAtTimestamp: now - 86400000, comments: [] },
-  { id: "ts-3", projectId: "proj_techstore", versionId: "v1", code: "#3", title: "Return policy page updated", pagePath: "/returns", status: "done", priority: "low", category: "text", type: "Question", subStatus: "Asset Replacement", author: "Tuấn Lê", createdAt: "2d ago", createdAtTimestamp: now - 86400000 * 2, comments: [] },
-
-  // Furni (4 issues: 0 New, 1 In Progress, 2 In Review, 1 Done)
-  { id: "fn-1", projectId: "proj_furni", versionId: "v1", code: "#1", title: "Fabric swatch picker hover animation", pagePath: "/living-room", status: "in-progress", priority: "medium", category: "style", type: "Incident", subStatus: "General Feedback", author: "Alex Morgan", createdAt: "3d ago", createdAtTimestamp: now - 86400000 * 3, comments: [] },
-  { id: "fn-2", projectId: "proj_furni", versionId: "v1", code: "#2", title: "Room planner 3D iframe review", pagePath: "/planner", status: "in-review", priority: "high", category: "layout", type: "Problem", subStatus: "Hero Section Fix", author: "Felix Wilder", createdAt: "3d ago", createdAtTimestamp: now - 86400000 * 3, comments: [] },
-  { id: "fn-3", projectId: "proj_furni", versionId: "v1", code: "#3", title: "Delivery schedule calculator", pagePath: "/checkout", status: "in-review", priority: "high", category: "layout", type: "Bug", subStatus: "Payment Currency Toggle", author: "Sarah Chen", createdAt: "4d ago", createdAtTimestamp: now - 86400000 * 4, comments: [] },
-  { id: "fn-4", projectId: "proj_furni", code: "#4", versionId: "v1", title: "High-res catalog download link", pagePath: "/catalog", status: "done", priority: "low", category: "content", type: "Question", subStatus: "Asset Replacement", author: "Tuấn Lê", createdAt: "5d ago", createdAtTimestamp: now - 86400000 * 5, comments: [] },
-];
-
-export function projects(): Project[] {
-  try { const data = JSON.parse(localStorage.getItem(KEY) ?? "null"); return Array.isArray(data) && data.length > 0 ? data : seed; } catch { return seed; }
-}
-export function feedback(): Issue[] {
-  try { const data = JSON.parse(localStorage.getItem(FEEDBACK) ?? "null"); return Array.isArray(data) && data.length > 0 ? data : seedIssues; } catch { return seedIssues; }
-}
-function save(items: Project[]) { localStorage.setItem(KEY, JSON.stringify(items)); window.dispatchEvent(new Event(EVENT)); }
-export function updateProject(id: string, patch: Partial<Project>) {
-  save(projects().map(p => p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p));
-}
-export function toggleProjectPin(id: string) {
-  save(projects().map(p => p.id === id ? { ...p, pinned: !p.pinned } : p));
-}
-export function slugify(value: string) { return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "project"; }
-export function websiteUrl(value: string) {
-  const url = new URL(/^https?:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`);
-  const host = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" || url.username || url.password || url.port || !host.includes(".") || /[\s]/.test(value) || /(^|\.)(localhost|local|internal|test|invalid)$/.test(host) || /^[\d.]+$/.test(host) || host.includes(":")) throw new Error("Enter a public HTTPS website URL, without credentials or custom ports.");
-  url.hash = "";
-  return url.href;
-}
-export function createProject(input: { name: string; websiteUrl: string; slug?: string; isCustom: boolean }) {
-  const url = websiteUrl(input.websiteUrl);
-  const all = projects();
-  const base = slugify(input.slug || input.name);
-  let slug = base;
-  let n = 2;
-  while (all.some(p => p.slug === slug)) slug = `${base}-${n++}`;
-  const p: Project = { ...input, websiteUrl: url, id: `proj_${crypto.randomUUID()}`, slug, token: crypto.randomUUID().replace(/-/g, ""), status: input.isCustom ? "PROBING" : "READY", archived: false, createdAt: Date.now(), updatedAt: Date.now() };
-  save([...all, p]);
-  return p;
-}
-export function deleteProject(id: string) {
-  localStorage.setItem(FEEDBACK, JSON.stringify(feedback().filter(i => (i.projectId ?? "proj_demo") !== id)));
-  const annotations = JSON.parse(localStorage.getItem("proofly-annotations-v1") ?? "[]");
-  if (Array.isArray(annotations)) localStorage.setItem("proofly-annotations-v1", JSON.stringify(annotations.filter(a => typeof a.scope !== "string" || !a.scope.startsWith(`${id}:`))));
-  const headlines = JSON.parse(localStorage.getItem("proofly-headlines-v1") ?? "{}");
-  localStorage.setItem("proofly-headlines-v1", JSON.stringify(Object.fromEntries(Object.entries(headlines).filter(([key]) => !key.startsWith(`${id}:`)))));
-  const current = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null");
-  if (current?.id === id) localStorage.removeItem("proofly-current-project-v1");
-  save(projects().filter(p => p.id !== id));
-}
-export function setIssueStatus(id: string, status: IssueStatus) {
-  localStorage.setItem(FEEDBACK, JSON.stringify(feedback().map(i => i.id === id ? { ...i, status } : i)));
-  window.dispatchEvent(new Event(EVENT));
+  isPrivate?: boolean;
+  previousTokens?: string[];
+  ownerId?: string;
 }
 
-export function updateIssue(id: string, updates: Partial<Issue>) {
-  localStorage.setItem(FEEDBACK, JSON.stringify(feedback().map(i => i.id === id ? { ...i, ...updates, editedAt: "Just now" } : i)));
-  window.dispatchEvent(new Event(EVENT));
-}
-
-export function addIssueComment(
-  issueId: string,
-  comment: {
-    author: string;
-    authorRole: "owner" | "guest" | "approver";
-    body: string;
-    attachments?: CommentAttachment[];
-  }
-) {
-  const newComment = {
-    id: `c_${Date.now()}`,
-    author: comment.author,
-    authorRole: comment.authorRole,
-    body: comment.body,
-    attachments: comment.attachments || [],
-    createdAt: "Just now",
-  };
-  localStorage.setItem(FEEDBACK, JSON.stringify(feedback().map(i => {
-    if (i.id !== issueId) return i;
-    return {
-      ...i,
-      comments: [...(i.comments || []), newComment],
-      editedAt: "Just now",
-    };
-  })));
-  window.dispatchEvent(new Event(EVENT));
-  return newComment;
-}
-
-export function deleteIssue(id: string) {
-  localStorage.setItem(FEEDBACK, JSON.stringify(feedback().filter(i => i.id !== id)));
-  window.dispatchEvent(new Event(EVENT));
-}
 export interface ProjectMember {
   id: string;
   projectId: string;
@@ -420,55 +39,665 @@ export interface ProjectMember {
   joinedAt: string;
 }
 
+const KEY = "proofly-projects-v2";
+const FEEDBACK = "proofly-feedback-v2";
 const MEMBERS_KEY = "proofly-members-v2";
+const EVENT = "proofly-workspace-change";
 
-const seedMembers: ProjectMember[] = [
-  {
-    id: "mem_1",
-    projectId: "proj_demo",
-    name: "Anh Tuấn",
-    email: "tuan@proofly.dev",
-    role: "owner",
-    status: "active",
-    avatarColor: "#087BFF",
-    joinedAt: "1 month ago",
-  },
-  {
-    id: "mem_2",
-    projectId: "proj_demo",
-    name: "Sarah Chen",
-    email: "sarah.chen@glo-demo.com",
-    role: "reviewer",
-    status: "active",
-    avatarColor: "#7C3AED",
-    joinedAt: "2 weeks ago",
-  },
-  {
-    id: "mem_3",
-    projectId: "proj_demo",
-    name: "Alex Morgan",
-    email: "alex@designstudio.io",
-    role: "reviewer",
-    status: "active",
-    avatarColor: "#10B981",
-    joinedAt: "5 days ago",
-  },
-  {
-    id: "mem_4",
-    projectId: "proj_demo",
-    name: "Kevin Vance",
-    email: "kevin.vance@client.com",
-    role: "client",
-    status: "invited",
-    avatarColor: "#F59E0B",
-    joinedAt: "Just now",
-  },
-];
+// List of legacy demo IDs to automatically clean up from local caches
+const LEGACY_SEED_IDS = new Set([
+  "proj_demo",
+  "proj_healthi",
+  "proj_techstore",
+  "proj_furni",
+  "proj_novu",
+  "proj_ecofood",
+  "proj_apex",
+  "proj_zenith",
+]);
+
+const seed: Project[] = [];
+const seedIssues: Issue[] = [];
+const seedMembers: ProjectMember[] = [];
+
+// Automatic cleanup of legacy demo caches on browser load
+if (typeof window !== "undefined") {
+  try {
+    const pRaw = localStorage.getItem(KEY);
+    if (pRaw) {
+      const parsed = JSON.parse(pRaw);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter((p: Project) => p && !LEGACY_SEED_IDS.has(p.id));
+        if (cleaned.length !== parsed.length) {
+          localStorage.setItem(KEY, JSON.stringify(cleaned));
+        }
+      }
+    }
+    const fRaw = localStorage.getItem(FEEDBACK);
+    if (fRaw) {
+      const parsed = JSON.parse(fRaw);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter((i: Issue) => i && (!i.projectId || !LEGACY_SEED_IDS.has(i.projectId)));
+        if (cleaned.length !== parsed.length) {
+          localStorage.setItem(FEEDBACK, JSON.stringify(cleaned));
+        }
+      }
+    }
+    const cur = localStorage.getItem("proofly-current-project-v1");
+    if (cur && cur.includes("proj_demo")) {
+      localStorage.removeItem("proofly-current-project-v1");
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+}
+
+export function parseCheckEnvelope(raw: string | null | undefined): {
+  checkMessage?: string;
+  isPrivate?: boolean;
+  previousTokens?: string[];
+} {
+  if (!raw) return {};
+  try {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("{")) {
+      const obj = JSON.parse(trimmed);
+      if (typeof obj === "object" && obj !== null) {
+        return {
+          checkMessage: obj.msg ?? undefined,
+          isPrivate: Boolean(obj.isPrivate),
+          previousTokens: Array.isArray(obj.previousTokens) ? obj.previousTokens : [],
+        };
+      }
+    }
+  } catch {
+    // not JSON
+  }
+  return { checkMessage: raw };
+}
+
+export function buildCheckEnvelope(p: {
+  checkMessage?: string;
+  isPrivate?: boolean;
+  previousTokens?: string[];
+}): string | null {
+  const isPrivate = p.isPrivate;
+  const previousTokens = p.previousTokens;
+  const msg = p.checkMessage;
+  if (isPrivate !== undefined || (previousTokens && previousTokens.length > 0)) {
+    return JSON.stringify({
+      msg: msg || null,
+      isPrivate: Boolean(isPrivate),
+      previousTokens: previousTokens || [],
+    });
+  }
+  return msg || null;
+}
+
+export function mapDbProject(db: any): Project {
+  const env = parseCheckEnvelope(db.check_message);
+  return {
+    id: db.id,
+    name: db.name,
+    slug: db.slug,
+    websiteUrl: db.website_url,
+    isCustom: db.is_custom ?? true,
+    status: (db.status as LiveState) || "READY",
+    token: db.token,
+    archived: db.archived ?? false,
+    pinned: db.pinned ?? false,
+    checkMessage: env.checkMessage ?? db.check_message,
+    isPrivate: env.isPrivate ?? false,
+    previousTokens: env.previousTokens ?? [],
+    ownerId: db.owner_id || undefined,
+    checkedAt: db.checked_at ? new Date(db.checked_at).getTime() : undefined,
+    previewImageUrl: db.preview_image_url,
+    createdAt: db.created_at ? new Date(db.created_at).getTime() : Date.now(),
+    updatedAt: db.updated_at ? new Date(db.updated_at).getTime() : Date.now(),
+  };
+}
+
+export function mapDbIssue(row: any): Issue {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    versionId: row.version_id || "v1",
+    code: row.code || "#1",
+    title: row.title,
+    description: row.description,
+    pagePath: row.page_path || "/",
+    status: (row.status as IssueStatus) || "new",
+    priority: row.priority || "medium",
+    category: row.category || "content",
+    type: row.type || "Bug",
+    author: row.author || "Reviewer",
+    createdAt: "Just now",
+    createdAtTimestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+    anchor: row.anchor_data || undefined,
+    area: row.area_data || undefined,
+    clientDeviceInfo: row.client_device_info || undefined,
+    anchorLabel: row.area_data ? "Area" : "Pin",
+    comments: Array.isArray(row.comments)
+      ? row.comments.map((c: any) => ({
+          id: c.id,
+          author: c.author,
+          authorRole: c.author_role || "guest",
+          body: c.body,
+          attachments: c.attachments || [],
+          createdAt: "Just now",
+        }))
+      : [],
+  };
+}
+
+export function projects(): Project[] {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return seed;
+    const data = JSON.parse(raw);
+    if (Array.isArray(data)) {
+      return data.filter((p) => p && !LEGACY_SEED_IDS.has(p.id));
+    }
+    return seed;
+  } catch {
+    return seed;
+  }
+}
+
+export function feedback(): Issue[] {
+  try {
+    const raw = localStorage.getItem(FEEDBACK);
+    if (!raw) return seedIssues;
+    const data = JSON.parse(raw);
+    if (Array.isArray(data)) {
+      return data.filter((i) => i && (!i.projectId || !LEGACY_SEED_IDS.has(i.projectId)));
+    }
+    return seedIssues;
+  } catch {
+    return seedIssues;
+  }
+}
+
+export function issues(): Issue[] {
+  return feedback();
+}
+
+function save(items: Project[]) {
+  localStorage.setItem(KEY, JSON.stringify(items));
+  window.dispatchEvent(new Event(EVENT));
+}
+
+export function updateProject(id: string, patch: Partial<Project>) {
+  save(projects().map((p) => (p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p)));
+  void syncProjectPatchToSupabase(id, patch);
+}
+
+/** Link and privacy changes are only confirmed after the server persists them. */
+export async function updateProjectAccess(id: string, patch: Pick<Partial<Project>, "token" | "previousTokens" | "isPrivate">) {
+  const current = projects().find((p) => p.id === id);
+  if (!current) throw new Error("Project not found");
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  try {
+    const { data, error } = await supabase.from("projects").update({
+      ...(patch.token !== undefined ? { token: patch.token } : {}),
+      check_message: buildCheckEnvelope({ ...current, ...patch }),
+      updated_at: new Date().toISOString(),
+    }).eq("id", id).select("*").abortSignal(controller.signal).single();
+    if (error || !data) throw error || new Error("Project could not be updated");
+    save(projects().map((p) => p.id === id ? mapDbProject(data) : p));
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function toggleProjectPin(id: string) {
+  const current = projects().find((p) => p.id === id);
+  const nextPinned = !current?.pinned;
+  save(projects().map((p) => (p.id === id ? { ...p, pinned: nextPinned } : p)));
+  void syncProjectPatchToSupabase(id, { pinned: nextPinned });
+}
+
+export function slugify(value: string) {
+  return (
+    value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 60) || "project"
+  );
+}
+
+export function websiteUrl(value: string) {
+  const url = new URL(/^https?:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`);
+  const host = url.hostname.toLowerCase();
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !host.includes(".") ||
+    /[\s]/.test(value) ||
+    /(^|\.)(localhost|local|internal|test|invalid)$/.test(host) ||
+    /^[\d.]+$/.test(host) ||
+    host.includes(":")
+  ) {
+    throw new Error("Enter a public HTTPS website URL, without credentials or custom ports.");
+  }
+  url.hash = "";
+  return url.href;
+}
+
+export async function syncProjectToSupabase(p: Project) {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    let workspaceId: string | null = null;
+    if (user) {
+      const { data: member } = await supabase
+        .from("workspace_members")
+        .select("workspace_id")
+        .eq("user_id", user.id)
+        .limit(1)
+        .maybeSingle();
+      if (member) {
+        workspaceId = member.workspace_id;
+      } else {
+        const { data: ws } = await supabase
+          .from("workspaces")
+          .select("id")
+          .eq("owner_id", user.id)
+          .limit(1)
+          .maybeSingle();
+        if (ws) workspaceId = ws.id;
+      }
+    }
+    if (!workspaceId) {
+      const { data: anyWs } = await supabase.from("workspaces").select("id").limit(1).maybeSingle();
+      if (anyWs) workspaceId = anyWs.id;
+    }
+
+    if (workspaceId) {
+      const envelope = buildCheckEnvelope({
+        checkMessage: p.checkMessage,
+        isPrivate: p.isPrivate,
+        previousTokens: p.previousTokens,
+      });
+
+      const { error: pErr } = await supabase.from("projects").upsert({
+        id: p.id,
+        workspace_id: workspaceId,
+        owner_id: user?.id || null,
+        name: p.name,
+        slug: p.slug,
+        website_url: p.websiteUrl,
+        is_custom: p.isCustom,
+        status: p.status,
+        token: p.token,
+        preview_image_url: p.previewImageUrl || null,
+        pinned: p.pinned || false,
+        archived: p.archived || false,
+        check_message: envelope,
+      });
+
+      if (!pErr) {
+        await supabase.from("review_versions").upsert(
+          {
+            project_id: p.id,
+            ordinal: 1,
+            title: "Version 1",
+            state: "in-review",
+            is_current: true,
+            created_by: user?.id || null,
+          },
+          { onConflict: "project_id, ordinal" }
+        );
+
+        await supabase.from("project_pages").upsert(
+          {
+            project_id: p.id,
+            pathname: "/",
+            title: "Homepage",
+          },
+          { onConflict: "project_id, pathname" }
+        );
+
+        if (user) {
+          await supabase.from("project_members").upsert(
+            {
+              project_id: p.id,
+              user_id: user.id,
+              email: user.email || "",
+              name: user.user_metadata?.name || user.email?.split("@")[0] || "Owner",
+              role: "owner",
+              status: "active",
+            },
+            { onConflict: "project_id, email" }
+          );
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Could not sync project to Supabase:", err);
+  }
+}
+
+export async function syncProjectPatchToSupabase(id: string, patch: Partial<Project>) {
+  try {
+    const current = projects().find((p) => p.id === id);
+    const updateObj: Record<string, any> = {};
+    if (patch.name !== undefined) updateObj.name = patch.name;
+    if (patch.status !== undefined) updateObj.status = patch.status;
+    if (patch.websiteUrl !== undefined) updateObj.website_url = patch.websiteUrl;
+    if (patch.pinned !== undefined) updateObj.pinned = patch.pinned;
+    if (patch.archived !== undefined) updateObj.archived = patch.archived;
+    if (patch.checkedAt !== undefined) updateObj.checked_at = new Date(patch.checkedAt).toISOString();
+    if (patch.token !== undefined) updateObj.token = patch.token;
+    if (patch.previewImageUrl !== undefined) updateObj.preview_image_url = patch.previewImageUrl;
+
+    if (
+      patch.checkMessage !== undefined ||
+      patch.isPrivate !== undefined ||
+      patch.previousTokens !== undefined
+    ) {
+      updateObj.check_message = buildCheckEnvelope({
+        checkMessage: patch.checkMessage !== undefined ? patch.checkMessage : current?.checkMessage,
+        isPrivate: patch.isPrivate !== undefined ? patch.isPrivate : current?.isPrivate,
+        previousTokens: patch.previousTokens !== undefined ? patch.previousTokens : current?.previousTokens,
+      });
+    }
+    updateObj.updated_at = new Date().toISOString();
+
+    if (Object.keys(updateObj).length > 1) {
+      await supabase.from("projects").update(updateObj).eq("id", id);
+    }
+  } catch (err) {
+    console.warn("Could not patch project in Supabase:", err);
+  }
+}
+
+export function createProject(input: {
+  name: string;
+  websiteUrl: string;
+  slug?: string;
+  isCustom: boolean;
+}) {
+  const url = websiteUrl(input.websiteUrl);
+  const all = projects();
+  const base = slugify(input.slug || input.name);
+  let slug = base;
+  let n = 2;
+  while (all.some((p) => p.slug === slug)) slug = `${base}-${n++}`;
+  
+  // Use standard UUID format so Supabase accepts it cleanly
+  const id = crypto.randomUUID();
+  const token = crypto.randomUUID().replace(/-/g, "");
+
+  const p: Project = {
+    ...input,
+    websiteUrl: url,
+    id,
+    slug,
+    token,
+    status: "PROBING",
+    archived: false,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  save([...all, p]);
+  void syncProjectToSupabase(p);
+  return p;
+}
+
+export async function fetchProjectsFromSupabase(): Promise<Project[]> {
+  try {
+    const { data, error } = await supabase
+      .from("projects")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error || !data || data.length === 0) return projects();
+    const mapped = data.map(mapDbProject);
+    const local = projects();
+    const map = new Map<string, Project>();
+    for (const p of local) map.set(p.id, p);
+    for (const p of mapped) map.set(p.id, p);
+    const merged = Array.from(map.values());
+    localStorage.setItem(KEY, JSON.stringify(merged));
+    window.dispatchEvent(new Event(EVENT));
+    return merged;
+  } catch {
+    return projects();
+  }
+}
+
+export async function fetchProjectById(id: string): Promise<Project | null> {
+  const cleanId = id.trim();
+  const local = projects().find(
+    (p) => p.id === cleanId || p.token?.toLowerCase() === cleanId.toLowerCase()
+  );
+  if (local) return local;
+
+  try {
+    let { data, error } = await supabase
+      .from("projects")
+      .select("*")
+      .eq("id", cleanId)
+      .maybeSingle();
+
+    if (!data) {
+      const tokenRes = await supabase
+        .from("projects")
+        .select("*")
+        .eq("token", cleanId)
+        .maybeSingle();
+      data = tokenRes.data;
+    }
+
+    if (error || !data) return null;
+    const p = mapDbProject(data);
+    const all = projects();
+    if (!all.some((x) => x.id === p.id)) {
+      save([...all, p]);
+    } else {
+      save(all.map((x) => (x.id === p.id ? p : x)));
+    }
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+export function deleteProject(id: string) {
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().filter((i) => (i.projectId ?? "") !== id))
+  );
+  const annotations = JSON.parse(localStorage.getItem("proofly-annotations-v1") ?? "[]");
+  if (Array.isArray(annotations)) {
+    localStorage.setItem(
+      "proofly-annotations-v1",
+      JSON.stringify(annotations.filter((a) => typeof a.scope !== "string" || !a.scope.startsWith(`${id}:`)))
+    );
+  }
+  const headlines = JSON.parse(localStorage.getItem("proofly-headlines-v1") ?? "{}");
+  localStorage.setItem(
+    "proofly-headlines-v1",
+    JSON.stringify(Object.fromEntries(Object.entries(headlines).filter(([key]) => !key.startsWith(`${id}:`))))
+  );
+  const current = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null");
+  if (current?.id === id) localStorage.removeItem("proofly-current-project-v1");
+  save(projects().filter((p) => p.id !== id));
+  void supabase.from("projects").delete().eq("id", id);
+}
+
+export async function fetchIssuesForProject(projectId: string): Promise<Issue[]> {
+  try {
+    const { data, error } = await supabase
+      .from("issues")
+      .select("*, comments(*)")
+      .eq("project_id", projectId)
+      .order("created_at", { ascending: true });
+
+    if (error || !data) return projectIssues(feedback(), projectId);
+    const mapped = data.map(mapDbIssue);
+    const all = feedback();
+    const other = all.filter((i) => i.projectId !== projectId);
+    const updated = [...other, ...mapped];
+    localStorage.setItem(FEEDBACK, JSON.stringify(updated));
+    window.dispatchEvent(new Event(EVENT));
+    return mapped;
+  } catch {
+    return projectIssues(feedback(), projectId);
+  }
+}
+
+export async function syncIssueToSupabase(issue: Issue) {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    await supabase.from("issues").upsert({
+      id: issue.id,
+      project_id: issue.projectId,
+      version_id: issue.versionId && /^[0-9a-f-]{36}$/i.test(issue.versionId) ? issue.versionId : null,
+      code: issue.code,
+      title: issue.title,
+      description: issue.description || null,
+      page_path: issue.pagePath || "/",
+      status: issue.status,
+      priority: issue.priority,
+      category: issue.category,
+      type: issue.type || "Bug",
+      author: issue.author,
+      author_id: user?.id || null,
+      anchor_data: issue.anchor || null,
+      area_data: issue.area || null,
+      client_device_info: issue.clientDeviceInfo || null,
+    });
+    if (issue.comments && issue.comments.length > 0) {
+      for (const comment of issue.comments) {
+        await syncCommentToSupabase(issue.id, comment);
+      }
+    }
+  } catch (err) {
+    console.warn("Could not sync issue to Supabase:", err);
+  }
+}
+
+export async function syncIssueStatusToSupabase(id: string, status: IssueStatus) {
+  try {
+    await supabase.from("issues").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
+  } catch (err) {
+    console.warn("Could not update issue status in Supabase:", err);
+  }
+}
+
+export async function deleteIssueFromSupabase(id: string) {
+  try {
+    await supabase.from("issues").delete().eq("id", id);
+  } catch (err) {
+    console.warn("Could not delete issue from Supabase:", err);
+  }
+}
+
+export async function syncCommentToSupabase(issueId: string, comment: any) {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const user = sessionData?.session?.user;
+    await supabase.from("comments").insert({
+      id: comment.id && /^[0-9a-f-]{36}$/i.test(comment.id) ? comment.id : crypto.randomUUID(),
+      issue_id: issueId,
+      author: comment.author,
+      author_role: comment.authorRole || "guest",
+      author_id: user?.id || null,
+      body: comment.body,
+      attachments: comment.attachments || [],
+    });
+  } catch (err) {
+    console.warn("Could not sync comment to Supabase:", err);
+  }
+}
+
+export function setIssueStatus(id: string, status: IssueStatus) {
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().map((i) => (i.id === id ? { ...i, status } : i)))
+  );
+  window.dispatchEvent(new Event(EVENT));
+  void syncIssueStatusToSupabase(id, status);
+}
+
+export function updateIssue(id: string, updates: Partial<Issue>) {
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().map((i) => (i.id === id ? { ...i, ...updates, editedAt: "Just now" } : i)))
+  );
+  window.dispatchEvent(new Event(EVENT));
+  const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (updates.title !== undefined) patch.title = updates.title;
+  if (updates.description !== undefined) patch.description = updates.description;
+  if (updates.status !== undefined) patch.status = updates.status;
+  if (updates.priority !== undefined) patch.priority = updates.priority;
+  if (updates.category !== undefined) patch.category = updates.category;
+  if (updates.anchor !== undefined) patch.anchor_data = updates.anchor;
+  if (updates.area !== undefined) patch.area_data = updates.area;
+  void supabase.from("issues").update(patch).eq("id", id);
+}
+
+export function addIssueComment(
+  issueId: string,
+  comment: {
+    author: string;
+    authorRole: "owner" | "guest" | "approver";
+    body: string;
+    attachments?: CommentAttachment[];
+  }
+) {
+  const commentId = crypto.randomUUID();
+  const newComment = {
+    id: commentId,
+    author: comment.author,
+    authorRole: comment.authorRole,
+    body: comment.body,
+    attachments: comment.attachments || [],
+    createdAt: "Just now",
+  };
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(
+      feedback().map((i) => {
+        if (i.id !== issueId) return i;
+        return {
+          ...i,
+          comments: [...(i.comments || []), newComment],
+          editedAt: "Just now",
+        };
+      })
+    )
+  );
+  window.dispatchEvent(new Event(EVENT));
+  void syncCommentToSupabase(issueId, newComment);
+  return newComment;
+}
+
+export function deleteIssue(id: string) {
+  localStorage.setItem(FEEDBACK, JSON.stringify(feedback().filter((i) => i.id !== id)));
+  window.dispatchEvent(new Event(EVENT));
+  void deleteIssueFromSupabase(id);
+}
 
 export function members(): ProjectMember[] {
   try {
-    const data = JSON.parse(localStorage.getItem(MEMBERS_KEY) ?? "null");
-    return Array.isArray(data) && data.length > 0 ? data : seedMembers;
+    const raw = localStorage.getItem(MEMBERS_KEY);
+    if (!raw) return seedMembers;
+    const data = JSON.parse(raw);
+    if (Array.isArray(data)) {
+      return data.filter((m) => m && (!m.projectId || !LEGACY_SEED_IDS.has(m.projectId)));
+    }
+    return seedMembers;
   } catch {
     return seedMembers;
   }
@@ -483,6 +712,23 @@ export function projectMembers(projectId: string): ProjectMember[] {
   return members().filter((m) => m.projectId === projectId);
 }
 
+export async function syncMemberToSupabase(member: ProjectMember) {
+  try {
+    await supabase.from("project_members").upsert(
+      {
+        project_id: member.projectId,
+        email: member.email.toLowerCase(),
+        name: member.name,
+        role: member.role,
+        status: member.status,
+      },
+      { onConflict: "project_id, email" }
+    );
+  } catch (err) {
+    console.warn("Could not sync member to Supabase:", err);
+  }
+}
+
 export function addProjectMember(member: Omit<ProjectMember, "id" | "joinedAt">) {
   const all = members();
   const newMember: ProjectMember = {
@@ -491,17 +737,40 @@ export function addProjectMember(member: Omit<ProjectMember, "id" | "joinedAt">)
     joinedAt: "Just now",
   };
   saveMembers([...all, newMember]);
+  void syncMemberToSupabase(newMember);
   return newMember;
 }
 
 export function removeProjectMember(memberId: string) {
+  const target = members().find((m) => m.id === memberId);
   saveMembers(members().filter((m) => m.id !== memberId));
+  if (target) {
+    void (async () => {
+      try {
+        await supabase
+          .from("project_members")
+          .delete()
+          .eq("project_id", target.projectId)
+          .eq("email", target.email.toLowerCase());
+      } catch {}
+    })();
+  }
 }
 
 export function updateProjectMemberRole(memberId: string, role: ProjectMember["role"]) {
-  saveMembers(
-    members().map((m) => (m.id === memberId ? { ...m, role } : m))
-  );
+  const target = members().find((m) => m.id === memberId);
+  saveMembers(members().map((m) => (m.id === memberId ? { ...m, role } : m)));
+  if (target) {
+    void (async () => {
+      try {
+        await supabase
+          .from("project_members")
+          .update({ role, updated_at: new Date().toISOString() })
+          .eq("project_id", target.projectId)
+          .eq("email", target.email.toLowerCase());
+      } catch {}
+    })();
+  }
 }
 
 export function useWorkspace() {
@@ -510,7 +779,11 @@ export function useWorkspace() {
     issues: feedback(),
     members: members(),
   }));
+
   useEffect(() => {
+    // Initial fetch from Supabase to sync real projects
+    void fetchProjectsFromSupabase();
+
     const refresh = () =>
       setValue({
         projects: projects(),
@@ -524,13 +797,25 @@ export function useWorkspace() {
       window.removeEventListener("storage", refresh);
     };
   }, []);
+
   return value;
 }
-export const projectIssues = (items: Issue[], id: string) => items.filter(i => (i.projectId ?? "proj_demo") === id);
-export const shareUrl = (p: Project) => p.token ? `${window.location.origin}/r/${p.token}` : "";
-export const dateLabel = (value: number) => new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(value);
+
+export const projectIssues = (items: Issue[], id: string) =>
+  items.filter((i) => (i.projectId ?? "") === id);
+
+export const shareUrl = (p: Project) => (p.token ? `${window.location.origin}/r/${p.token}` : "");
+
+export const dateLabel = (value: number) =>
+  new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(value);
 
 const running = new Set<string>();
+
 async function probe(p: Project) {
   const key = `${p.id}:${p.websiteUrl}`;
   if (running.has(key)) return;
@@ -539,22 +824,61 @@ async function probe(p: Project) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 35000);
   const complete = (status: LiveState, checkMessage: string) => {
-    if (projects().some(x => x.id === p.id && x.websiteUrl === p.websiteUrl && x.status === "PROBING")) updateProject(p.id, { status, checkMessage, checkedAt: Date.now() });
+    if (projects().some((x) => x.id === p.id && x.websiteUrl === p.websiteUrl && x.status === "PROBING")) {
+      updateProject(p.id, { status, checkMessage, checkedAt: Date.now() });
+    }
   };
   try {
-    if (!p.isCustom) { complete("READY", "Sample website is ready for review."); return; }
-    const created = await readPreviewResponse(await fetch(PREVIEW_API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ projectId: p.id, websiteUrl: p.websiteUrl, appOrigin: location.origin, ancestorOrigins: previewAncestors() }), signal: controller.signal }));
+    const created = await readPreviewResponse(
+      await fetch(PREVIEW_API, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          projectId: p.id,
+          websiteUrl: p.websiteUrl,
+          appOrigin: location.origin,
+          ancestorOrigins: previewAncestors(),
+        }),
+        signal: controller.signal,
+      })
+    );
     if (!/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Invalid response from the preview gateway.");
     session = created.id;
     while (!controller.signal.aborted) {
-      const data = await readPreviewResponse(await fetch(`${PREVIEW_API}/${session}`, { signal: controller.signal, cache: "no-store" }));
-      if (data.status === "PREVIEW_AVAILABLE") { complete("READY", "Your website supports live review."); return; }
-      if (data.status !== "PROBING") { complete(/UNSUPPORTED|BLOCKED/.test(data.status) ? "UNSUPPORTED" : "TEMPORARY_ERROR", data.error?.message || "This website could not be checked. Please retry."); return; }
-      await new Promise(resolve => window.setTimeout(resolve, 1000));
+      const data = await readPreviewResponse(
+        await fetch(`${PREVIEW_API}/${session}`, { signal: controller.signal, cache: "no-store" })
+      );
+      if (data.status === "PREVIEW_AVAILABLE") {
+        complete("READY", "Your website supports live review.");
+        return;
+      }
+      if (data.status !== "PROBING") {
+        complete(
+          /UNSUPPORTED|BLOCKED/.test(data.status) ? "UNSUPPORTED" : "TEMPORARY_ERROR",
+          data.error?.message || "This website could not be checked. Please retry."
+        );
+        return;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1000));
     }
-  } catch (error) { complete("TEMPORARY_ERROR", controller.signal.aborted ? "The check timed out. Please retry." : error instanceof Error ? error.message : "Could not connect to the preview gateway."); }
-  finally { clearTimeout(timeout); running.delete(key); if (session) void fetch(`${PREVIEW_API}/${session}`, { method: "DELETE" }).catch(() => {}); }
+  } catch (error) {
+    complete(
+      "TEMPORARY_ERROR",
+      controller.signal.aborted
+        ? "The check timed out. Please retry."
+        : error instanceof Error
+        ? error.message
+        : "Could not connect to the preview gateway."
+    );
+  } finally {
+    clearTimeout(timeout);
+    running.delete(key);
+    if (session) void fetch(`${PREVIEW_API}/${session}`, { method: "DELETE" }).catch(() => {});
+  }
 }
+
 export function useProjectProbes(items: Project[]) {
-  useEffect(() => { items.filter(p => p.status === "PROBING" && !p.archived).forEach(p => void probe(p)); }, [items]);
+  useEffect(() => {
+    items.filter((p) => p.status === "PROBING" && !p.archived).forEach((p) => void probe(p));
+  }, [items]);
 }

@@ -63,6 +63,9 @@ export interface CommentAttachment {
   id: string;
   name: string;
   url: string;
+  size?: number;
+  mimeType?: string;
+  createdAt?: string;
 }
 
 export interface Comment {

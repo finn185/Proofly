@@ -40,14 +40,17 @@ import {
   Mail,
   Edit3,
   Eye,
+  Upload,
+  Image,
 } from "lucide-react";
-import ReviewPage from "@/pages/ReviewPage";
+import { uploadImage } from "@/lib/upload";
 import {
   dateLabel,
   deleteProject,
   projectIssues,
   shareUrl,
   updateProject,
+  updateProjectAccess,
   toggleProjectPin,
   useProjectProbes,
   useWorkspace,
@@ -177,6 +180,7 @@ function ReviewLink({
   onError: (message: string) => void;
 }) {
   const [action, setAction] = useState<"rotate" | "revoke" | null>(null);
+  const [updatingAccess, setUpdatingAccess] = useState(false);
 
   return (
     <section className="ws-card-clean ws-review-link-card">
@@ -186,12 +190,17 @@ function ReviewLink({
         </span>
         <div>
           <h3>Review Link</h3>
-          <p>Anyone with this link can leave feedback.</p>
+          <p>
+            {project.isPrivate
+              ? "Private review link restricted to invited team members."
+              : "Anyone with this link can leave visual feedback."}
+          </p>
         </div>
         <button
           className="ws-link-access"
           role="switch"
           aria-checked={!!project.token}
+          disabled={updatingAccess}
           onClick={() => setAction(project.token ? "revoke" : "rotate")}
         >
           <Globe size={20} />
@@ -199,13 +208,83 @@ function ReviewLink({
             Link access
             <small>
               {project.token
-                ? "Anyone with the link can comment"
+                ? project.isPrivate
+                  ? "Private (Team only)"
+                  : "Public (Anyone can comment)"
                 : "Review link disabled"}
             </small>
           </span>
           <i className={project.token ? "is-on" : ""} />
         </button>
       </div>
+
+      {/* Privacy Mode Selector */}
+      <div
+        style={{
+          marginTop: 14,
+          marginBottom: 14,
+          padding: "12px 14px",
+          background: project.isPrivate ? "#F8FAFC" : "#F0FDF4",
+          border: `1px solid ${project.isPrivate ? "#E2E8F0" : "#BBF7D0"}`,
+          borderRadius: 10,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {project.isPrivate ? (
+            <Shield size={18} style={{ color: "#64748B", flexShrink: 0 }} />
+          ) : (
+            <Globe size={18} style={{ color: "#16A34A", flexShrink: 0 }} />
+          )}
+          <div>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: project.isPrivate ? "#1E293B" : "#15803D",
+              }}
+            >
+              {project.isPrivate
+                ? "Private Project (Team & Invited Only)"
+                : "Public Link (Anyone with link)"}
+            </div>
+            <div style={{ fontSize: 12, color: "#64748B" }}>
+              {project.isPrivate
+                ? "Restricted to members invited to this project or workspace."
+                : "Anyone who has the review link can view and drop comments without logging in."}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="ws-sub-btn"
+          style={{
+            fontSize: 12,
+            padding: "5px 12px",
+            whiteSpace: "nowrap",
+            borderColor: project.isPrivate ? "#CBD5E1" : "#86EFAC",
+            backgroundColor: "#FFFFFF",
+          }}
+          disabled={updatingAccess}
+          onClick={async () => {
+            setUpdatingAccess(true);
+            try {
+              await updateProjectAccess(project.id, { isPrivate: !project.isPrivate });
+            } catch {
+              onError("Could not update privacy setting.");
+            } finally {
+              setUpdatingAccess(false);
+            }
+          }}
+        >
+          {project.isPrivate ? "Switch to Public" : "Make Private"}
+        </button>
+      </div>
+
       <CopyLink project={project} />
       {project.token && (
         <div className="ws-share-shortcuts">
@@ -243,7 +322,7 @@ function ReviewLink({
           title={
             action === "rotate" ? "Rotate review link?" : "Revoke review link?"
           }
-          close={() => setAction(null)}
+          close={() => { if (!updatingAccess) setAction(null); }}
         >
           <p>
             {action === "rotate"
@@ -251,26 +330,36 @@ function ReviewLink({
               : "Reviewers will no longer be able to open this website feedback portal."}
           </p>
           <div className="ws-dialog-footer">
-            <button className="ws-sub-btn" onClick={() => setAction(null)}>
+            <button className="ws-sub-btn" disabled={updatingAccess} onClick={() => setAction(null)}>
               Cancel
             </button>
             <button
               className={`ws-btn-primary ${action === "revoke" ? "is-danger" : ""}`}
-              onClick={() => {
+              disabled={updatingAccess}
+              onClick={async () => {
+                setUpdatingAccess(true);
                 try {
-                  updateProject(project.id, {
+                  const oldTokens = project.previousTokens || [];
+                  const nextPrevious =
+                    project.token && !oldTokens.includes(project.token)
+                      ? [...oldTokens, project.token]
+                      : oldTokens;
+                  await updateProjectAccess(project.id, {
                     token:
                       action === "revoke"
                         ? null
                         : crypto.randomUUID().replace(/-/g, ""),
+                    previousTokens: nextPrevious,
                   });
                   setAction(null);
                 } catch {
                   onError("Could not update review link.");
+                } finally {
+                  setUpdatingAccess(false);
                 }
               }}
             >
-              Confirm {action}
+              {updatingAccess ? "Saving…" : `Confirm ${action}`}
             </button>
           </div>
         </Dialog>
@@ -1564,10 +1653,30 @@ function SettingsForm({
 }) {
   const [name, setName] = useState(project.name);
   const [url, setUrl] = useState(project.websiteUrl);
+  const [previewImageUrl, setPreviewImageUrl] = useState(project.previewImageUrl || "");
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const coverInputRef = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [deleteName, setDeleteName] = useState("");
   const navigate = useNavigate();
+
+  async function handleCoverUpload(file: File) {
+    if (uploadingCover) return;
+    setUploadingCover(true);
+    onError("");
+    try {
+      const res = await uploadImage(file);
+      setPreviewImageUrl(res.url);
+      updateProject(project.id, { previewImageUrl: res.url });
+      setSaved("Cover image updated successfully.");
+      setTimeout(() => setSaved(""), 3000);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not upload cover image.");
+    } finally {
+      setUploadingCover(false);
+    }
+  }
 
   return (
     <div className="ws-settings-clean-grid">
@@ -1583,6 +1692,7 @@ function SettingsForm({
             updateProject(project.id, {
               name: name.trim(),
               websiteUrl: next,
+              previewImageUrl: previewImageUrl || undefined,
               ...(next !== project.websiteUrl
                 ? {
                     status: "PROBING",
@@ -1610,7 +1720,7 @@ function SettingsForm({
           </span>
           <div>
             <h3>Project Information</h3>
-            <p>Basic details about your project.</p>
+            <p>Basic details and cover image about your project.</p>
           </div>
         </div>
         <div className="ws-settings-fields">
@@ -1646,6 +1756,96 @@ function SettingsForm({
               This is the main URL used for reviews. Changing it starts a new
               website check.
             </small>
+          </div>
+
+          <div className="ws-clean-field">
+            <label>Project Cover / Thumbnail</label>
+            <div style={{ display: "flex", gap: 16, alignItems: "center", marginTop: 6 }}>
+              <div
+                style={{
+                  width: 140,
+                  height: 80,
+                  borderRadius: 8,
+                  border: "1px solid #E2E8F0",
+                  overflow: "hidden",
+                  backgroundColor: "#F8FAFC",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  position: "relative",
+                  flexShrink: 0,
+                }}
+              >
+                {previewImageUrl ? (
+                  <img
+                    src={previewImageUrl}
+                    alt="Cover preview"
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  />
+                ) : (
+                  <div style={{ textAlign: "center", color: "#94A3B8" }}>
+                    <Image size={24} style={{ margin: "0 auto 4px" }} />
+                    <span style={{ fontSize: 10, display: "block" }}>No cover</span>
+                  </div>
+                )}
+                {uploadingCover && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      backgroundColor: "rgba(255,255,255,0.8)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Loader2 size={18} className="animate-spin text-[#087BFF]" />
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleCoverUpload(file);
+                    e.target.value = "";
+                  }}
+                />
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="ws-sub-btn"
+                    disabled={uploadingCover}
+                    onClick={() => coverInputRef.current?.click()}
+                  >
+                    <Upload size={13} />
+                    {uploadingCover ? "Uploading..." : previewImageUrl ? "Change Cover" : "Upload Cover"}
+                  </button>
+                  {previewImageUrl && (
+                    <button
+                      type="button"
+                      className="ws-sub-btn"
+                      style={{ color: "#EF4444" }}
+                      onClick={() => {
+                        setPreviewImageUrl("");
+                        updateProject(project.id, { previewImageUrl: undefined });
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <small className="ws-clean-hint" style={{ margin: 0 }}>
+                  Recommended: 16:9 ratio, PNG, JPG, or WebP up to 10 MB.
+                </small>
+              </div>
+            </div>
           </div>
 
           <div className="ws-form-action-row">
@@ -2339,23 +2539,4 @@ export function ProjectPage({
       )}
     </Shell>
   );
-}
-
-export function SharedReviewPage() {
-  const { token } = useParams();
-  const { projects } = useWorkspace();
-  const p = projects.find((p) => p.token === token);
-  if (!p) {
-    return (
-      <Shell title="Review unavailable">
-        <Empty title="This review link is unavailable">
-          It may have been revoked, or this browser does not have the project.{" "}
-          <Link to="/dashboard" className="ws-btn-primary">
-            Go to dashboard
-          </Link>
-        </Empty>
-      </Shell>
-    );
-  }
-  return <ReviewPage key={`${p.id}:${p.websiteUrl}`} initialProject={p} />;
 }

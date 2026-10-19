@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
-import { Send, X, CornerDownLeft, Crop } from "lucide-react";
+import { Send, X, CornerDownLeft, Crop, Paperclip, Loader2 } from "lucide-react";
 import { FigmaPin, FigmaDraftPin } from "./FigmaPin";
 import { PARTICIPANTS } from "./mockData";
-import type { Issue, IssueArea } from "./types";
+import type { Issue, IssueArea, CommentAttachment } from "./types";
+import { uploadImage } from "@/lib/upload";
 import { resizeIssueArea, type Corner } from "./geometry";
 import { IssueQuickActions } from "./IssueActions";
 import { FigmaVectorArrow } from "./AnnotationLayer";
@@ -21,6 +22,7 @@ export type CommentDraft = {
   text: string;
   viewportWidth: number;
   area?: IssueArea;
+  attachments?: CommentAttachment[];
 };
 
 type DragBox = { x: number; y: number; w: number; h: number };
@@ -61,7 +63,7 @@ export function CommentLayer({
   onEditIssue?: (id: string) => void;
   onResolveIssue?: (id: string, done: boolean) => void;
   pagePath?: string;
-  onDraftChange?: (text: string) => void;
+  onDraftChange?: (text: string, attachments?: CommentAttachment[]) => void;
   onDraftCancel?: () => void;
   onDraftDismiss?: () => void;
   onDraftSubmit?: () => void;
@@ -595,14 +597,21 @@ export function CommentComposer({
   draft: CommentDraft;
   layerRef: RefObject<HTMLDivElement>;
   pagePath: string;
-  onChange: (text: string) => void;
+  onChange: (text: string, attachments?: CommentAttachment[]) => void;
   onCancel: () => void;
   onDismiss: () => void;
   onSubmit: () => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const lan = PARTICIPANTS.find((p) => p.name === "Lan");
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 760px)").matches);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const attachments = draft.attachments || [];
+
   useEscapeDismiss(true, onDismiss, ESCAPE_PRIORITY.composer);
 
   useEffect(() => {
@@ -649,8 +658,47 @@ export function CommentComposer({
 
   const isSubmitting = useRef(false);
 
+  async function handleFiles(files: File[]) {
+    if (!files.length || uploading) return;
+    if (files.length + attachments.length > 5) {
+      setUploadError("Maximum 5 images allowed");
+      return;
+    }
+    const invalid = files.find(
+      (file) =>
+        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/svg+xml"].includes(file.type.toLowerCase()) ||
+        file.size > 10 * 1024 * 1024
+    );
+    if (invalid) {
+      setUploadError("Images must be PNG, JPG, WebP, GIF, or SVG, max 10MB");
+      return;
+    }
+    setUploading(true);
+    setUploadError("");
+    try {
+      const uploaded = await Promise.all(
+        files.map(async (file) => {
+          const res = await uploadImage(file);
+          return {
+            id: res.id || crypto.randomUUID(),
+            name: res.name || file.name,
+            url: res.url,
+            size: res.size || file.size,
+            mimeType: res.mimeType || file.type,
+            createdAt: res.createdAt || new Date().toISOString(),
+          };
+        })
+      );
+      onChange(draft.text, [...attachments, ...uploaded]);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function handleFormSubmit() {
-    if (isSubmitting.current || !draft.text.trim()) return;
+    if (isSubmitting.current || (!draft.text.trim() && !attachments.length)) return;
     isSubmitting.current = true;
     onSubmit();
   }
@@ -658,7 +706,7 @@ export function CommentComposer({
   const composer = (
     <form
       ref={form}
-      className="figma-composer-floating"
+      className={`figma-composer-floating ${isDragOver ? "ring-2 ring-[#087BFF] bg-blue-50/20" : ""}`}
       style={{
         position: "fixed",
         left: position.left,
@@ -670,12 +718,40 @@ export function CommentComposer({
       }}
       aria-label="Create new comment"
       onClick={(e) => e.stopPropagation()}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setIsDragOver(true);
+        }
+      }}
+      onDragLeave={() => setIsDragOver(false)}
+      onDrop={async (e) => {
+        e.preventDefault();
+        setIsDragOver(false);
+        const files = Array.from(e.dataTransfer.files).filter((file) => file.type.startsWith("image/"));
+        if (files.length > 0) {
+          await handleFiles(files);
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();
         handleFormSubmit();
       }}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          void handleFiles(files);
+        }}
+      />
+
       {/* Callout Arrow pointing back to the Pin */}
       <div
         className={`figma-composer-arrow ${isRightSide ? "is-right" : "is-left"}`}
@@ -731,13 +807,24 @@ export function CommentComposer({
         aria-label="Comment content"
         placeholder={
           draft.area
-            ? "Leave feedback on this selected area... (type @ to mention)"
-            : "Leave your comment at this point... (type @ to mention)"
+            ? "Leave feedback on this selected area... (paste images with Ctrl+V)"
+            : "Leave your comment at this point... (paste images with Ctrl+V)"
         }
         maxLength={2000}
         rows={3}
         value={draft.text}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => onChange(event.target.value, attachments)}
+        onPaste={(event) => {
+          const items = Array.from(event.clipboardData?.items || []);
+          const imageFiles = items
+            .filter((item) => item.type.startsWith("image/"))
+            .map((item) => item.getAsFile())
+            .filter((file): file is File => Boolean(file));
+          if (imageFiles.length > 0) {
+            event.preventDefault();
+            void handleFiles(imageFiles);
+          }
+        }}
         className="w-full mt-2.5 p-2 text-xs text-zinc-800 placeholder:text-zinc-400 bg-zinc-50/70 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#087BFF] focus:ring-2 focus:ring-[#087BFF]/20 focus:bg-white resize-none transition-all"
         onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -748,10 +835,50 @@ export function CommentComposer({
         }}
       />
 
+      {attachments.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {attachments.map((att) => (
+            <div key={att.id} className="relative group size-12 rounded border border-zinc-200 overflow-hidden bg-zinc-50 flex-shrink-0">
+              <img src={att.url} alt={att.name} className="w-full h-full object-cover" />
+              <button
+                type="button"
+                onClick={() => onChange(draft.text, attachments.filter((a) => a.id !== att.id))}
+                className="absolute top-0.5 right-0.5 size-4 bg-zinc-800/80 hover:bg-zinc-950 text-white rounded-full flex items-center justify-center shadow-sm cursor-pointer"
+                title={`Remove ${att.name}`}
+              >
+                <X size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {uploading && (
+        <div className="flex items-center gap-1.5 text-[11px] text-[#087BFF] mt-1.5">
+          <Loader2 size={12} className="animate-spin" />
+          <span>Uploading attachment...</span>
+        </div>
+      )}
+
+      {uploadError && (
+        <p className="text-[11px] text-rose-500 mt-1">{uploadError}</p>
+      )}
+
       <footer className="flex items-center justify-between mt-2.5 pt-1.5 border-t border-zinc-100 text-[10px]">
-        <span className="text-zinc-400 flex items-center gap-1 font-mono">
-          <CornerDownLeft size={11} /> ⌘/Ctrl + Enter
-        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach images (or paste with Ctrl+V)"
+            className="size-6 rounded text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <Paperclip size={13} />
+          </button>
+          <span className="text-zinc-400 flex items-center gap-1 font-mono">
+            <CornerDownLeft size={11} /> ⌘/Ctrl + Enter
+          </span>
+        </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -762,7 +889,7 @@ export function CommentComposer({
           </button>
           <button
             type="submit"
-            disabled={!draft.text.trim()}
+            disabled={uploading || (!draft.text.trim() && !attachments.length)}
             className="flex items-center gap-1 px-3 py-1.5 bg-[#087BFF] hover:bg-[#0055F4] disabled:opacity-40 text-white rounded-md font-medium cursor-pointer shadow-sm transition-all disabled:cursor-not-allowed"
           >
             <Send size={11} />

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import ProoflyLogo from "@/components/ProoflyLogo";
 import {
   ArrowRight,
   Check,
@@ -19,6 +21,7 @@ import { PeopleControl, ProjectControls, ViewportControl } from "./HeaderControl
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
 
 export interface ReviewHeaderProps {
+  clientReview?: boolean;
   projectName: string;
   websiteUrl: string;
   onOpenNewProject: () => void;
@@ -194,12 +197,16 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
     <header className="review-header">
       <div className="header-top-row">
         <div className="header-context">
-        <ProjectControls
+        {props.clientReview ? <div className="header-project flex items-center gap-2 min-w-0">
+          <Link to="/" aria-label="Proofly home"><ProoflyLogo size="sm" /></Link>
+          <span className="text-zinc-300" aria-hidden="true">/</span>
+          <span className="max-w-40 truncate text-sm font-semibold" title={props.projectName}>{props.projectName}</span>
+        </div> : <ProjectControls
           projectName={props.projectName}
           onResetToDemo={props.onResetToDemo}
           isCustomProject={props.isCustomProject}
           onOpenNewProject={props.onOpenNewProject}
-        />
+        />}
         </div>
 
         {/* Center: Mode Switch + Viewport Resolution + URL Address */}
@@ -213,12 +220,14 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
             onViewportChange={props.onViewportChange}
           />
           <div className="header-address-slot hidden md:block">
-            <WebsiteAddress
+            {props.clientReview ? <div className="header-address" title={props.websiteUrl}>
+              <Globe size={14} aria-hidden="true" /><span>{props.websiteUrl}</span>
+            </div> : <WebsiteAddress
               websiteUrl={props.websiteUrl}
               route={props.route}
               isCustomProject={props.isCustomProject}
               onUrlChange={props.onUrlChange}
-            />
+            />}
           </div>
         </div>
 

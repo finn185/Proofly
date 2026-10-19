@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -52,8 +53,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [isRecovery, setIsRecovery] = useState(false);
+  const userDataRevision = useRef(0);
 
   const fetchUserData = async (userId: string, userEmail?: string) => {
+    const revision = ++userDataRevision.current;
     try {
       // 1. Fetch Profile
       const { data: profData } = await supabase
@@ -62,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .eq("id", userId)
         .maybeSingle();
 
+      if (revision !== userDataRevision.current) return;
       if (profData) {
         setProfile(profData as Profile);
       } else {
@@ -81,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .limit(1)
         .maybeSingle();
 
+      if (revision !== userDataRevision.current) return;
       if (memberData && memberData.workspaces) {
         const ws = memberData.workspaces as unknown as { id: string; name: string; slug: string };
         setWorkspace({
@@ -104,20 +109,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    let active = true;
+    let authChanged = false;
+    let profileTimer: number | undefined;
     // 1. Check current session
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!active || authChanged) return;
       setSession(session);
       setUser(session?.user ?? null);
       if (session?.user) {
         fetchUserData(session.user.id, session.user.email);
       }
       setLoading(false);
+    }).catch(() => {
+      if (active && !authChanged) setLoading(false);
     });
 
     // 2. Listen to auth state transitions
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, currentSession) => {
+    } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      if (!active) return;
+      authChanged = true;
+      ++userDataRevision.current;
+      window.clearTimeout(profileTimer);
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
 
@@ -126,7 +141,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (currentSession?.user) {
-        await fetchUserData(currentSession.user.id, currentSession.user.email);
+        // Database calls must run after the auth callback releases its session lock.
+        profileTimer = window.setTimeout(() => {
+          if (active) void fetchUserData(currentSession.user.id, currentSession.user.email);
+        }, 0);
       } else {
         setProfile(null);
         setWorkspace(null);
@@ -136,6 +154,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
 
     return () => {
+      active = false;
+      ++userDataRevision.current;
+      window.clearTimeout(profileTimer);
       subscription.unsubscribe();
     };
   }, []);
@@ -172,7 +193,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (error) throw error;
+    ++userDataRevision.current;
     setSession(null);
     setUser(null);
     setProfile(null);
@@ -210,6 +233,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .from("profiles")
       .update(updates)
       .eq("id", user.id);
+
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          ...(data.name ? { full_name: data.name, name: data.name } : {}),
+          ...(data.avatar_url ? { avatar_url: data.avatar_url } : {}),
+        },
+      });
+    } catch {
+      // Ignore auth user update error if network fails
+    }
 
     if (!error && profile) {
       setProfile({ ...profile, ...data });

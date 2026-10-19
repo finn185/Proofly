@@ -114,6 +114,7 @@ export function VersionsPanel({
   return (
     <PanelShell title="Versions" description="Switch between review milestones" count={versions.length} onClose={onClose}>
       <div className="panel-content p-3 space-y-2">
+        {versions.length === 0 && <PanelEmpty>No review versions created yet.</PanelEmpty>}
         {versions.map((version) => (
           <button
             key={version.id}

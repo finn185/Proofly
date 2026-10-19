@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
+  Camera,
   ChevronDown,
   Crown,
   Pin,
@@ -16,6 +17,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
+import { uploadImage } from "@/lib/upload";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,7 +51,27 @@ export function Badge({ value }: { value: string }) {
   );
 }
 
-export function Avatar({ name, color }: { name: string; color?: string }) {
+export function Avatar({
+  name,
+  color,
+  src,
+}: {
+  name: string;
+  color?: string;
+  src?: string;
+}) {
+  const [imgError, setImgError] = useState(false);
+  if (src && !imgError) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        className="ws-avatar"
+        style={{ objectFit: "cover", borderRadius: "50%", padding: 0 }}
+        onError={() => setImgError(true)}
+      />
+    );
+  }
   return (
     <span
       className="ws-avatar"
@@ -177,11 +199,14 @@ export function Shell({
   onSearchChange?: (value: string) => void;
 }) {
   const { projects, issues } = useWorkspace();
-  const { user, profile, workspace, signOut } = useAuth();
+  const { user, profile, workspace, signOut, updateProfile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const userName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "User";
   const userEmail = user?.email || "";
+  const userAvatar = profile?.avatar_url || user?.user_metadata?.avatar_url;
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const workspaceName = workspace?.name || "My Workspace";
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -438,15 +463,20 @@ export function Shell({
             label="Workspace menu"
             trigger={
               <>
-                <Avatar name={userName} />
+                <Avatar name={userName} src={userAvatar} />
                 <ChevronDown size={15} />
               </>
             }
           >
             {user && (
               <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--ws-line)", marginBottom: 4 }}>
-                <p style={{ margin: 0, fontWeight: 600, fontSize: 13, color: "var(--ws-ink)" }}>{userName}</p>
-                <p style={{ margin: 0, fontSize: 11, color: "#64748b" }}>{userEmail}</p>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                  <Avatar name={userName} src={userAvatar} />
+                  <div>
+                    <p style={{ margin: 0, fontWeight: 600, fontSize: 13, color: "var(--ws-ink)" }}>{userName}</p>
+                    <p style={{ margin: 0, fontSize: 11, color: "#64748b" }}>{userEmail}</p>
+                  </div>
+                </div>
               </div>
             )}
             <DropdownMenuItem asChild>
@@ -455,11 +485,57 @@ export function Shell({
             <DropdownMenuItem asChild>
               <Link to="/projects">My projects</Link>
             </DropdownMenuItem>
+            {user && (
+              <>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+                  hidden
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || uploadingAvatar) return;
+                    setUploadingAvatar(true);
+                    try {
+                      const res = await uploadImage(file);
+                      await updateProfile({ avatar_url: res.url });
+                    } catch (err) {
+                      console.warn("Avatar upload failed:", err);
+                    } finally {
+                      setUploadingAvatar(false);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+                <DropdownMenuItem
+                  onSelect={() => avatarInputRef.current?.click()}
+                  style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
+                >
+                  <Camera size={14} />
+                  <span>{uploadingAvatar ? "Uploading photo..." : "Change avatar photo"}</span>
+                </DropdownMenuItem>
+                {userAvatar && (
+                  <DropdownMenuItem
+                    onSelect={async () => {
+                      await updateProfile({ avatar_url: "" });
+                    }}
+                    style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, color: "#64748b" }}
+                  >
+                    <X size={14} />
+                    <span>Remove avatar photo</span>
+                  </DropdownMenuItem>
+                )}
+              </>
+            )}
             {user ? (
               <DropdownMenuItem
                 onSelect={async () => {
-                  await signOut();
-                  navigate("/login");
+                  try {
+                    await signOut();
+                    navigate("/login");
+                  } catch {
+                    window.alert("Could not sign out. Check your connection and try again.");
+                  }
                 }}
                 style={{ color: "#ef4444", cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
               >
