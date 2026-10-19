@@ -1,7 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdir, writeFile, unlink, stat } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { publicUrl, ProxyError, safeError } from './policy.mjs';
 import { fetchPublic } from './upstream.mjs';
@@ -40,10 +38,6 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
   let creationWindow = 0;
   let creations = 0;
   const gateway = createServer((request, response) => {
-    if (request.url?.startsWith('/api/upload') || request.url?.startsWith('/api/uploads/')) {
-      void handleUploads(request, response).catch((error) => previewFailure(request, response, error));
-      return;
-    }
     void servePreview(request, response).catch((error) => previewFailure(request, response, error));
   });
   gateway.requestTimeout = 25_000;
@@ -350,7 +344,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
       }
       if (Date.now() - creationWindow > 60_000) { creationWindow = Date.now(); creations = 0; }
-      if (++creations > 20 || sessions.size >= 80) throw new ProxyError('RATE_LIMITED', 'Bạn tạo quá nhiều phiên xem trước. Vui lòng thử lại sau.', 429);
+      if (++creations > 150) throw new ProxyError('RATE_LIMITED', 'Bạn tạo quá nhiều phiên xem trước. Vui lòng thử lại sau.', 429);
       let raw = '';
       for await (const chunk of request) {
         raw += chunk;
@@ -359,6 +353,22 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       let input;
       try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
       if (!input || typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
+
+      // Clean up expired sessions and existing sessions for this project to prevent session accumulation on page refresh
+      const now = Date.now();
+      for (const [sId, s] of sessions.entries()) {
+        if (s.expiresAt <= now || s.projectId === input.projectId) {
+          sessions.delete(sId);
+        }
+      }
+
+      // If still too many sessions, evict the oldest ones
+      if (sessions.size >= 80) {
+        const sorted = Array.from(sessions.entries()).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+        for (let i = 0; i < sorted.length && sessions.size >= 60; i++) {
+          sessions.delete(sorted[i][0]);
+        }
+      }
       const websiteUrl = publicUrl(input.websiteUrl);
       const declaredOrigin = parseOrigin(input.appOrigin);
       if (declaredOrigin && !isOriginAllowed(declaredOrigin)) {
@@ -417,213 +427,10 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
     }
   }
 
-  const uploadsDir = path.resolve(process.cwd(), 'uploads');
-  try {
-    await mkdir(uploadsDir, { recursive: true });
-  } catch {}
-
-  async function handleUploads(request, response) {
-    const rawUrl = request.url || '';
-    const parsedUrl = new URL(rawUrl, 'http://127.0.0.1');
-    const pathname = parsedUrl.pathname;
-    const origin = request.headers.origin || '*';
-
-    // CORS preflight
-    if (request.method === 'OPTIONS') {
-      response.writeHead(204, {
-        'access-control-allow-origin': origin,
-        'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-        'access-control-allow-headers': 'Content-Type, Accept, Authorization',
-        'access-control-max-age': '86400',
-      });
-      response.end();
-      return;
-    }
-
-    // 1. Serving uploaded files: GET /api/uploads/:filename
-    if (request.method === 'GET' && pathname.startsWith('/api/uploads/')) {
-      const filename = path.basename(pathname.slice('/api/uploads/'.length));
-      if (!filename || !/^[a-zA-Z0-9_.-]+$/.test(filename)) {
-        json(response, 400, { error: 'INVALID_FILENAME', message: 'Tên file không hợp lệ.' });
-        return;
-      }
-      const filePath = path.join(uploadsDir, filename);
-      let fileStat;
-      try {
-        fileStat = await stat(filePath);
-      } catch {
-        json(response, 404, { error: 'NOT_FOUND', message: 'Không tìm thấy file ảnh.' });
-        return;
-      }
-      if (!fileStat.isFile()) {
-        json(response, 404, { error: 'NOT_FOUND', message: 'Không tìm thấy file ảnh.' });
-        return;
-      }
-      const ext = path.extname(filename).toLowerCase();
-      const contentTypes = {
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.webp': 'image/webp',
-        '.gif': 'image/gif',
-        '.svg': 'image/svg+xml',
-      };
-      const contentType = contentTypes[ext] || 'application/octet-stream';
-      response.writeHead(200, {
-        'content-type': contentType,
-        'content-length': fileStat.size,
-        'cache-control': 'public, max-age=31536000, immutable',
-        'x-content-type-options': 'nosniff',
-        'access-control-allow-origin': origin,
-      });
-      createReadStream(filePath).pipe(response);
-      return;
-    }
-
-    // 2. Deleting uploaded file: DELETE /api/uploads/:filename
-    if (request.method === 'DELETE' && pathname.startsWith('/api/uploads/')) {
-      const filename = path.basename(pathname.slice('/api/uploads/'.length));
-      if (!filename || !/^[a-zA-Z0-9_.-]+$/.test(filename)) {
-        json(response, 400, { error: 'INVALID_FILENAME', message: 'Tên file không hợp lệ.' });
-        return;
-      }
-      const filePath = path.join(uploadsDir, filename);
-      try {
-        await unlink(filePath);
-      } catch {}
-      json(response, 200, { ok: true, deleted: filename });
-      return;
-    }
-
-    // 3. Uploading file: POST /api/upload
-    if (request.method === 'POST' && (pathname === '/api/upload' || pathname === '/api/upload/')) {
-      const MAX_UPLOAD_SIZE = 10 * 1024 * 1024;
-      const chunks = [];
-      let totalSize = 0;
-
-      for await (const chunk of request) {
-        totalSize += chunk.length;
-        if (totalSize > MAX_UPLOAD_SIZE) {
-          json(response, 413, { error: 'FILE_TOO_LARGE', message: 'Kích thước file vượt quá giới hạn 10MB.' });
-          return;
-        }
-        chunks.push(chunk);
-      }
-
-      const bodyBuffer = Buffer.concat(chunks);
-      const contentTypeHeader = request.headers['content-type'] || '';
-      let fileBuffer = null;
-      let originalName = 'upload.png';
-      let mimeType = 'image/png';
-
-      if (contentTypeHeader.includes('application/json')) {
-        let parsed;
-        try {
-          parsed = JSON.parse(bodyBuffer.toString('utf-8'));
-        } catch {
-          json(response, 400, { error: 'INVALID_JSON', message: 'Dữ liệu JSON không hợp lệ.' });
-          return;
-        }
-        const dataStr = parsed.data || parsed.file || '';
-        if (!dataStr) {
-          json(response, 400, { error: 'MISSING_DATA', message: 'Thiếu dữ liệu file ảnh.' });
-          return;
-        }
-        originalName = parsed.name || 'image.png';
-        const match = /^data:([^;]+);base64,(.+)$/.exec(dataStr);
-        if (match) {
-          mimeType = match[1];
-          fileBuffer = Buffer.from(match[2], 'base64');
-        } else {
-          fileBuffer = Buffer.from(dataStr, 'base64');
-          if (parsed.mimeType || parsed.type) mimeType = parsed.mimeType || parsed.type;
-        }
-      } else if (contentTypeHeader.includes('multipart/form-data')) {
-        const boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentTypeHeader);
-        const boundary = boundaryMatch ? (boundaryMatch[1] || boundaryMatch[2]) : null;
-        if (boundary) {
-          const parts = bodyBuffer.toString('binary').split(`--${boundary}`);
-          for (const part of parts) {
-            if (part.includes('filename="')) {
-              const nameMatch = /filename="([^"]+)"/i.exec(part);
-              if (nameMatch) originalName = nameMatch[1];
-              const typeMatch = /Content-Type:\s*([^\r\n]+)/i.exec(part);
-              if (typeMatch) mimeType = typeMatch[1].trim();
-              const headerEnd = part.indexOf('\r\n\r\n');
-              if (headerEnd !== -1) {
-                const bodyBinary = part.slice(headerEnd + 4, part.lastIndexOf('\r\n'));
-                fileBuffer = Buffer.from(bodyBinary, 'binary');
-                break;
-              }
-            }
-          }
-        }
-      } else if (contentTypeHeader.startsWith('image/')) {
-        fileBuffer = bodyBuffer;
-        mimeType = contentTypeHeader.split(';')[0].trim();
-      }
-
-      if (!fileBuffer || fileBuffer.length === 0) {
-        json(response, 400, { error: 'NO_FILE', message: 'Không tìm thấy nội dung file để upload.' });
-        return;
-      }
-
-      const mimeToExt = {
-        'image/png': '.png',
-        'image/jpeg': '.jpg',
-        'image/jpg': '.jpg',
-        'image/webp': '.webp',
-        'image/gif': '.gif',
-        'image/svg+xml': '.svg',
-      };
-      let ext = mimeToExt[mimeType.toLowerCase()];
-      if (!ext) {
-        const fileExt = path.extname(originalName).toLowerCase();
-        if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(fileExt)) {
-          ext = fileExt;
-        } else {
-          json(response, 400, { error: 'INVALID_TYPE', message: 'Định dạng file không hỗ trợ. Chỉ chấp nhận PNG, JPG, WebP, GIF, SVG.' });
-          return;
-        }
-      }
-
-      const fileId = `att_${Date.now()}_${randomBytes(4).toString('hex')}`;
-      const savedFilename = `proofly_${Date.now()}_${randomBytes(6).toString('hex')}${ext}`;
-      const savePath = path.join(uploadsDir, savedFilename);
-
-      await writeFile(savePath, fileBuffer);
-
-      const fileUrl = `/api/uploads/${savedFilename}`;
-      response.writeHead(201, {
-        'content-type': 'application/json; charset=utf-8',
-        'access-control-allow-origin': origin,
-        'cache-control': 'no-store',
-      });
-      response.end(JSON.stringify({
-        id: fileId,
-        url: fileUrl,
-        name: originalName,
-        size: fileBuffer.length,
-        mimeType,
-        createdAt: new Date().toISOString(),
-      }));
-      return;
-    }
-
-    json(response, 404, { error: 'NOT_FOUND', message: 'Đường dẫn upload không hợp lệ.' });
-  }
-
   return {
     middleware(request, response, next) {
       if (request.url?.startsWith('/__proofly__/s/')) {
         void servePreview(request, response).catch((error) => previewFailure(request, response, error));
-        return;
-      }
-      if (request.url?.startsWith('/api/upload') || request.url?.startsWith('/api/uploads/')) {
-        void handleUploads(request, response).catch((error) => {
-          const failure = safeError(error);
-          if (!response.headersSent) json(response, failure.status || 500, { error: failure.code || 'UPLOAD_ERROR', message: failure.message });
-        });
         return;
       }
       if (!request.url?.startsWith(API)) return next();

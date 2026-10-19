@@ -176,7 +176,104 @@ export function previewBridge(config) {
         location.href = rewrite(destination.href);
       }
     }
+    if (message.type === 'SET_TEXT_EDIT_MODE') {
+      setTextEditMode(Boolean(message.enabled));
+    }
   });
+
+  let textEditEnabled = false;
+  let activeEditingEl = null;
+  let hoveredTextEl = null;
+
+  function findTextTarget(target) {
+    if (!(target instanceof Element)) return null;
+    const textTag = target.closest('h1, h2, h3, h4, h5, h6, p, span, a, button, li, label, strong, em, b, i, blockquote, td, th');
+    if (textTag && textTag !== document.body && textTag !== document.documentElement) return textTag;
+    for (const node of target.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && node.textContent && node.textContent.trim().length > 0) return target;
+    }
+    return null;
+  }
+
+  function finishEditing(el) {
+    if (!el) return;
+    el.removeAttribute('contenteditable');
+    el.style.removeProperty('outline');
+    el.style.removeProperty('outline-offset');
+    el.style.removeProperty('cursor');
+    if (activeEditingEl === el) activeEditingEl = null;
+    scheduleGeometry();
+  }
+
+  function setTextEditMode(enabled) {
+    textEditEnabled = enabled;
+    if (!enabled) {
+      if (activeEditingEl) finishEditing(activeEditingEl);
+      if (hoveredTextEl) {
+        hoveredTextEl.style.removeProperty('outline');
+        hoveredTextEl.style.removeProperty('outline-offset');
+        hoveredTextEl.style.removeProperty('cursor');
+        hoveredTextEl = null;
+      }
+    }
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    if (!textEditEnabled) return;
+    const target = findTextTarget(e.target);
+    if (target && target !== activeEditingEl) {
+      if (hoveredTextEl && hoveredTextEl !== target && hoveredTextEl !== activeEditingEl) {
+        hoveredTextEl.style.removeProperty('outline');
+        hoveredTextEl.style.removeProperty('outline-offset');
+        hoveredTextEl.style.removeProperty('cursor');
+      }
+      hoveredTextEl = target;
+      target.style.outline = '2px dashed #087BFF';
+      target.style.outlineOffset = '3px';
+      target.style.cursor = 'text';
+    }
+  }, true);
+
+  document.addEventListener('mouseout', (e) => {
+    if (!textEditEnabled) return;
+    if (hoveredTextEl && hoveredTextEl !== activeEditingEl) {
+      hoveredTextEl.style.removeProperty('outline');
+      hoveredTextEl.style.removeProperty('outline-offset');
+      hoveredTextEl.style.removeProperty('cursor');
+      hoveredTextEl = null;
+    }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    if (!textEditEnabled) return;
+    const target = findTextTarget(e.target);
+    if (target) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEditingEl && activeEditingEl !== target) {
+        finishEditing(activeEditingEl);
+      }
+      activeEditingEl = target;
+      target.setAttribute('contenteditable', 'plaintext-only');
+      target.style.outline = '2px solid #087BFF';
+      target.style.outlineOffset = '3px';
+      target.focus();
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (!textEditEnabled || !activeEditingEl) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      finishEditing(activeEditingEl);
+    }
+  }, true);
+
+  document.addEventListener('focusout', (e) => {
+    if (activeEditingEl && e.target === activeEditingEl) {
+      finishEditing(activeEditingEl);
+    }
+  }, true);
   let reportedLoaded = false;
   const markLoaded = () => {
     if (reportedLoaded) return;

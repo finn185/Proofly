@@ -44,7 +44,7 @@ export function ProjectControls({
         {/* Project Dropdown */}
         <DropdownMenu>
           <DropdownMenuTrigger className="flex items-center gap-1 rounded-md px-1.5 py-1 text-sm font-semibold text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer">
-            <span className="max-w-[8rem] sm:max-w-[10rem] truncate">{projectName}</span>
+            <span className="max-w-[16rem] sm:max-w-[22rem] md:max-w-[28rem] truncate font-semibold">{projectName}</span>
             <ChevronDown className="size-3 text-zinc-400" />
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -197,7 +197,7 @@ export function ViewportControl({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+        className="flex h-[34px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-xs sm:text-sm font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
         aria-label="Change screen size"
         title={`Screen ${viewportPreset === "desktop" ? desktopWidth : viewportPreset === "tablet" ? 820 : viewportPreset === "mobile" ? 390 : customWidth}px · Zoom ${Math.round(previewScale * 100)}%`}
       >
@@ -391,32 +391,34 @@ export function ViewControls({
 
 export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "participants">) {
   const onlineCount = participants.filter((p) => p.online).length;
+  const visibleParticipants = participants.slice(0, 4);
+  const extraCount = participants.length > 4 ? participants.length - 4 : 0;
+
   return (
     <>
-      {/* Avatars + online count */}
       <Popover>
         <PopoverTrigger
-          className="flex items-center gap-2 group cursor-pointer focus:outline-none rounded-lg p-1 hover:bg-zinc-50 transition-colors"
+          className="flex h-[34px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 transition-colors cursor-pointer outline-none"
           aria-label="Team and participants"
         >
-          <span className="flex -space-x-2 items-center">
+          <span className="flex -space-x-1.5 items-center">
             {participants.length === 0 ? (
-              <span className="grid size-7 rounded-full ring-2 ring-white bg-blue-50 text-[#087BFF] place-items-center text-xs font-semibold shadow-xs">
+              <span className="grid size-6 rounded-full ring-2 ring-white bg-blue-50 text-[#087BFF] place-items-center text-[10px] font-bold shadow-xs">
                 You
               </span>
             ) : (
-              participants.slice(0, 3).map((p) => (
+              visibleParticipants.map((p) => (
                 <span
                   key={p.id}
-                  className="relative size-7 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
-                  title={`${p.name} (${p.role})`}
+                  className="relative size-6 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
+                  title={`${p.name} (${p.role}) · ${p.online ? "Active now" : "Offline"}`}
                 >
                   {p.avatar ? (
                     <img src={p.avatar} alt={p.name} className="size-full object-cover" />
                   ) : (
                     <span
-                      className="grid size-full place-items-center text-[10px] font-semibold text-white"
-                      style={{ backgroundColor: p.color }}
+                      className="grid size-full place-items-center text-[9px] font-bold text-white uppercase"
+                      style={{ backgroundColor: p.color || "#087BFF" }}
                     >
                       {p.name
                         .split(" ")
@@ -426,65 +428,88 @@ export function PeopleControl({ participants }: Pick<ReviewHeaderProps, "partici
                     </span>
                   )}
                   {p.online && (
-                    <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                    <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
                   )}
                 </span>
               ))
             )}
+            {extraCount > 0 && (
+              <span className="grid size-6 rounded-full ring-2 ring-white bg-zinc-100 text-zinc-600 place-items-center text-[10px] font-semibold shrink-0 shadow-xs">
+                +{extraCount}
+              </span>
+            )}
           </span>
-          <span className="text-xs text-zinc-600 font-normal select-none hidden sm:inline">
-            {onlineCount > 0 ? `${onlineCount} online` : "Live Review"}
+          <span className="flex items-center gap-1.5 text-xs text-zinc-600 font-normal select-none hidden sm:inline-flex">
+            {onlineCount > 0 ? (
+              <>
+                <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{onlineCount} online</span>
+              </>
+            ) : (
+              <span>Collaborators</span>
+            )}
           </span>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-68 p-0 shadow-lg border-zinc-200">
-          <div className="border-b border-zinc-100 px-3.5 py-2.5 bg-zinc-50/60">
-            <p className="text-sm font-semibold text-zinc-900">Team & Reviewers</p>
-            <p className="text-xs text-zinc-500">{onlineCount > 0 ? `${onlineCount} currently online` : "Ready for realtime collaboration"}</p>
+        <PopoverContent align="end" className="w-72 p-0 shadow-lg border-zinc-200 bg-white">
+          <div className="border-b border-zinc-100 px-3.5 py-2.5 bg-zinc-50/70">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-zinc-900">Project Collaborators</p>
+              {onlineCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  {onlineCount} active
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-zinc-500 mt-0.5">Realtime collaboration enabled</p>
           </div>
-          <ul className="p-1.5 space-y-0.5">
+          <ul className="p-1.5 space-y-0.5 max-h-72 overflow-y-auto">
             {participants.length === 0 ? (
               <li className="px-3 py-4 text-xs text-zinc-400 text-center">
                 Invite teammates or clients to review together in realtime.
               </li>
             ) : (
               participants.map((p) => (
-              <li
-                key={p.id}
-                className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-50 transition-colors"
-              >
-                <div className="relative size-7 rounded-full overflow-hidden ring-1 ring-zinc-200 shrink-0">
-                  {p.avatar ? (
-                    <img src={p.avatar} alt={p.name} className="size-full object-cover" />
-                  ) : (
-                    <span
-                      className="grid size-full place-items-center text-[10px] font-semibold text-white"
-                      style={{ backgroundColor: p.color }}
-                    >
-                      {p.name
-                        .split(" ")
-                        .map((w) => w[0])
-                        .slice(0, 2)
-                        .join("")}
-                    </span>
-                  )}
-                  {p.online && (
-                    <span className="absolute bottom-0 right-0 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-zinc-900">{p.name}</p>
-                  <p className="text-xs text-zinc-500">
-                    {p.role === "owner" ? "Project Owner" : p.role === "guest" ? "Guest Reviewer" : "Approver"}
-                  </p>
-                </div>
-                <span
-                  className={cn(
-                    "size-2 rounded-full",
-                    p.online ? "bg-emerald-500" : "bg-zinc-300",
-                  )}
-                />
-              </li>
-            )))}
+                <li
+                  key={p.id}
+                  className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-50 transition-colors"
+                >
+                  <div className="relative size-7 rounded-full overflow-hidden ring-1 ring-zinc-200 shrink-0">
+                    {p.avatar ? (
+                      <img src={p.avatar} alt={p.name} className="size-full object-cover" />
+                    ) : (
+                      <span
+                        className="grid size-full place-items-center text-[10px] font-bold text-white uppercase"
+                        style={{ backgroundColor: p.color || "#087BFF" }}
+                      >
+                        {p.name
+                          .split(" ")
+                          .map((w) => w[0])
+                          .slice(0, 2)
+                          .join("")}
+                      </span>
+                    )}
+                    {p.online && (
+                      <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-zinc-900">{p.name}</p>
+                    <p className="text-xs text-zinc-500 capitalize">
+                      {p.role === "owner" ? "Project Owner" : p.role === "guest" ? "Guest Reviewer" : p.role}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "text-[11px] px-1.5 py-0.5 rounded font-medium",
+                      p.online ? "bg-emerald-50 text-emerald-700 font-semibold" : "text-zinc-400"
+                    )}
+                  >
+                    {p.online ? "Active" : "Offline"}
+                  </span>
+                </li>
+              ))
+            )}
           </ul>
         </PopoverContent>
       </Popover>

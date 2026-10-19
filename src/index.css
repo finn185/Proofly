@@ -438,7 +438,7 @@ textarea:focus-visible { outline: 2px solid #087BFF; outline-offset: 2px; }
   .demo-site > header > div { flex-wrap: wrap; gap: 8px; }
   .demo-site > header nav { order: 3; width: 100%; justify-content: center; }
 }
-.header-context { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.header-context { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .header-compare { display: grid; place-items: center; width: 30px; height: 30px; color: #817b8a; border-radius: 7px; }
 .header-compare:hover { background: #f3effb; color: #7053d6; }
 .header-team { gap: 9px; }

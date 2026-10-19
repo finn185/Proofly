@@ -415,9 +415,13 @@ export function WorkspaceDashboard({
         isOpen={newProject}
         closeAfterCreate={false}
         onClose={() => navigate("/projects")}
-        onCreateProject={(input) => {
-          const project = createProject(input);
-          navigate(`/projects/${project.id}/created`);
+        onCreateProject={async (input) => {
+          try {
+            const project = await createProject(input);
+            navigate(`/projects/${project.id}/created`);
+          } catch (err: any) {
+            alert(err?.message || "Failed to create project");
+          }
         }}
       />
       {selected && selectedProject && (

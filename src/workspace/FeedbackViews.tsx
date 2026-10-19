@@ -17,16 +17,20 @@ import {
   Tag,
 } from "lucide-react";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
-import type { CommentAttachment, Issue, IssueStatus } from "@/review/types";
+import type { CommentAttachment, Issue, IssueStatus, UserRole } from "@/review/types";
 import {
   addIssueComment,
   deleteIssue,
   ISSUE_STATES,
   setIssueStatus,
   updateIssue,
+  getProjectRole,
+  canManageProject,
   type Project,
   type ProjectMember,
 } from "./store";
+import { useAuth } from "@/lib/AuthContext";
+import { uploadImage } from "@/lib/upload";
 import {
   ActionItem,
   ActionMenu,
@@ -197,7 +201,7 @@ type DrawerProps = {
   onUpdateIssue: (updates: Partial<Issue>) => void;
   onAddComment: (comment: {
     author: string;
-    authorRole: "owner" | "guest" | "approver";
+    authorRole: UserRole;
     body: string;
     attachments?: CommentAttachment[];
   }) => void;
@@ -206,14 +210,19 @@ type DrawerProps = {
 export function TaskDetailDrawer({
   issue,
   project,
-  members: _members,
+  members,
   onClose,
   onStatusChange,
   onUpdateIssue,
   onAddComment,
 }: DrawerProps) {
+  const { user, profile } = useAuth();
+  const authorName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Reviewer";
+  const userRole = getProjectRole(project, members, user?.id, user?.email);
+
   const [reply, setReply] = useState("");
   const [attachments, setAttachments] = useState<CommentAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [notes, setNotes] = useState("");
   const [tag, setTag] = useState("");
   const [tab, setTab] = useState("comments");
@@ -234,34 +243,44 @@ export function TaskDetailDrawer({
     };
   }, [issue?.id]);
 
-  function handleAttachFiles(event: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAttachFiles(event: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!files.length) return;
+    if (!files.length || uploading) return;
     if (files.length + attachments.length > 3) {
       alert("Maximum 3 images per comment.");
       return;
     }
-    Promise.all(
-      files.map(
-        (file) =>
-          new Promise<CommentAttachment>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              resolve({
-                id: crypto.randomUUID(),
-                name: file.name,
-                url: String(reader.result),
-              });
-            reader.onerror = () => reject(new Error("File read error"));
-            reader.readAsDataURL(file);
-          })
-      )
-    )
-      .then((newItems) =>
-        setAttachments((prev) => [...prev, ...newItems])
-      )
-      .catch(() => alert("Failed to attach image."));
+    const invalid = files.find(
+      (file) =>
+        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"].includes(file.type.toLowerCase()) ||
+        file.size > 10 * 1024 * 1024
+    );
+    if (invalid) {
+      alert("Images must be PNG, JPG, WebP, or GIF, max 10MB each.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded = await Promise.all(
+        files.map(async (file) => {
+          const res = await uploadImage(file, { bucket: "attachments" });
+          return {
+            id: res.id || crypto.randomUUID(),
+            name: res.name || file.name,
+            url: res.url,
+            size: res.size || file.size,
+            mimeType: res.mimeType || file.type,
+            createdAt: res.createdAt || new Date().toISOString(),
+          };
+        })
+      );
+      setAttachments((prev) => [...prev, ...uploaded]);
+    } catch (err: any) {
+      alert(err?.message || "Failed to upload image attachment.");
+    } finally {
+      setUploading(false);
+    }
   }
   if (!issue) return null;
   const portal = project.token
@@ -275,18 +294,24 @@ export function TaskDetailDrawer({
       <header className="ws-inspector-header">
         <span>{issue.code}</span>
         <div>
-          <button
-            className="ws-icon-button"
-            aria-label="Delete issue"
-            onClick={() => {
-              if (window.confirm("Delete this issue and its comments?")) {
-                deleteIssue(issue.id);
-                onClose();
-              }
-            }}
-          >
-            <Trash2 size={15} />
-          </button>
+          {(canManageProject(userRole) || issue.author === authorName) && (
+            <button
+              className="ws-icon-button"
+              aria-label="Delete issue"
+              onClick={async () => {
+                if (window.confirm("Delete this issue and its comments?")) {
+                  try {
+                    await deleteIssue(issue.id);
+                    onClose();
+                  } catch (err: any) {
+                    alert(err?.message || "Failed to delete issue.");
+                  }
+                }
+              }}
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
           <button
             ref={closeRef}
             className="ws-icon-button"
@@ -417,8 +442,8 @@ export function TaskDetailDrawer({
                 event.preventDefault();
                 if (reply.trim() || attachments.length > 0) {
                   onAddComment({
-                    author: "Tuấn (Dev)",
-                    authorRole: "owner",
+                    author: authorName,
+                    authorRole: userRole,
                     body: reply.trim(),
                     attachments: attachments.length ? attachments : undefined,
                   });

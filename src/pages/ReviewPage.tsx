@@ -5,15 +5,23 @@ import {
   updateProject,
   projects,
   fetchProjectById,
+  fetchProjectsFromSupabase,
   fetchIssuesForProject,
+  fetchProjectMembersFromSupabase,
+  getProjectRole,
   syncIssueToSupabase,
+  updateIssueInSupabase,
   syncIssueStatusToSupabase,
   deleteIssueFromSupabase,
   syncCommentToSupabase,
+  updateCommentInSupabase,
+  deleteCommentFromSupabase,
+  type ProjectMember,
 } from "@/workspace/store";
 import { useAuth } from "@/lib/AuthContext";
+import { supabase } from "@/lib/supabase";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { X, Globe } from "lucide-react";
+import { X, Globe, Lock, AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, focusAfterDismiss, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { useReviewHistory } from "@/review/useReviewHistory";
@@ -39,7 +47,7 @@ import {
   PagesPanel,
   VersionsPanel,
 } from "@/review/panels";
-import { ACTIVITY, CHANGES, ISSUES, PARTICIPANTS, VERSIONS } from "@/review/mockData";
+import { ACTIVITY, CHANGES, ISSUES, VERSIONS } from "@/review/mockData";
 import type {
   AppMode,
   Annotation,
@@ -47,6 +55,7 @@ import type {
   DemoRoute,
   PanelTab,
   MarkupToolId,
+  Participant,
   ReviewVersion,
   ToolId,
   Issue,
@@ -76,26 +85,17 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const authorName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Reviewer";
   const [project, setProject] = useState<ProjectData>(() => {
     if (initialProject) return initialProject;
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const queryId = urlParams.get("project") || urlParams.get("projectId");
-      const all = projects();
-      if (queryId) {
-        const match = all.find((p) => p.id === queryId);
-        if (match) return { id: match.id, name: match.name, websiteUrl: match.websiteUrl, isCustom: true };
-      }
-      if (all.length > 0) {
-        return { id: all[0].id, name: all[0].name, websiteUrl: all[0].websiteUrl, isCustom: true };
-      }
-      const saved = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null");
-      if (saved && typeof saved.id === "string" && !saved.id.startsWith("proj_demo") && typeof saved.name === "string" && typeof saved.websiteUrl === "string" && ["http:", "https:"].includes(new URL(saved.websiteUrl).protocol)) {
-        return saved;
-      }
-    } catch {
-      // Fallback
-    }
     return DEFAULT_PROJECT;
   });
+  const [accessStatus, setAccessStatus] = useState<"loading" | "allowed" | "forbidden" | "not_found" | "empty">(
+    initialProject ? "allowed" : "loading"
+  );
+  const [projectMembers, setProjectMembers] = useState<ProjectMember[]>([]);
+
+  const userRole = useMemo(() => {
+    const fullProject = projects().find((p) => p.id === project.id);
+    return getProjectRole(fullProject || (project as any), projectMembers, user?.id, user?.email);
+  }, [project, projectMembers, user?.id, user?.email]);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const newProjectTrigger = useRef<HTMLElement | null>(null);
   const openNewProject = useCallback(() => {
@@ -172,29 +172,88 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   const [searchParams] = useSearchParams();
 
-  // Sync project from route parameter (/project/:projectId or /projects/:id)
+  // Sync project & verify access from route parameter (/project/:projectId, query params, or default /review)
   useEffect(() => {
-    if (initialProject) return;
-    const targetId = routeProjectId || routeId;
-    if (targetId && targetId !== project.id) {
-      const match = projects().find((p) => p.id === targetId);
-      if (match) {
-        setProject({ id: match.id, name: match.name, websiteUrl: match.websiteUrl, isCustom: match.isCustom });
-      } else {
-        fetchProjectById(targetId).then((found) => {
-          if (found) {
-            setProject({ id: found.id, name: found.name, websiteUrl: found.websiteUrl, isCustom: found.isCustom });
-          }
+    let active = true;
+
+    async function loadAndVerify() {
+      if (initialProject) {
+        setProject(initialProject);
+        setAccessStatus("allowed");
+        const membersList = await fetchProjectMembersFromSupabase(initialProject.id);
+        if (active) setProjectMembers(membersList);
+        return;
+      }
+
+      const queryTarget = searchParams.get("project") || searchParams.get("projectId");
+      const targetId = routeProjectId || routeId || queryTarget;
+
+      if (targetId) {
+        setAccessStatus("loading");
+        const found = await fetchProjectById(targetId);
+        if (!active) return;
+        if (!found) {
+          setAccessStatus("not_found");
+          return;
+        }
+
+        const membersList = await fetchProjectMembersFromSupabase(found.id);
+        if (!active) return;
+        setProjectMembers(membersList);
+
+        const role = getProjectRole(found, membersList, user?.id, user?.email);
+        if (found.isPrivate && role === "guest") {
+          setAccessStatus("forbidden");
+          return;
+        }
+
+        setProject({
+          id: found.id,
+          name: found.name,
+          websiteUrl: found.websiteUrl,
+          isCustom: found.isCustom,
         });
+        setAccessStatus("allowed");
+      } else {
+        setAccessStatus("loading");
+        const projs = await fetchProjectsFromSupabase();
+        if (!active) return;
+        if (!projs || projs.length === 0) {
+          setAccessStatus("empty");
+          return;
+        }
+
+        let saved: any = null;
+        try {
+          saved = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null");
+        } catch {}
+
+        const activeProj = (saved?.id && projs.find((p) => p.id === saved.id)) || projs[0];
+        setProject({
+          id: activeProj.id,
+          name: activeProj.name,
+          websiteUrl: activeProj.websiteUrl,
+          isCustom: activeProj.isCustom,
+        });
+
+        const membersList = await fetchProjectMembersFromSupabase(activeProj.id);
+        if (!active) return;
+        setProjectMembers(membersList);
+        setAccessStatus("allowed");
       }
     }
-  }, [routeProjectId, routeId, project.id, initialProject]);
 
-  useEffect(() => {
-    if (initialProject) setProject(initialProject);
-  }, [initialProject]);
+    void loadAndVerify();
 
-  // Load issues from Supabase for this project
+    return () => {
+      active = false;
+    };
+  }, [routeProjectId, routeId, searchParams, user?.id, user?.email, initialProject]);
+
+  const [onlinePresence, setOnlinePresence] = useState<Record<string, any>>({});
+  const realtimeChannelRef = useRef<any>(null);
+
+  // Load issues and members from Supabase for this project
   useEffect(() => {
     if (project?.id) {
       fetchIssuesForProject(project.id).then((fetched) => {
@@ -202,8 +261,152 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           setIssues(fetched);
         }
       });
+      fetchProjectMembersFromSupabase(project.id).then((m) => {
+        if (m) setProjectMembers(m);
+      });
     }
   }, [project?.id]);
+
+  // Realtime presence & broadcast sync
+  useEffect(() => {
+    if (!project?.id) return;
+
+    const channel = supabase.channel(`proofly:project:${project.id}`, {
+      config: { presence: { key: user?.id || `anon-${Math.random().toString(36).slice(2, 7)}` } },
+    });
+    realtimeChannelRef.current = channel;
+
+    channel
+      .on("presence", { event: "sync" }, () => {
+        const state = channel.presenceState();
+        const pres: Record<string, any> = {};
+        for (const key in state) {
+          const items = state[key];
+          if (items && items.length > 0) {
+            const item = items[items.length - 1] as any;
+            pres[item.id || key] = item;
+          }
+        }
+        setOnlinePresence(pres);
+      })
+      .on("broadcast", { event: "REACTION_TOGGLED" }, ({ payload }) => {
+        const { issueId, replyId, emoji, userName, added } = payload;
+        setIssues((prev) =>
+          prev.map((issue) => {
+            if (issue.id !== issueId) return issue;
+            if (!replyId) {
+              const reactions = { ...(issue.reactions || {}) };
+              const users = new Set(reactions[emoji] || []);
+              if (added) users.add(userName);
+              else users.delete(userName);
+              if (users.size === 0) delete reactions[emoji];
+              else reactions[emoji] = Array.from(users);
+              return { ...issue, reactions };
+            } else {
+              const comments = issue.comments.map((c) => {
+                if (c.id !== replyId) return c;
+                const reactions = { ...(c.reactions || {}) };
+                const users = new Set(reactions[emoji] || []);
+                if (added) users.add(userName);
+                else users.delete(userName);
+                if (users.size === 0) delete reactions[emoji];
+                else reactions[emoji] = Array.from(users);
+                return { ...c, reactions };
+              });
+              return { ...issue, comments };
+            }
+          })
+        );
+      })
+      .on("broadcast", { event: "ISSUE_SYNC" }, ({ payload }) => {
+        if (payload?.type === "upsert" && payload.issue) {
+          setIssues((prev) => {
+            const idx = prev.findIndex((i) => i.id === payload.issue.id);
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = { ...copy[idx], ...payload.issue };
+              return copy;
+            }
+            return [...prev, payload.issue];
+          });
+        } else if (payload?.type === "delete" && payload.id) {
+          setIssues((prev) => prev.filter((i) => i.id !== payload.id));
+        }
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "issues", filter: `project_id=eq.${project.id}` }, () => {
+        fetchIssuesForProject(project.id).then((fetched) => {
+          if (fetched) setIssues(fetched);
+        });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, () => {
+        fetchIssuesForProject(project.id).then((fetched) => {
+          if (fetched) setIssues(fetched);
+        });
+      })
+      .subscribe(async (status) => {
+        if (status === "SUBSCRIBED") {
+          await channel.track({
+            id: user?.id || `guest-${authorName}`,
+            name: authorName,
+            email: user?.email || "",
+            role: userRole,
+            color: "#087BFF",
+            online: true,
+            onlineAt: Date.now(),
+          });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+      realtimeChannelRef.current = null;
+    };
+  }, [project?.id, user?.id, user?.email, authorName, userRole]);
+
+  const participants: Participant[] = useMemo(() => {
+    const list: Participant[] = projectMembers.map((m) => {
+      const isOnline = Boolean(
+        (m.userId && onlinePresence[m.userId]) ||
+        (m.email && Object.values(onlinePresence).some((p: any) => p.email === m.email)) ||
+        (m.name && Object.values(onlinePresence).some((p: any) => p.name === m.name))
+      );
+      return {
+        id: m.id,
+        name: m.name,
+        role: m.role as any,
+        color: m.avatarColor || "#087BFF",
+        online: isOnline,
+      };
+    });
+
+    for (const key in onlinePresence) {
+      const pres = onlinePresence[key];
+      const exists = list.some(
+        (p) => p.id === pres.id || (pres.email && p.name === pres.name) || p.name === pres.name
+      );
+      if (!exists) {
+        list.unshift({
+          id: pres.id || key,
+          name: pres.name || "Guest",
+          role: pres.role || "reviewer",
+          color: pres.color || "#087BFF",
+          online: true,
+        });
+      }
+    }
+
+    if (!list.some((p) => p.name === authorName)) {
+      list.unshift({
+        id: user?.id || "current-user",
+        name: authorName,
+        role: userRole as any,
+        color: "#087BFF",
+        online: true,
+      });
+    }
+
+    return list.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+  }, [projectMembers, onlinePresence, user?.id, authorName, userRole]);
 
   useEffect(() => {
     const targetIssueId = searchParams.get("issueId") || searchParams.get("issue");
@@ -246,18 +449,15 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const notify = useCallback((message: string, error = false) => pushNotice(message, { error, dedupeKey: error ? `error:${message}` : undefined }), [pushNotice]);
   const recordAction = useCallback((action: ReviewAction) => {
     record(action);
-    pushNotice(action.label, { undo: true });
-  }, [record, pushNotice]);
+  }, [record]);
   const handleUndo = useCallback(() => {
-    const label = undo();
+    undo();
     invalidateUndo();
-    if (label) notify(`Undone: ${label}`);
-  }, [undo, notify, invalidateUndo]);
+  }, [undo, invalidateUndo]);
   const handleRedo = useCallback(() => {
-    const label = redo();
+    redo();
     invalidateUndo();
-    if (label) notify(`Redone: ${label}`);
-  }, [redo, notify, invalidateUndo]);
+  }, [redo, invalidateUndo]);
   const issuesRef = useRef(issues);
   const nextIssueNumber = useRef(Math.max(0, ...issues.map((issue) => Number(issue.code.slice(1)) || 0)));
   useEffect(() => {
@@ -351,10 +551,13 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   }, [commentScope]);
 
   const submittedDraft = useRef<CommentDraft | null>(null);
+  const isSubmittingComment = useRef(false);
 
-  function submitComment() {
+  async function submitComment() {
     if (!canComment || (!commentDraft?.text.trim() && !commentDraft?.attachments?.length)) return;
+    if (isSubmittingComment.current) return;
     if (submittedDraft.current === commentDraft) return;
+    isSubmittingComment.current = true;
     submittedDraft.current = commentDraft;
 
     const draftText = commentDraft.text.trim();
@@ -384,7 +587,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             {
               id: crypto.randomUUID(),
               author: authorName,
-              authorRole: "owner" as const,
+              authorRole: userRole,
               body: draftText || fallbackTitle,
               createdAt: "Just now",
               attachments: draftAttachments,
@@ -409,13 +612,23 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         area: draftArea,
         anchorLabel: draftArea ? "Area" : "Pin",
       };
-      commitIssues(`Created feedback #${nextNum}`, (previous) => [
-        ...previous,
-        newIssue,
-      ], commentDraft.annotationId);
-      void syncIssueToSupabase(newIssue);
-      if (initialComments.length > 0) {
-        void syncCommentToSupabase(newIssue.id, initialComments[0]);
+
+      try {
+        if (project.id && !project.id.startsWith("proj_demo")) {
+          await syncIssueToSupabase(newIssue);
+          if (initialComments.length > 0) {
+            await syncCommentToSupabase(newIssue.id, initialComments[0]);
+          }
+        }
+        commitIssues(`Created feedback #${nextNum}`, (previous) => [
+          ...previous,
+          newIssue,
+        ], commentDraft.annotationId);
+      } catch (err: any) {
+        notify(err?.message || "Could not save feedback to server", true);
+        submittedDraft.current = null;
+        isSubmittingComment.current = false;
+        return;
       }
     }
 
@@ -427,49 +640,142 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setRailCollapsed(false);
     setMode("inspect");
     setActiveTool("select");
+    isSubmittingComment.current = false;
   }
 
   function handleDeleteIssue(issueId: string) {
-    handleDeleteIssues([issueId]);
+    void handleDeleteIssues([issueId]);
   }
 
-  function handleDeleteIssues(ids: string[]) {
+  async function handleDeleteIssues(ids: string[]) {
     if (isHistory) return;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length) return;
-    const label = targets.length === 1 ? `Deleted feedback ${targets[0].code}` : `Deleted ${targets.length} comments`;
-    commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
-    targets.forEach((issue) => {
-      void deleteIssueFromSupabase(issue.id);
-    });
-    if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
-    if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
-    setHoveredIssueId(null);
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#review-panel-feedback .feedback-row-open")?.focus({ preventScroll: true }));
+    try {
+      await Promise.all(
+        targets.map((issue) => {
+          if (issue.id && !issue.id.startsWith("issue-")) {
+            return deleteIssueFromSupabase(issue.id);
+          }
+          return Promise.resolve();
+        })
+      );
+      const label = targets.length === 1 ? `Deleted feedback ${targets[0].code}` : `Deleted ${targets.length} comments`;
+      commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
+      if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
+      if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
+      setHoveredIssueId(null);
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#review-panel-feedback .feedback-row-open")?.focus({ preventScroll: true }));
+    } catch (err: any) {
+      notify(err?.message || "Failed to delete feedback from server", true);
+    }
   }
 
-  function handleUpdateIssues(ids: string[], patch: IssuePatch) {
+  async function handleUpdateIssues(ids: string[], patch: IssuePatch) {
     if (isHistory) return false;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
-    if (!targets.length || patch.title !== undefined && !patch.title.trim()) return false;
+    if (!targets.length || (patch.title !== undefined && !patch.title.trim())) return false;
     const change = patch.title !== undefined ? { ...patch, title: patch.title.trim(), editedAt: "Just now" } : patch;
-    const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
-    const ok = commitIssues(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
-    if (ok) {
-      targets.forEach((issue) => {
-        if (change.status) {
-          void syncIssueStatusToSupabase(issue.id, change.status);
-        }
-      });
+    
+    try {
+      await Promise.all(
+        targets.map((issue) => {
+          if (issue.id && !issue.id.startsWith("issue-")) {
+            if (change.status && Object.keys(change).length === 1) {
+              return syncIssueStatusToSupabase(issue.id, change.status);
+            }
+            return updateIssueInSupabase(issue.id, change);
+          }
+          return Promise.resolve();
+        })
+      );
+      const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
+      const ok = commitIssues(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, (previous) => updateFeedback(previous, targets.map((issue) => issue.id), change));
+      return ok;
+    } catch (err: any) {
+      notify(err?.message || "Failed to update feedback on server", true);
+      return false;
     }
-    return ok;
   }
 
-  function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null) {
+  async function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null) {
     if (isHistory || !issuesRef.current.some((issue) => issue.id === issueId && issue.versionId === selectedVersionId)) return false;
-    if (patch && !patch.body.trim() && !patch.attachments?.length) return false;
-    return commitIssues(patch ? "Edited reply" : "Deleted reply", (previous) => changeReply(previous, issueId, replyId, patch));
+    if (patch && patch.body !== undefined && !patch.body.trim() && !patch.attachments?.length) return false;
+
+    try {
+      if (patch === null) {
+        if (!replyId.startsWith("demo-")) {
+          await deleteCommentFromSupabase(replyId);
+        }
+      } else {
+        if (!replyId.startsWith("demo-")) {
+          await updateCommentInSupabase(replyId, patch);
+        }
+      }
+      return commitIssues(patch ? "Edited reply" : "Deleted reply", (previous) => changeReply(previous, issueId, replyId, patch));
+    } catch (err: any) {
+      notify(err?.message || "Failed to update reply on server", true);
+      return false;
+    }
   }
+
+  const handleToggleReaction = useCallback((issueId: string, replyId: string | undefined, emoji: string) => {
+    let added = false;
+    let nextReactions: Record<string, string[]> = {};
+
+    setIssues((prev) =>
+      prev.map((issue) => {
+        if (issue.id !== issueId) return issue;
+        if (!replyId) {
+          const reactions = { ...(issue.reactions || {}) };
+          const users = new Set(reactions[emoji] || []);
+          if (users.has(authorName)) {
+            users.delete(authorName);
+            added = false;
+          } else {
+            users.add(authorName);
+            added = true;
+          }
+          if (users.size === 0) delete reactions[emoji];
+          else reactions[emoji] = Array.from(users);
+          nextReactions = reactions;
+          return { ...issue, reactions };
+        } else {
+          const comments = issue.comments.map((c) => {
+            if (c.id !== replyId) return c;
+            const reactions = { ...(c.reactions || {}) };
+            const users = new Set(reactions[emoji] || []);
+            if (users.has(authorName)) {
+              users.delete(authorName);
+              added = false;
+            } else {
+              users.add(authorName);
+              added = true;
+            }
+            if (users.size === 0) delete reactions[emoji];
+            else reactions[emoji] = Array.from(users);
+            nextReactions = reactions;
+            return { ...c, reactions };
+          });
+          return { ...issue, comments };
+        }
+      })
+    );
+
+    // Broadcast to peer clients via Realtime
+    realtimeChannelRef.current?.send({
+      type: "broadcast",
+      event: "REACTION_TOGGLED",
+      payload: { issueId, replyId, emoji, userName: authorName, added },
+    });
+
+    // Persist to Supabase
+    if (!replyId) {
+      void updateIssueInSupabase(issueId, { reactions: nextReactions }).catch(() => {});
+    } else {
+      void updateCommentInSupabase(replyId, { reactions: nextReactions }).catch(() => {});
+    }
+  }, [authorName]);
 
   const [issueFocusRequest, setIssueFocusRequest] = useState(0);
   const selectIssue = useCallback((id: string | null) => {
@@ -603,7 +909,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   const handleSelectTool = useCallback((tool: ToolId) => {
     setActiveTool(tool);
-    setMode(tool === "comment" ? "comment" : "inspect");
+    setMode("inspect");
     if (tool === "comment") {
       setDismissedDraftScopes((previous) => {
         if (!previous[commentScope]) return previous;
@@ -632,11 +938,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEscapeDismiss(mode !== "inspect" || activeTool !== "select", () => handleSelectTool("select"), ESCAPE_PRIORITY.tool);
 
   const handleModeChange = useCallback((m: AppMode) => {
-    if (m === "comment") { handleSelectTool("comment"); return; }
     setMode(m);
     if (m === "browse") setActiveTool(null);
     if (m === "inspect") setActiveTool((t) => !t || t === "comment" ? "select" : t);
-  }, [handleSelectTool]);
+  }, []);
 
   const hasCommentDraft = Boolean(commentDraft);
   const placeComment = useCallback((point: DocumentPoint, area?: IssueArea, annotationId?: string) => {
@@ -681,9 +986,13 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     recordAction({ label: "Changed viewport size", undo: () => { setViewportPreset(previousPreset); setCustomWidth(previousWidth); }, redo: () => { setViewportPreset(preset); if (width) setCustomWidth(width); } });
   }
 
-  function handleCreateProject(newProj: { name: string; websiteUrl: string; isCustom: boolean; slug: string }) {
-    const created = createProject(newProj);
-    navigate(`/projects/${created.id}/created`);
+  async function handleCreateProject(newProj: { name: string; websiteUrl: string; isCustom: boolean; slug: string }) {
+    try {
+      const created = await createProject(newProj);
+      navigate(`/projects/${created.id}/created`);
+    } catch (err: any) {
+      notify(err?.message || "Could not create project. Please try again.", true);
+    }
   }
 
   function handleUrlChange(newUrl: string) {
@@ -763,6 +1072,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       if (shape && !e.shiftKey) {
         handleSelectTool("markup");
         setActiveMarkup(shape);
+        if (shape === "highlight") setActiveColor("#eab308");
       }
       if (e.shiftKey && key === "l") { handleSelectTool("markup"); setActiveMarkup("arrow"); }
       if ((key === "c" && !e.shiftKey) || key === "3") handleSelectTool("comment");
@@ -784,7 +1094,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       onComment={placeComment} />
     {mode !== "browse" && <CommentLayer
       drawing={mode === "inspect" && activeTool === "markup"}
-      placing={canComment && mode === "comment" && !commentDraft}
+      placing={canComment && activeTool === "comment" && !commentDraft}
       draft={visibleCommentDraft} issues={issuesForPage}
       selectedId={canvasSelection === "issue" ? canvasIssueId : null}
       hoveredId={hoveredIssueId} onHover={setHoveredIssueId}
@@ -797,6 +1107,85 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       onDraftDismiss={dismissComment} onDraftSubmit={submitComment}
     />}
   </>;
+
+  if (accessStatus === "loading") {
+    return (
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-zinc-50 text-slate-600 gap-3">
+        <Loader2 className="animate-spin text-[#087BFF]" size={36} />
+        <p className="text-sm font-medium text-slate-500">Checking project access...</p>
+      </div>
+    );
+  }
+
+  if (accessStatus === "forbidden") {
+    return (
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-zinc-50 p-6 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mb-4 shadow-sm">
+          <Lock size={30} />
+        </div>
+        <h2 className="text-xl font-bold text-slate-800 mb-2">Access Denied</h2>
+        <p className="text-sm text-slate-600 max-w-md mb-6">
+          This project is private and you do not have permission to view it. Please contact the project owner to request access.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate("/projects")}
+          className="px-5 py-2.5 text-sm font-semibold text-white bg-[#087BFF] hover:bg-[#0052CC] rounded-xl shadow-md transition"
+        >
+          Back to Projects
+        </button>
+      </div>
+    );
+  }
+
+  if (accessStatus === "not_found") {
+    return (
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-zinc-50 p-6 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-red-50 border border-red-200 flex items-center justify-center text-red-500 mb-4 shadow-sm">
+          <AlertTriangle size={30} />
+        </div>
+        <h2 className="text-xl font-bold text-slate-800 mb-2">Project Not Found</h2>
+        <p className="text-sm text-slate-600 max-w-md mb-6">
+          The requested project does not exist or may have been deleted.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate("/projects")}
+          className="px-5 py-2.5 text-sm font-semibold text-white bg-[#087BFF] hover:bg-[#0052CC] rounded-xl shadow-md transition"
+        >
+          Back to Projects
+        </button>
+      </div>
+    );
+  }
+
+  if (accessStatus === "empty") {
+    return (
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-zinc-50 p-6 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#087BFF] mb-4 shadow-sm">
+          <Globe size={30} />
+        </div>
+        <h2 className="text-xl font-bold text-slate-800 mb-2">No Projects Available</h2>
+        <p className="text-sm text-slate-600 max-w-md mb-6">
+          You haven't created or joined any projects yet. Create a project to start reviewing websites.
+        </p>
+        <button
+          type="button"
+          onClick={openNewProject}
+          className="px-5 py-2.5 text-sm font-semibold text-white bg-[#087BFF] hover:bg-[#0052CC] rounded-xl shadow-md transition"
+        >
+          Create Project
+        </button>
+        {!clientReview && (
+          <NewProjectModal
+            isOpen={isNewProjectModalOpen}
+            onClose={closeNewProject}
+            onCreateProject={handleCreateProject}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <TooltipProvider>
@@ -821,14 +1210,14 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           canRedo={canRedo}
           onUndo={handleUndo}
           onRedo={handleRedo}
-          participants={PARTICIPANTS}
+          participants={participants}
         />
 
         {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
             {project.websiteUrl ? (
-              <ProxyPreview mode={mode} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => setRoute(path as DemoRoute)} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
+              <ProxyPreview mode={mode} activeTool={mode === "browse" ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => setRoute(path as DemoRoute)} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
                 width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
                 {reviewLayers}
               </ProxyPreview>
@@ -867,6 +1256,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                   <FeedbackPanel
                     key={`${project.id}:${selectedVersionId}`}
                     currentUserName={authorName}
+                    userRole={userRole}
                     readOnly={isHistory}
                     visible={activePanel === "feedback"}
                     completionRevision={completionRevision}
@@ -874,10 +1264,11 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                     onUpdateIssues={handleUpdateIssues}
                     onDeleteIssues={handleDeleteIssues}
                     onChangeReply={handleChangeReply}
+                    onToggleReaction={handleToggleReaction}
                     onNotify={notify}
-                    onCreate={() => handleModeChange("comment")}
+                    onCreate={() => handleSelectTool("comment")}
                     onStatusChange={(issueId, status) => {
-                      handleUpdateIssues([issueId], { status });
+                      void handleUpdateIssues([issueId], { status });
                     }}
                     onDeleteIssue={handleDeleteIssue}
                     issues={issuesForVersion}
@@ -885,15 +1276,30 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                     hoveredIssueId={hoveredIssueId}
                     onHoverIssue={setHoveredIssueId}
                     onSelectIssue={selectIssue}
-                    onReply={(issueId, comment) => {
+                    onReply={async (issueId, comment) => {
                       if (isHistory) return false;
                       const c = {
                         ...comment,
                         author: authorName,
-                        authorRole: user ? ("owner" as const) : ("guest" as const),
+                        authorRole: userRole,
                       };
-                      void syncCommentToSupabase(issueId, c);
-                      return commitIssues("Posted reply", (previous) => previous.map((issue) => issue.versionId === selectedVersionId && issue.id === issueId ? { ...issue, comments: [...issue.comments, c] } : issue));
+                      try {
+                        let finalComment = c;
+                        if (project.id && !project.id.startsWith("proj_demo")) {
+                          const saved = await syncCommentToSupabase(issueId, c);
+                          if (saved) finalComment = { ...c, id: saved.id };
+                        }
+                        return commitIssues("Posted reply", (previous) =>
+                          previous.map((issue) =>
+                            issue.versionId === selectedVersionId && issue.id === issueId
+                              ? { ...issue, comments: [...issue.comments, finalComment] }
+                              : issue
+                          )
+                        );
+                      } catch (err: any) {
+                        notify(err?.message || "Could not save reply to server", true);
+                        return false;
+                      }
                     }}
                     onClose={closePanel}
                   />
@@ -937,11 +1343,15 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             activeTool={mode === "browse" ? null : activeTool} activeMarkup={activeMarkup}
             activeColor={activeColor} onSelectColor={setActiveColor}
             onSelectTool={handleSelectTool}
-            onSelectMarkup={(tool) => { setActiveMarkup(tool); handleSelectTool("markup"); }}
+            onSelectMarkup={(tool) => {
+              setActiveMarkup(tool);
+              if (tool === "highlight") setActiveColor("#eab308");
+              handleSelectTool("markup");
+            }}
             disabled={isHistory}
           />
           <ReviewNotice notices={notices.map((notice) => ({ ...notice, undo: notice.undo && canUndo }))} onUndo={handleUndo} onDismiss={dismissNotice} />
-          {canComment && mode === "comment" && !commentDraft && <div className="comment-hint" role="status">
+          {canComment && activeTool === "comment" && !commentDraft && <div className="comment-hint" role="status">
             <span>Click to drop a pin or drag to select an area.</span>
             <button type="button" onClick={() => placeComment({ x: 50, y: 20 })}>Comment on page</button>
             <button type="button" aria-label="Exit comment tool" onClick={() => handleSelectTool("select")}><X size={14} /></button>

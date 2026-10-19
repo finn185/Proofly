@@ -3,11 +3,12 @@ import { LoaderCircle, AlertCircle } from "lucide-react";
 import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
-import type { AppMode } from "./types";
+import type { AppMode, ToolId } from "./types";
 import { PREVIEW_API as API, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
+  activeTool?: ToolId | null;
   projectId: string;
   websiteUrl: string;
   name: string;
@@ -22,7 +23,7 @@ interface Props {
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest }: Props) {
+export default function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -71,6 +72,11 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       send("NAVIGATE", { path: pagePath });
     }
   }, [pagePath]);
+  useEffect(() => {
+    if (phase === "live") {
+      send("SET_TEXT_EDIT_MODE", { enabled: activeTool === "edit-text" });
+    }
+  }, [activeTool, phase]);
   const prevDims = useRef({ width: geometry.width, height: geometry.height });
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("scroll"));
@@ -367,7 +373,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
       </div> : <>
         {session && <ReviewSurface width={width} availableWidth={availableWidth}>
           <iframe ref={frame} src={session.previewUrl} title={name} className="block w-full border-0 bg-white"
-            style={{ height, pointerEvents: isBrowsing ? "auto" : "none" }}
+            style={{ height, pointerEvents: isBrowsing || activeTool === "edit-text" ? "auto" : "none" }}
             sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
               checkSession.current();
@@ -377,7 +383,7 @@ export default function ProxyPreview({ mode = "inspect", projectId, websiteUrl, 
               );
             }}
             onError={() => { setPhase("error"); setError("Could not connect to preview page."); }} />
-          {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: isBrowsing ? "none" : "auto" }}>
+          {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: isBrowsing || activeTool === "edit-text" ? "none" : "auto" }}>
             <div style={{ position: "absolute", width: geometry.width, height: geometry.height, transform: `translate(${-geometry.x}px, ${-geometry.y}px)`, willChange: "transform" }}>
               <DocumentCoordinates.Provider value={geometry.height}><LegacyDocumentHeight.Provider value={height}>{children}</LegacyDocumentHeight.Provider></DocumentCoordinates.Provider>
             </div>

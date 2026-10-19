@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import { clearWorkspaceCache } from "@/workspace/store";
 
 export interface Profile {
   id: string;
@@ -54,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [isRecovery, setIsRecovery] = useState(false);
   const userDataRevision = useRef(0);
+  const prevUserId = useRef<string | null>(null);
 
   const fetchUserData = async (userId: string, userEmail?: string) => {
     const revision = ++userDataRevision.current;
@@ -103,6 +105,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: "owner",
         });
       }
+
+      // 3. Link any pending project invitations for this email
+      if (userEmail) {
+        try {
+          await supabase
+            .from("project_members")
+            .update({ user_id: userId, status: "active" })
+            .ilike("email", userEmail.trim())
+            .is("user_id", null);
+        } catch {
+          // ignore linking failure
+        }
+      }
     } catch {
       // ignore network errors, fallback retains state
     }
@@ -117,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active || authChanged) return;
       setSession(session);
       setUser(session?.user ?? null);
+      prevUserId.current = session?.user?.id ?? null;
       if (session?.user) {
         fetchUserData(session.user.id, session.user.email);
       }
@@ -141,11 +157,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (currentSession?.user) {
+        if (prevUserId.current && prevUserId.current !== currentSession.user.id) {
+          clearWorkspaceCache();
+        }
+        prevUserId.current = currentSession.user.id;
+
         // Database calls must run after the auth callback releases its session lock.
         profileTimer = window.setTimeout(() => {
           if (active) void fetchUserData(currentSession.user.id, currentSession.user.email);
         }, 0);
       } else {
+        if (prevUserId.current) {
+          clearWorkspaceCache();
+        }
+        prevUserId.current = null;
         setProfile(null);
         setWorkspace(null);
       }
@@ -193,6 +218,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    clearWorkspaceCache();
+    prevUserId.current = null;
     const { error } = await supabase.auth.signOut({ scope: "local" });
     if (error) throw error;
     ++userDataRevision.current;

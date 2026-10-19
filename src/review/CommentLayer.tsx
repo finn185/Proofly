@@ -678,7 +678,7 @@ export function CommentComposer({
     try {
       const uploaded = await Promise.all(
         files.map(async (file) => {
-          const res = await uploadImage(file);
+          const res = await uploadImage(file, { bucket: "attachments" });
           return {
             id: res.id || crypto.randomUUID(),
             name: res.name || file.name,
@@ -696,6 +696,10 @@ export function CommentComposer({
       setUploading(false);
     }
   }
+
+  useEffect(() => {
+    isSubmitting.current = false;
+  }, [draft.text, draft.attachments]);
 
   function handleFormSubmit() {
     if (isSubmitting.current || (!draft.text.trim() && !attachments.length)) return;

@@ -15,6 +15,79 @@ type Editing = { kind: "issue" | "reply"; id: string } | null;
 const EMPTY_DRAFT: Draft = { text: "", attachments: [] };
 const EMPTY_ATTACHMENTS: CommentAttachment[] = [];
 
+const POPULAR_EMOJIS = ["👍", "❤️", "😂", "🎉", "🚀", "👀", "🔥", "👏"];
+
+function ReactionChips({
+  reactions = {},
+  currentUserName,
+  onToggleReaction,
+  disabled,
+}: {
+  reactions?: Record<string, string[]>;
+  currentUserName?: string;
+  onToggleReaction: (emoji: string) => void;
+  disabled?: boolean;
+}) {
+  const entries = Object.entries(reactions).filter(([_, users]) => users && users.length > 0);
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+      {entries.map(([emoji, users]) => {
+        const hasReacted = currentUserName ? users.includes(currentUserName) : false;
+        const tooltip = users.length <= 3
+          ? users.join(", ")
+          : `${users.slice(0, 3).join(", ")} and ${users.length - 3} others`;
+
+        return (
+          <button
+            key={emoji}
+            type="button"
+            disabled={disabled}
+            title={tooltip}
+            onClick={() => onToggleReaction(emoji)}
+            className={cn(
+              "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border transition-colors cursor-pointer",
+              hasReacted
+                ? "bg-blue-50 border-blue-300 text-[#087BFF] font-semibold"
+                : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+            )}
+          >
+            <span className="text-sm leading-none">{emoji}</span>
+            <span className="text-[11px]">{users.length}</span>
+          </button>
+        );
+      })}
+
+      {!disabled && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex items-center justify-center size-6 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-700 transition-colors cursor-pointer"
+              title="Add reaction"
+              aria-label="Add reaction"
+            >
+              <Smile size={13} />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-auto p-1.5 shadow-md border-zinc-200 flex gap-1 bg-white">
+            {POPULAR_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => onToggleReaction(emoji)}
+                className="size-7 flex items-center justify-center rounded-md hover:bg-zinc-100 text-base transition-transform hover:scale-125 cursor-pointer"
+              >
+                {emoji}
+              </button>
+            ))}
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
 function Avatar({ name }: { name: string }) {
   const person = PARTICIPANTS.find((participant) => participant.name === name);
   const [failed, setFailed] = useState(false);
@@ -43,6 +116,7 @@ export default function FeedbackPanel({
   onDeleteIssues,
   onUpdateIssues,
   onChangeReply,
+  onToggleReaction,
   onNotify,
   readOnly,
   visible,
@@ -51,19 +125,22 @@ export default function FeedbackPanel({
   onCreate,
   onClose,
   currentUserName,
+  userRole = "reviewer",
 }: {
   currentUserName?: string;
+  userRole?: "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
   issues: Issue[];
   selectedIssueId: string | null;
   hoveredIssueId?: string | null;
   onHoverIssue?: (id: string | null) => void;
   onSelectIssue: (id: string | null) => void;
-  onReply: (issueId: string, comment: Comment) => boolean;
+  onReply: (issueId: string, comment: Comment) => Promise<boolean> | boolean;
   onStatusChange: (issueId: string, status: IssueStatus) => void;
   onDeleteIssue?: (issueId: string) => void;
   onDeleteIssues: (ids: string[]) => void;
-  onUpdateIssues: (ids: string[], patch: IssuePatch) => boolean;
-  onChangeReply: (issueId: string, replyId: string, patch: ReplyPatch | null) => boolean;
+  onUpdateIssues: (ids: string[], patch: IssuePatch) => Promise<boolean> | boolean;
+  onChangeReply: (issueId: string, replyId: string, patch: ReplyPatch | null) => Promise<boolean> | boolean;
+  onToggleReaction?: (issueId: string, replyId: string | undefined, emoji: string) => void;
   onNotify: (message: string, error?: boolean) => void;
   readOnly: boolean;
   visible: boolean;
@@ -81,6 +158,7 @@ export default function FeedbackPanel({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [isSubmittingReply, setIsSubmittingReply] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [picker, setPicker] = useState<"mention" | "emoji" | null>(null);
   const [preview, setPreview] = useState<CommentAttachment | null>(null);
@@ -203,7 +281,11 @@ export default function FeedbackPanel({
     try {
       const attachments = await Promise.all(
         files.map(async (file) => {
-          const res = await uploadImage(file);
+          const res = await uploadImage(file, {
+            bucket: "attachments",
+            projectId: active.projectId,
+            issueId: active.id,
+          });
           return {
             id: res.id || crypto.randomUUID(),
             name: res.name || file.name,
@@ -244,25 +326,29 @@ export default function FeedbackPanel({
     }
   }
 
-  function sendReply() {
-    if (!active || readOnly || uploading || lastSent.current === draft || (!draft.text.trim() && !draft.attachments.length))
+  async function sendReply() {
+    if (!active || readOnly || uploading || isSubmittingReply || (!draft.text.trim() && !draft.attachments.length))
       return;
-    if (
-      !onReply(active.id, {
+    setIsSubmittingReply(true);
+    try {
+      const ok = await onReply(active.id, {
         id: crypto.randomUUID(),
         author: currentUserName || "Reviewer",
-        authorRole: "owner",
+        authorRole: (userRole as any) || "reviewer",
         body: draft.text.trim(),
         createdAt: "Just now",
         attachments: draft.attachments,
-      })
-    )
-      return;
-    lastSent.current = draft;
-    updateDraft(active.id, () => EMPTY_DRAFT);
-    setError("");
-    setPicker(null);
-    requestAnimationFrame(() => replyInput.current?.focus());
+      });
+      if (ok) {
+        lastSent.current = draft;
+        updateDraft(active.id, () => EMPTY_DRAFT);
+        setError("");
+        setPicker(null);
+        requestAnimationFrame(() => replyInput.current?.focus());
+      }
+    } finally {
+      setIsSubmittingReply(false);
+    }
   }
 
   function locate() {
@@ -271,10 +357,17 @@ export default function FeedbackPanel({
   }
 
   function menu(issue: Issue) {
+    const canDelete = !readOnly && (userRole === "owner" || userRole === "admin" || (userRole === "reviewer" && issue.author === currentUserName));
+    const canResolve = !readOnly && userRole !== "client";
+    const canEdit = !readOnly && (userRole === "owner" || userRole === "admin" || issue.author === currentUserName);
+
     return (
       <IssueActions
         issue={issue}
         readOnly={readOnly}
+        canEdit={canEdit}
+        canResolve={canResolve}
+        canDelete={canDelete}
         onEdit={() => editIssue(issue)}
         onResolve={() => onStatusChange(issue.id, issue.status === "done" ? "reopened" : "done")}
         onDelete={() => onDeleteIssue?.(issue.id)}
@@ -627,7 +720,15 @@ export default function FeedbackPanel({
                   }}
                 />
               ) : (
-                <p className="feedback-message">{active.title}</p>
+                <>
+                  <p className="feedback-message">{active.title}</p>
+                  <ReactionChips
+                    reactions={active.reactions}
+                    currentUserName={currentUserName}
+                    disabled={readOnly}
+                    onToggleReaction={(emoji) => onToggleReaction?.(active.id, undefined, emoji)}
+                  />
+                </>
               )}
 
               {!readOnly && (
@@ -712,7 +813,7 @@ export default function FeedbackPanel({
                         {reply.createdAt}
                         {reply.editedAt ? " · Edited" : ""}
                       </time>
-                      {!readOnly && (
+                      {!readOnly && (userRole === "owner" || userRole === "admin" || reply.author === currentUserName) && (
                         <DropdownMenu>
                           <DropdownMenuTrigger
                             className="panel-icon-button reply-menu"
@@ -764,6 +865,12 @@ export default function FeedbackPanel({
                             <span>{attachment.name}</span>
                           </button>
                         ))}
+                        <ReactionChips
+                          reactions={reply.reactions}
+                          currentUserName={currentUserName}
+                          disabled={readOnly}
+                          onToggleReaction={(emoji) => onToggleReaction?.(active.id, reply.id, emoji)}
+                        />
                       </>
                     )}
                   </div>

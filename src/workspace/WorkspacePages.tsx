@@ -44,6 +44,7 @@ import {
   Image,
 } from "lucide-react";
 import { uploadImage } from "@/lib/upload";
+import { useAuth } from "@/lib/AuthContext";
 import {
   dateLabel,
   deleteProject,
@@ -55,9 +56,14 @@ import {
   useProjectProbes,
   useWorkspace,
   websiteUrl,
+  fetchProjectMembersFromSupabase,
   addProjectMember,
   removeProjectMember,
   updateProjectMemberRole,
+  getProjectRole,
+  canManageProject,
+  canManageMembers,
+  canDeleteProject,
   type Project,
   type ProjectMember,
 } from "./store";
@@ -179,6 +185,10 @@ function ReviewLink({
   project: Project;
   onError: (message: string) => void;
 }) {
+  const { user } = useAuth();
+  const { members } = useWorkspace();
+  const userRole = getProjectRole(project, members, user?.id, user?.email);
+  const canManage = canManageProject(userRole);
   const [action, setAction] = useState<"rotate" | "revoke" | null>(null);
   const [updatingAccess, setUpdatingAccess] = useState(false);
 
@@ -200,8 +210,11 @@ function ReviewLink({
           className="ws-link-access"
           role="switch"
           aria-checked={!!project.token}
-          disabled={updatingAccess}
-          onClick={() => setAction(project.token ? "revoke" : "rotate")}
+          disabled={updatingAccess || !canManage}
+          onClick={() => {
+            if (!canManage) return;
+            setAction(project.token ? "revoke" : "rotate");
+          }}
         >
           <Globe size={20} />
           <span>
@@ -259,30 +272,32 @@ function ReviewLink({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="ws-sub-btn"
-          style={{
-            fontSize: 12,
-            padding: "5px 12px",
-            whiteSpace: "nowrap",
-            borderColor: project.isPrivate ? "#CBD5E1" : "#86EFAC",
-            backgroundColor: "#FFFFFF",
-          }}
-          disabled={updatingAccess}
-          onClick={async () => {
-            setUpdatingAccess(true);
-            try {
-              await updateProjectAccess(project.id, { isPrivate: !project.isPrivate });
-            } catch {
-              onError("Could not update privacy setting.");
-            } finally {
-              setUpdatingAccess(false);
-            }
-          }}
-        >
-          {project.isPrivate ? "Switch to Public" : "Make Private"}
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            className="ws-sub-btn"
+            style={{
+              fontSize: 12,
+              padding: "5px 12px",
+              whiteSpace: "nowrap",
+              borderColor: project.isPrivate ? "#CBD5E1" : "#86EFAC",
+              backgroundColor: "#FFFFFF",
+            }}
+            disabled={updatingAccess}
+            onClick={async () => {
+              setUpdatingAccess(true);
+              try {
+                await updateProjectAccess(project.id, { isPrivate: !project.isPrivate });
+              } catch {
+                onError("Could not update privacy setting.");
+              } finally {
+                setUpdatingAccess(false);
+              }
+            }}
+          >
+            {project.isPrivate ? "Switch to Public" : "Make Private"}
+          </button>
+        )}
       </div>
 
       <CopyLink project={project} />
@@ -306,16 +321,18 @@ function ReviewLink({
           </a>
         </div>
       )}
-      <div className="ws-card-btn-row">
-        <button
-          type="button"
-          className="ws-sub-btn"
-          onClick={() => setAction("rotate")}
-        >
-          <RefreshCw size={12} />
-          {project.token ? "Rotate link" : "Create new link"}
-        </button>
-      </div>
+      {canManage && (
+        <div className="ws-card-btn-row">
+          <button
+            type="button"
+            className="ws-sub-btn"
+            onClick={() => setAction("rotate")}
+          >
+            <RefreshCw size={12} />
+            {project.token ? "Rotate link" : "Create new link"}
+          </button>
+        </div>
+      )}
 
       {action && (
         <Dialog
@@ -1370,8 +1387,15 @@ export function ExecutiveDashboard() {
 /* Figma & Linear Task Inspector Drawer */
 /* Tab 4: Members Management Tab (QUẢN LÝ MEMBER) */
 function ProjectMembersTab({ project }: { project: Project }) {
+  const { user } = useAuth();
   const { members } = useWorkspace();
   const projectMembersList = members.filter((m) => m.projectId === project.id);
+  const userRole = getProjectRole(project, projectMembersList, user?.id, user?.email);
+  const canManage = canManageMembers(userRole);
+
+  useEffect(() => {
+    void fetchProjectMembersFromSupabase(project.id);
+  }, [project.id]);
 
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [name, setName] = useState("");
@@ -1379,8 +1403,9 @@ function ProjectMembersTab({ project }: { project: Project }) {
   const [role, setRole] = useState<ProjectMember["role"]>("reviewer");
   const [status, setStatus] = useState<ProjectMember["status"]>("active");
   const [error, setError] = useState("");
+  const [inviting, setInviting] = useState(false);
 
-  const handleInvite = (e: React.FormEvent) => {
+  const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     if (!name.trim() || !email.trim()) {
@@ -1396,9 +1421,10 @@ function ProjectMembersTab({ project }: { project: Project }) {
       "#06B6D4",
     ];
     const avatarColor = colors[Math.floor(Math.random() * colors.length)];
+    setInviting(true);
 
     try {
-      addProjectMember({
+      await addProjectMember({
         projectId: project.id,
         name: name.trim(),
         email: email.trim().toLowerCase(),
@@ -1406,14 +1432,14 @@ function ProjectMembersTab({ project }: { project: Project }) {
         status,
         avatarColor,
       });
-    } catch {
-      setError("Could not save this member. Please try again.");
-      return;
+      setName("");
+      setEmail("");
+      setIsInviteOpen(false);
+    } catch (err: any) {
+      setError(err?.message || "Could not save this member. Please try again.");
+    } finally {
+      setInviting(false);
     }
-
-    setName("");
-    setEmail("");
-    setIsInviteOpen(false);
   };
 
   return (
@@ -1429,14 +1455,16 @@ function ProjectMembersTab({ project }: { project: Project }) {
           </div>
         </div>
 
-        <button
-          type="button"
-          className="ws-btn-primary"
-          onClick={() => setIsInviteOpen(true)}
-        >
-          <UserPlus size={14} />
-          <span>Invite People</span>
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            className="ws-btn-primary"
+            onClick={() => setIsInviteOpen(true)}
+          >
+            <UserPlus size={14} />
+            <span>Invite People</span>
+          </button>
+        )}
       </div>
 
       {/* Members Table */}
@@ -1507,7 +1535,7 @@ function ProjectMembersTab({ project }: { project: Project }) {
                       className="ws-member-actions"
                       style={{ justifyContent: "flex-end" }}
                     >
-                      {m.role !== "owner" && (
+                      {canManage && m.role !== "owner" && (
                         <ActionMenu
                           label={`Manage ${m.name}`}
                           trigger={<MoreHorizontal size={18} />}
@@ -1516,9 +1544,13 @@ function ProjectMembersTab({ project }: { project: Project }) {
                             (nextRole) => (
                               <ActionItem
                                 key={nextRole}
-                                onSelect={() =>
-                                  updateProjectMemberRole(m.id, nextRole)
-                                }
+                                onSelect={async () => {
+                                  try {
+                                    await updateProjectMemberRole(m.id, nextRole);
+                                  } catch (err: any) {
+                                    alert(err?.message || "Could not update member role.");
+                                  }
+                                }}
                               >
                                 Set role: {nextRole}
                                 {m.role === nextRole ? " ✓" : ""}
@@ -1526,11 +1558,16 @@ function ProjectMembersTab({ project }: { project: Project }) {
                             ),
                           )}
                           <ActionItem
-                            onSelect={() => {
+                            onSelect={async () => {
                               if (
                                 window.confirm(`Remove ${m.name} from project?`)
-                              )
-                                removeProjectMember(m.id);
+                              ) {
+                                try {
+                                  await removeProjectMember(m.id);
+                                } catch (err: any) {
+                                  alert(err?.message || "Could not remove member.");
+                                }
+                              }
                             }}
                           >
                             Remove member
@@ -1631,8 +1668,8 @@ function ProjectMembersTab({ project }: { project: Project }) {
               >
                 Cancel
               </button>
-              <button type="submit" className="ws-btn-primary">
-                <UserPlus size={14} /> Add Member
+              <button type="submit" className="ws-btn-primary" disabled={inviting}>
+                <UserPlus size={14} /> {inviting ? "Adding..." : "Add Member"}
               </button>
             </div>
           </form>
@@ -1651,6 +1688,12 @@ function SettingsForm({
   project: Project;
   onError: (message: string) => void;
 }) {
+  const { user } = useAuth();
+  const { members } = useWorkspace();
+  const userRole = getProjectRole(project, members, user?.id, user?.email);
+  const canManage = canManageProject(userRole);
+  const canDelete = canDeleteProject(userRole);
+
   const [name, setName] = useState(project.name);
   const [url, setUrl] = useState(project.websiteUrl);
   const [previewImageUrl, setPreviewImageUrl] = useState(project.previewImageUrl || "");
@@ -1662,13 +1705,13 @@ function SettingsForm({
   const navigate = useNavigate();
 
   async function handleCoverUpload(file: File) {
-    if (uploadingCover) return;
+    if (uploadingCover || !canManage) return;
     setUploadingCover(true);
     onError("");
     try {
-      const res = await uploadImage(file);
+      const res = await uploadImage(file, { bucket: "project-previews" });
       setPreviewImageUrl(res.url);
-      updateProject(project.id, { previewImageUrl: res.url });
+      await updateProject(project.id, { previewImageUrl: res.url });
       setSaved("Cover image updated successfully.");
       setTimeout(() => setSaved(""), 3000);
     } catch (err) {
@@ -1683,13 +1726,14 @@ function SettingsForm({
       {/* General Settings */}
       <form
         className="ws-card-clean ws-settings-section"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
+          if (!canManage) return;
           onError("");
           try {
             if (!name.trim()) throw new Error("Project name is required.");
             const next = websiteUrl(url);
-            updateProject(project.id, {
+            await updateProject(project.id, {
               name: name.trim(),
               websiteUrl: next,
               previewImageUrl: previewImageUrl || undefined,
@@ -1720,7 +1764,11 @@ function SettingsForm({
           </span>
           <div>
             <h3>Project Information</h3>
-            <p>Basic details and cover image about your project.</p>
+            <p>
+              {canManage
+                ? "Basic details and cover image about your project."
+                : "View-only access: only project owners and admins can edit project details."}
+            </p>
           </div>
         </div>
         <div className="ws-settings-fields">
@@ -1729,6 +1777,7 @@ function SettingsForm({
             <input
               id="settings-project-name"
               required
+              disabled={!canManage}
               maxLength={80}
               value={name}
               onChange={(e) => {
@@ -1745,6 +1794,7 @@ function SettingsForm({
               <input
                 id="settings-project-url"
                 required
+                disabled={!canManage}
                 value={url}
                 onChange={(e) => {
                   setUrl(e.target.value);
@@ -1804,56 +1854,60 @@ function SettingsForm({
                 )}
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <input
-                  ref={coverInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handleCoverUpload(file);
-                    e.target.value = "";
-                  }}
-                />
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="ws-sub-btn"
-                    disabled={uploadingCover}
-                    onClick={() => coverInputRef.current?.click()}
-                  >
-                    <Upload size={13} />
-                    {uploadingCover ? "Uploading..." : previewImageUrl ? "Change Cover" : "Upload Cover"}
-                  </button>
-                  {previewImageUrl && (
+              {canManage && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleCoverUpload(file);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div style={{ display: "flex", gap: 8 }}>
                     <button
                       type="button"
                       className="ws-sub-btn"
-                      style={{ color: "#EF4444" }}
-                      onClick={() => {
-                        setPreviewImageUrl("");
-                        updateProject(project.id, { previewImageUrl: undefined });
-                      }}
+                      disabled={uploadingCover}
+                      onClick={() => coverInputRef.current?.click()}
                     >
-                      <Trash2 size={13} />
-                      Remove
+                      <Upload size={13} />
+                      {uploadingCover ? "Uploading..." : previewImageUrl ? "Change Cover" : "Upload Cover"}
                     </button>
-                  )}
+                    {previewImageUrl && (
+                      <button
+                        type="button"
+                        className="ws-sub-btn"
+                        style={{ color: "#EF4444" }}
+                        onClick={async () => {
+                          setPreviewImageUrl("");
+                          await updateProject(project.id, { previewImageUrl: undefined });
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <small className="ws-clean-hint" style={{ margin: 0 }}>
+                    Recommended: 16:9 ratio, PNG, JPG, or WebP up to 10 MB.
+                  </small>
                 </div>
-                <small className="ws-clean-hint" style={{ margin: 0 }}>
-                  Recommended: 16:9 ratio, PNG, JPG, or WebP up to 10 MB.
-                </small>
-              </div>
+              )}
             </div>
           </div>
 
-          <div className="ws-form-action-row">
-            {saved && <span className="ws-saved-badge">{saved}</span>}
-            <button type="submit" className="ws-btn-primary">
-              Save Changes
-            </button>
-          </div>
+          {canManage && (
+            <div className="ws-form-action-row">
+              {saved && <span className="ws-saved-badge">{saved}</span>}
+              <button type="submit" className="ws-btn-primary">
+                Save Changes
+              </button>
+            </div>
+          )}
         </div>
       </form>
 
@@ -1872,61 +1926,67 @@ function SettingsForm({
       </section>
 
       {/* Danger Zone */}
-      <section className="ws-card-clean ws-card-danger ws-settings-section">
-        <div className="ws-settings-intro">
-          <span className="ws-feature-icon ws-tone-red">
-            <Trash2 size={25} />
-          </span>
+      {(canManage || canDelete) && (
+        <section className="ws-card-clean ws-card-danger ws-settings-section">
+          <div className="ws-settings-intro">
+            <span className="ws-feature-icon ws-tone-red">
+              <Trash2 size={25} />
+            </span>
+            <div>
+              <h3>Danger Zone</h3>
+              <p>Manage or permanently remove your project.</p>
+            </div>
+          </div>
           <div>
-            <h3>Danger Zone</h3>
-            <p>Manage or permanently remove your project.</p>
-          </div>
-        </div>
-        <div>
-          <div className="ws-danger-item">
-            <div>
-              <strong>
-                {project.archived ? "Restore Project" : "Archive Project"}
-              </strong>
-              <p>
-                {project.archived
-                  ? "Move this project back to active review dashboard."
-                  : "Hide this project from your dashboard. You can restore it later."}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="ws-sub-btn"
-              onClick={() => {
-                try {
-                  updateProject(project.id, { archived: !project.archived });
-                } catch {
-                  onError("Could not update archive status.");
-                }
-              }}
-            >
-              <Archive size={13} />
-              {project.archived ? "Restore" : "Archive"}
-            </button>
-          </div>
+            {canManage && (
+              <div className="ws-danger-item">
+                <div>
+                  <strong>
+                    {project.archived ? "Restore Project" : "Archive Project"}
+                  </strong>
+                  <p>
+                    {project.archived
+                      ? "Move this project back to active review dashboard."
+                      : "Hide this project from your dashboard. You can restore it later."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="ws-sub-btn"
+                  onClick={async () => {
+                    try {
+                      await updateProject(project.id, { archived: !project.archived });
+                    } catch {
+                      onError("Could not update archive status.");
+                    }
+                  }}
+                >
+                  <Archive size={13} />
+                  {project.archived ? "Restore" : "Archive"}
+                </button>
+              </div>
+            )}
 
-          <div className="ws-danger-item">
-            <div>
-              <strong className="text-rose-600">Delete Project</strong>
-              <p>
-                Permanently remove this website and all associated comments.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="ws-btn-danger"
-              onClick={() => setConfirm(true)}
-            >
-              <Trash2 size={13} /> Delete
-            </button>
+            {canDelete && (
+              <div className="ws-danger-item">
+                <div>
+                  <strong className="text-rose-600">Delete Project</strong>
+                  <p>
+                    Permanently remove this website and all associated comments.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="ws-btn-danger"
+                  onClick={() => setConfirm(true)}
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {confirm && (
         <Dialog title="Delete project?" close={() => setConfirm(false)}>
@@ -1947,10 +2007,10 @@ function SettingsForm({
             </button>
             <button
               className="ws-btn-danger"
-              disabled={deleteName !== project.name}
-              onClick={() => {
+              disabled={deleteName !== project.name || !canDelete}
+              onClick={async () => {
                 try {
-                  deleteProject(project.id);
+                  await deleteProject(project.id);
                   navigate("/dashboard");
                 } catch {
                   onError("Could not delete project.");

@@ -370,12 +370,13 @@ export default memo(function AnnotationLayer({
       return;
     }
 
+    const defaultMarkupColor = markup === "highlight" ? (color && color !== "#087BFF" ? color : "#eab308") : (color || "#087BFF");
     const item: Annotation =
       annotation ?? {
         id: crypto.randomUUID(),
         scope,
         kind: markup,
-        color: color || "#087BFF",
+        color: defaultMarkupColor,
         ...position,
         w: 0.1,
         h: 0.1,

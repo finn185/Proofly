@@ -6,7 +6,13 @@ import { supabase } from "@/lib/supabase";
 export const LIVE_STATES = ["PROBING", "READY", "TEMPORARY_ERROR", "UNSUPPORTED"] as const;
 export type LiveState = typeof LIVE_STATES[number];
 export const ISSUE_STATES = ["new", "in-progress", "in-review", "done"] as const;
-export const issueLabel: Record<string, string> = { new: "NEW", "in-progress": "IN_PROGRESS", "in-review": "IN_REVIEW", done: "DONE", reopened: "NEW" };
+export const issueLabel: Record<string, string> = {
+  new: "NEW",
+  "in-progress": "IN_PROGRESS",
+  "in-review": "IN_REVIEW",
+  done: "DONE",
+  reopened: "NEW",
+};
 
 export interface Project {
   id: string;
@@ -28,12 +34,15 @@ export interface Project {
   ownerId?: string;
 }
 
+export type ProjectRole = "owner" | "admin" | "reviewer" | "client" | "approver";
+
 export interface ProjectMember {
   id: string;
   projectId: string;
+  userId?: string | null;
   name: string;
   email: string;
-  role: "owner" | "admin" | "reviewer" | "client" | "approver";
+  role: ProjectRole;
   status: "active" | "invited";
   avatarColor: string;
   joinedAt: string;
@@ -59,6 +68,24 @@ const LEGACY_SEED_IDS = new Set([
 const seed: Project[] = [];
 const seedIssues: Issue[] = [];
 const seedMembers: ProjectMember[] = [];
+
+/** Clear all cached project data when switching accounts or signing out. */
+export function clearWorkspaceCache() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(FEEDBACK);
+    localStorage.removeItem(MEMBERS_KEY);
+    localStorage.removeItem("proofly-current-project-v1");
+    localStorage.removeItem("proofly-annotations-v1");
+    localStorage.removeItem("proofly-headlines-v1");
+    localStorage.removeItem("proofly-demo-feedback-v1");
+    localStorage.removeItem("proofly-next-feedback-number-v1");
+    window.dispatchEvent(new Event(EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // Automatic cleanup of legacy demo caches on browser load
 if (typeof window !== "undefined") {
@@ -158,6 +185,7 @@ export function mapDbProject(db: any): Project {
 }
 
 export function mapDbIssue(row: any): Issue {
+  const issueReactions = row.client_device_info?.reactions || row.reactions || undefined;
   return {
     id: row.id,
     projectId: row.project_id,
@@ -171,21 +199,32 @@ export function mapDbIssue(row: any): Issue {
     category: row.category || "content",
     type: row.type || "Bug",
     author: row.author || "Reviewer",
-    createdAt: "Just now",
+    createdAt: row.created_at ? dateLabel(new Date(row.created_at).getTime()) : "Just now",
     createdAtTimestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
     anchor: row.anchor_data || undefined,
     area: row.area_data || undefined,
     clientDeviceInfo: row.client_device_info || undefined,
     anchorLabel: row.area_data ? "Area" : "Pin",
+    reactions: issueReactions,
     comments: Array.isArray(row.comments)
-      ? row.comments.map((c: any) => ({
-          id: c.id,
-          author: c.author,
-          authorRole: c.author_role || "guest",
-          body: c.body,
-          attachments: c.attachments || [],
-          createdAt: "Just now",
-        }))
+      ? row.comments.map((c: any) => {
+          const reactionsAttachment = Array.isArray(c.attachments)
+            ? c.attachments.find((a: any) => a?.id === "__reactions__")
+            : null;
+          const cleanAttachments = Array.isArray(c.attachments)
+            ? c.attachments.filter((a: any) => a?.id !== "__reactions__")
+            : [];
+          return {
+            id: c.id,
+            author: c.author,
+            authorRole: (c.author_role as any) || "guest",
+            body: c.body,
+            attachments: cleanAttachments,
+            reactions: reactionsAttachment?.reactions || c.reactions || undefined,
+            createdAt: c.created_at ? dateLabel(new Date(c.created_at).getTime()) : "Just now",
+            createdAtTimestamp: c.created_at ? new Date(c.created_at).getTime() : Date.now(),
+          };
+        })
       : [],
   };
 }
@@ -227,35 +266,47 @@ function save(items: Project[]) {
   window.dispatchEvent(new Event(EVENT));
 }
 
-export function updateProject(id: string, patch: Partial<Project>) {
+/** Update project in Supabase first; only update local state once server confirms. */
+export async function updateProject(id: string, patch: Partial<Project>): Promise<void> {
+  await syncProjectPatchToSupabase(id, patch);
   save(projects().map((p) => (p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p)));
-  void syncProjectPatchToSupabase(id, patch);
 }
 
 /** Link and privacy changes are only confirmed after the server persists them. */
-export async function updateProjectAccess(id: string, patch: Pick<Partial<Project>, "token" | "previousTokens" | "isPrivate">) {
+export async function updateProjectAccess(
+  id: string,
+  patch: Pick<Partial<Project>, "token" | "previousTokens" | "isPrivate">
+): Promise<void> {
   const current = projects().find((p) => p.id === id);
   if (!current) throw new Error("Project not found");
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
-    const { data, error } = await supabase.from("projects").update({
-      ...(patch.token !== undefined ? { token: patch.token } : {}),
-      check_message: buildCheckEnvelope({ ...current, ...patch }),
-      updated_at: new Date().toISOString(),
-    }).eq("id", id).select("*").abortSignal(controller.signal).single();
-    if (error || !data) throw error || new Error("Project could not be updated");
-    save(projects().map((p) => p.id === id ? mapDbProject(data) : p));
+    const { data, error } = await supabase
+      .from("projects")
+      .update({
+        ...(patch.token !== undefined ? { token: patch.token } : {}),
+        check_message: buildCheckEnvelope({ ...current, ...patch }),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .select("*")
+      .abortSignal(controller.signal)
+      .single();
+
+    if (error || !data) throw error || new Error("Project access settings could not be updated");
+    save(projects().map((p) => (p.id === id ? mapDbProject(data) : p)));
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-export function toggleProjectPin(id: string) {
+export async function toggleProjectPin(id: string): Promise<void> {
   const current = projects().find((p) => p.id === id);
-  const nextPinned = !current?.pinned;
+  if (!current) return;
+  const nextPinned = !current.pinned;
+  await syncProjectPatchToSupabase(id, { pinned: nextPinned });
   save(projects().map((p) => (p.id === id ? { ...p, pinned: nextPinned } : p)));
-  void syncProjectPatchToSupabase(id, { pinned: nextPinned });
 }
 
 export function slugify(value: string) {
@@ -290,165 +341,154 @@ export function websiteUrl(value: string) {
   return url.href;
 }
 
-export async function syncProjectToSupabase(p: Project) {
-  try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const user = sessionData?.session?.user;
-    let workspaceId: string | null = null;
-    if (user) {
-      const { data: member } = await supabase
-        .from("workspace_members")
-        .select("workspace_id")
-        .eq("user_id", user.id)
-        .limit(1)
-        .maybeSingle();
-      if (member) {
-        workspaceId = member.workspace_id;
-      } else {
-        const { data: ws } = await supabase
-          .from("workspaces")
-          .select("id")
-          .eq("owner_id", user.id)
-          .limit(1)
-          .maybeSingle();
-        if (ws) workspaceId = ws.id;
-      }
-    }
-    if (!workspaceId) {
-      const { data: anyWs } = await supabase.from("workspaces").select("id").limit(1).maybeSingle();
-      if (anyWs) workspaceId = anyWs.id;
-    }
+export async function syncProjectPatchToSupabase(id: string, patch: Partial<Project>): Promise<void> {
+  const current = projects().find((p) => p.id === id);
+  const updateObj: Record<string, any> = {};
+  if (patch.name !== undefined) updateObj.name = patch.name;
+  if (patch.status !== undefined) updateObj.status = patch.status;
+  if (patch.websiteUrl !== undefined) updateObj.website_url = patch.websiteUrl;
+  if (patch.pinned !== undefined) updateObj.pinned = patch.pinned;
+  if (patch.archived !== undefined) updateObj.archived = patch.archived;
+  if (patch.checkedAt !== undefined) updateObj.checked_at = new Date(patch.checkedAt).toISOString();
+  if (patch.token !== undefined) updateObj.token = patch.token;
+  if (patch.previewImageUrl !== undefined) updateObj.preview_image_url = patch.previewImageUrl;
 
-    if (workspaceId) {
-      const envelope = buildCheckEnvelope({
-        checkMessage: p.checkMessage,
-        isPrivate: p.isPrivate,
-        previousTokens: p.previousTokens,
-      });
+  if (
+    patch.checkMessage !== undefined ||
+    patch.isPrivate !== undefined ||
+    patch.previousTokens !== undefined
+  ) {
+    updateObj.check_message = buildCheckEnvelope({
+      checkMessage: patch.checkMessage !== undefined ? patch.checkMessage : current?.checkMessage,
+      isPrivate: patch.isPrivate !== undefined ? patch.isPrivate : current?.isPrivate,
+      previousTokens: patch.previousTokens !== undefined ? patch.previousTokens : current?.previousTokens,
+    });
+  }
+  updateObj.updated_at = new Date().toISOString();
 
-      const { error: pErr } = await supabase.from("projects").upsert({
-        id: p.id,
-        workspace_id: workspaceId,
-        owner_id: user?.id || null,
-        name: p.name,
-        slug: p.slug,
-        website_url: p.websiteUrl,
-        is_custom: p.isCustom,
-        status: p.status,
-        token: p.token,
-        preview_image_url: p.previewImageUrl || null,
-        pinned: p.pinned || false,
-        archived: p.archived || false,
-        check_message: envelope,
-      });
-
-      if (!pErr) {
-        await supabase.from("review_versions").upsert(
-          {
-            project_id: p.id,
-            ordinal: 1,
-            title: "Version 1",
-            state: "in-review",
-            is_current: true,
-            created_by: user?.id || null,
-          },
-          { onConflict: "project_id, ordinal" }
-        );
-
-        await supabase.from("project_pages").upsert(
-          {
-            project_id: p.id,
-            pathname: "/",
-            title: "Homepage",
-          },
-          { onConflict: "project_id, pathname" }
-        );
-
-        if (user) {
-          await supabase.from("project_members").upsert(
-            {
-              project_id: p.id,
-              user_id: user.id,
-              email: user.email || "",
-              name: user.user_metadata?.name || user.email?.split("@")[0] || "Owner",
-              role: "owner",
-              status: "active",
-            },
-            { onConflict: "project_id, email" }
-          );
-        }
-      }
-    }
-  } catch (err) {
-    console.warn("Could not sync project to Supabase:", err);
+  if (Object.keys(updateObj).length > 1) {
+    const { error } = await supabase.from("projects").update(updateObj).eq("id", id);
+    if (error) throw error;
   }
 }
 
-export async function syncProjectPatchToSupabase(id: string, patch: Partial<Project>) {
-  try {
-    const current = projects().find((p) => p.id === id);
-    const updateObj: Record<string, any> = {};
-    if (patch.name !== undefined) updateObj.name = patch.name;
-    if (patch.status !== undefined) updateObj.status = patch.status;
-    if (patch.websiteUrl !== undefined) updateObj.website_url = patch.websiteUrl;
-    if (patch.pinned !== undefined) updateObj.pinned = patch.pinned;
-    if (patch.archived !== undefined) updateObj.archived = patch.archived;
-    if (patch.checkedAt !== undefined) updateObj.checked_at = new Date(patch.checkedAt).toISOString();
-    if (patch.token !== undefined) updateObj.token = patch.token;
-    if (patch.previewImageUrl !== undefined) updateObj.preview_image_url = patch.previewImageUrl;
-
-    if (
-      patch.checkMessage !== undefined ||
-      patch.isPrivate !== undefined ||
-      patch.previousTokens !== undefined
-    ) {
-      updateObj.check_message = buildCheckEnvelope({
-        checkMessage: patch.checkMessage !== undefined ? patch.checkMessage : current?.checkMessage,
-        isPrivate: patch.isPrivate !== undefined ? patch.isPrivate : current?.isPrivate,
-        previousTokens: patch.previousTokens !== undefined ? patch.previousTokens : current?.previousTokens,
-      });
-    }
-    updateObj.updated_at = new Date().toISOString();
-
-    if (Object.keys(updateObj).length > 1) {
-      await supabase.from("projects").update(updateObj).eq("id", id);
-    }
-  } catch (err) {
-    console.warn("Could not patch project in Supabase:", err);
-  }
-}
-
-export function createProject(input: {
+/** Create a new project; persists to Supabase first before updating local state. */
+export async function createProject(input: {
   name: string;
   websiteUrl: string;
   slug?: string;
   isCustom: boolean;
-}) {
+}): Promise<Project> {
   const url = websiteUrl(input.websiteUrl);
   const all = projects();
   const base = slugify(input.slug || input.name);
   let slug = base;
   let n = 2;
   while (all.some((p) => p.slug === slug)) slug = `${base}-${n++}`;
-  
-  // Use standard UUID format so Supabase accepts it cleanly
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData?.session?.user;
+
+  let workspaceId: string | null = null;
+  if (user) {
+    const { data: member } = await supabase
+      .from("workspace_members")
+      .select("workspace_id")
+      .eq("user_id", user.id)
+      .limit(1)
+      .maybeSingle();
+
+    if (member) {
+      workspaceId = member.workspace_id;
+    } else {
+      const { data: ws } = await supabase
+        .from("workspaces")
+        .select("id")
+        .eq("owner_id", user.id)
+        .limit(1)
+        .maybeSingle();
+      if (ws) workspaceId = ws.id;
+    }
+  }
+
+  if (!workspaceId) {
+    const { data: anyWs } = await supabase.from("workspaces").select("id").limit(1).maybeSingle();
+    if (anyWs) workspaceId = anyWs.id;
+  }
+
+  if (!workspaceId) {
+    throw new Error("No active workspace found. Please make sure you are signed in.");
+  }
+
   const id = crypto.randomUUID();
   const token = crypto.randomUUID().replace(/-/g, "");
 
-  const p: Project = {
-    ...input,
-    websiteUrl: url,
-    id,
-    slug,
-    token,
-    status: "PROBING",
-    archived: false,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  };
+  const envelope = buildCheckEnvelope({
+    isPrivate: false,
+    previousTokens: [],
+  });
 
+  const { data: createdRow, error: pErr } = await supabase
+    .from("projects")
+    .insert({
+      id,
+      workspace_id: workspaceId,
+      owner_id: user?.id || null,
+      name: input.name,
+      slug,
+      website_url: url,
+      is_custom: input.isCustom,
+      status: "PROBING",
+      token,
+      pinned: false,
+      archived: false,
+      check_message: envelope,
+    })
+    .select("*")
+    .single();
+
+  if (pErr || !createdRow) {
+    throw pErr || new Error("Failed to create project in database");
+  }
+
+  // Create initial review version & homepage record
+  await supabase.from("review_versions").upsert(
+    {
+      project_id: id,
+      ordinal: 1,
+      title: "Version 1",
+      state: "in-review",
+      is_current: true,
+      created_by: user?.id || null,
+    },
+    { onConflict: "project_id, ordinal" }
+  );
+
+  await supabase.from("project_pages").upsert(
+    {
+      project_id: id,
+      pathname: "/",
+      title: "Homepage",
+    },
+    { onConflict: "project_id, pathname" }
+  );
+
+  if (user) {
+    await supabase.from("project_members").upsert(
+      {
+        project_id: id,
+        user_id: user.id,
+        email: user.email || "",
+        name: user.user_metadata?.name || user.email?.split("@")[0] || "Owner",
+        role: "owner",
+        status: "active",
+      },
+      { onConflict: "project_id, email" }
+    );
+  }
+
+  const p = mapDbProject(createdRow);
   save([...all, p]);
-  void syncProjectToSupabase(p);
   return p;
 }
 
@@ -459,16 +499,10 @@ export async function fetchProjectsFromSupabase(): Promise<Project[]> {
       .select("*")
       .order("created_at", { ascending: false });
 
-    if (error || !data || data.length === 0) return projects();
+    if (error || !data) return projects();
     const mapped = data.map(mapDbProject);
-    const local = projects();
-    const map = new Map<string, Project>();
-    for (const p of local) map.set(p.id, p);
-    for (const p of mapped) map.set(p.id, p);
-    const merged = Array.from(map.values());
-    localStorage.setItem(KEY, JSON.stringify(merged));
-    window.dispatchEvent(new Event(EVENT));
-    return merged;
+    save(mapped);
+    return mapped;
   } catch {
     return projects();
   }
@@ -476,10 +510,6 @@ export async function fetchProjectsFromSupabase(): Promise<Project[]> {
 
 export async function fetchProjectById(id: string): Promise<Project | null> {
   const cleanId = id.trim();
-  const local = projects().find(
-    (p) => p.id === cleanId || p.token?.toLowerCase() === cleanId.toLowerCase()
-  );
-  if (local) return local;
 
   try {
     let { data, error } = await supabase
@@ -495,6 +525,7 @@ export async function fetchProjectById(id: string): Promise<Project | null> {
         .eq("token", cleanId)
         .maybeSingle();
       data = tokenRes.data;
+      error = tokenRes.error;
     }
 
     if (error || !data) return null;
@@ -511,7 +542,13 @@ export async function fetchProjectById(id: string): Promise<Project | null> {
   }
 }
 
-export function deleteProject(id: string) {
+/** Delete project from Supabase first; only update local state once confirmed. */
+export async function deleteProject(id: string): Promise<void> {
+  const { error } = await supabase.from("projects").delete().eq("id", id);
+  if (error) {
+    throw error;
+  }
+
   localStorage.setItem(
     FEEDBACK,
     JSON.stringify(feedback().filter((i) => (i.projectId ?? "") !== id))
@@ -531,7 +568,6 @@ export function deleteProject(id: string) {
   const current = JSON.parse(localStorage.getItem("proofly-current-project-v1") ?? "null");
   if (current?.id === id) localStorage.removeItem("proofly-current-project-v1");
   save(projects().filter((p) => p.id !== id));
-  void supabase.from("projects").delete().eq("id", id);
 }
 
 export async function fetchIssuesForProject(projectId: string): Promise<Issue[]> {
@@ -555,11 +591,12 @@ export async function fetchIssuesForProject(projectId: string): Promise<Issue[]>
   }
 }
 
-export async function syncIssueToSupabase(issue: Issue) {
-  try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const user = sessionData?.session?.user;
-    await supabase.from("issues").upsert({
+export async function syncIssueToSupabase(issue: Issue): Promise<any> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData?.session?.user;
+  const { data, error } = await supabase
+    .from("issues")
+    .upsert({
       id: issue.id,
       project_id: issue.projectId,
       version_id: issue.versionId && /^[0-9a-f-]{36}$/i.test(issue.versionId) ? issue.versionId : null,
@@ -576,66 +613,21 @@ export async function syncIssueToSupabase(issue: Issue) {
       anchor_data: issue.anchor || null,
       area_data: issue.area || null,
       client_device_info: issue.clientDeviceInfo || null,
-    });
-    if (issue.comments && issue.comments.length > 0) {
-      for (const comment of issue.comments) {
-        await syncCommentToSupabase(issue.id, comment);
-      }
+    })
+    .select("*")
+    .single();
+
+  if (error) throw error;
+
+  if (issue.comments && issue.comments.length > 0) {
+    for (const comment of issue.comments) {
+      await syncCommentToSupabase(issue.id, comment);
     }
-  } catch (err) {
-    console.warn("Could not sync issue to Supabase:", err);
   }
+  return data;
 }
 
-export async function syncIssueStatusToSupabase(id: string, status: IssueStatus) {
-  try {
-    await supabase.from("issues").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
-  } catch (err) {
-    console.warn("Could not update issue status in Supabase:", err);
-  }
-}
-
-export async function deleteIssueFromSupabase(id: string) {
-  try {
-    await supabase.from("issues").delete().eq("id", id);
-  } catch (err) {
-    console.warn("Could not delete issue from Supabase:", err);
-  }
-}
-
-export async function syncCommentToSupabase(issueId: string, comment: any) {
-  try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const user = sessionData?.session?.user;
-    await supabase.from("comments").insert({
-      id: comment.id && /^[0-9a-f-]{36}$/i.test(comment.id) ? comment.id : crypto.randomUUID(),
-      issue_id: issueId,
-      author: comment.author,
-      author_role: comment.authorRole || "guest",
-      author_id: user?.id || null,
-      body: comment.body,
-      attachments: comment.attachments || [],
-    });
-  } catch (err) {
-    console.warn("Could not sync comment to Supabase:", err);
-  }
-}
-
-export function setIssueStatus(id: string, status: IssueStatus) {
-  localStorage.setItem(
-    FEEDBACK,
-    JSON.stringify(feedback().map((i) => (i.id === id ? { ...i, status } : i)))
-  );
-  window.dispatchEvent(new Event(EVENT));
-  void syncIssueStatusToSupabase(id, status);
-}
-
-export function updateIssue(id: string, updates: Partial<Issue>) {
-  localStorage.setItem(
-    FEEDBACK,
-    JSON.stringify(feedback().map((i) => (i.id === id ? { ...i, ...updates, editedAt: "Just now" } : i)))
-  );
-  window.dispatchEvent(new Event(EVENT));
+export async function updateIssueInSupabase(id: string, updates: Partial<Issue>): Promise<void> {
   const patch: Record<string, any> = { updated_at: new Date().toISOString() };
   if (updates.title !== undefined) patch.title = updates.title;
   if (updates.description !== undefined) patch.description = updates.description;
@@ -644,18 +636,106 @@ export function updateIssue(id: string, updates: Partial<Issue>) {
   if (updates.category !== undefined) patch.category = updates.category;
   if (updates.anchor !== undefined) patch.anchor_data = updates.anchor;
   if (updates.area !== undefined) patch.area_data = updates.area;
-  void supabase.from("issues").update(patch).eq("id", id);
+  if (updates.reactions !== undefined || updates.clientDeviceInfo !== undefined) {
+    patch.client_device_info = {
+      ...(updates.clientDeviceInfo || {}),
+      ...(updates.reactions !== undefined ? { reactions: updates.reactions } : {}),
+    };
+  }
+
+  const { error } = await supabase.from("issues").update(patch).eq("id", id);
+  if (error) throw error;
 }
 
-export function addIssueComment(
+export async function syncIssueStatusToSupabase(id: string, status: IssueStatus): Promise<void> {
+  const { error } = await supabase.from("issues").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteIssueFromSupabase(id: string): Promise<void> {
+  const { error } = await supabase.from("issues").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function syncCommentToSupabase(issueId: string, comment: any): Promise<any> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const user = sessionData?.session?.user;
+  const commentId = comment.id && /^[0-9a-f-]{36}$/i.test(comment.id) ? comment.id : crypto.randomUUID();
+  const attachments = Array.isArray(comment.attachments) ? [...comment.attachments] : [];
+  if (comment.reactions) {
+    attachments.push({ id: "__reactions__", name: "__reactions__", url: "", reactions: comment.reactions } as any);
+  }
+  const { data, error } = await supabase
+    .from("comments")
+    .insert({
+      id: commentId,
+      issue_id: issueId,
+      author: comment.author,
+      author_role: comment.authorRole || "guest",
+      author_id: user?.id || null,
+      body: comment.body,
+      attachments,
+    })
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
+export async function updateCommentInSupabase(
+  commentId: string,
+  patch: { body?: string; attachments?: CommentAttachment[]; reactions?: Record<string, string[]> }
+): Promise<void> {
+  const updateData: Record<string, any> = {
+    edited_at: new Date().toISOString(),
+  };
+  if (patch.body !== undefined) {
+    updateData.body = patch.body;
+  }
+  if (patch.attachments !== undefined || patch.reactions !== undefined) {
+    const clean = Array.isArray(patch.attachments) ? patch.attachments.filter((a) => a.id !== "__reactions__") : [];
+    if (patch.reactions) {
+      clean.push({ id: "__reactions__", name: "__reactions__", url: "", reactions: patch.reactions } as any);
+    }
+    updateData.attachments = clean;
+  }
+  const { error } = await supabase.from("comments").update(updateData).eq("id", commentId);
+  if (error) throw error;
+}
+
+export async function deleteCommentFromSupabase(commentId: string): Promise<void> {
+  const { error } = await supabase.from("comments").delete().eq("id", commentId);
+  if (error) throw error;
+}
+
+export async function setIssueStatus(id: string, status: IssueStatus): Promise<void> {
+  await syncIssueStatusToSupabase(id, status);
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().map((i) => (i.id === id ? { ...i, status } : i)))
+  );
+  window.dispatchEvent(new Event(EVENT));
+}
+
+export async function updateIssue(id: string, updates: Partial<Issue>): Promise<void> {
+  await updateIssueInSupabase(id, updates);
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(feedback().map((i) => (i.id === id ? { ...i, ...updates, editedAt: "Just now" } : i)))
+  );
+  window.dispatchEvent(new Event(EVENT));
+}
+
+export async function addIssueComment(
   issueId: string,
   comment: {
     author: string;
-    authorRole: "owner" | "guest" | "approver";
+    authorRole: "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
     body: string;
     attachments?: CommentAttachment[];
   }
-) {
+): Promise<any> {
   const commentId = crypto.randomUUID();
   const newComment = {
     id: commentId,
@@ -665,6 +745,7 @@ export function addIssueComment(
     attachments: comment.attachments || [],
     createdAt: "Just now",
   };
+  await syncCommentToSupabase(issueId, newComment);
   localStorage.setItem(
     FEEDBACK,
     JSON.stringify(
@@ -679,14 +760,13 @@ export function addIssueComment(
     )
   );
   window.dispatchEvent(new Event(EVENT));
-  void syncCommentToSupabase(issueId, newComment);
   return newComment;
 }
 
-export function deleteIssue(id: string) {
+export async function deleteIssue(id: string): Promise<void> {
+  await deleteIssueFromSupabase(id);
   localStorage.setItem(FEEDBACK, JSON.stringify(feedback().filter((i) => i.id !== id)));
   window.dispatchEvent(new Event(EVENT));
-  void deleteIssueFromSupabase(id);
 }
 
 export function members(): ProjectMember[] {
@@ -712,65 +792,152 @@ export function projectMembers(projectId: string): ProjectMember[] {
   return members().filter((m) => m.projectId === projectId);
 }
 
-export async function syncMemberToSupabase(member: ProjectMember) {
+/** Fetch members directly from Supabase project_members table. */
+export async function fetchProjectMembersFromSupabase(projectId: string): Promise<ProjectMember[]> {
   try {
-    await supabase.from("project_members").upsert(
-      {
-        project_id: member.projectId,
-        email: member.email.toLowerCase(),
-        name: member.name,
-        role: member.role,
-        status: member.status,
-      },
-      { onConflict: "project_id, email" }
-    );
-  } catch (err) {
-    console.warn("Could not sync member to Supabase:", err);
+    const { data, error } = await supabase
+      .from("project_members")
+      .select("*")
+      .eq("project_id", projectId)
+      .order("created_at", { ascending: true });
+
+    if (error || !data) return projectMembers(projectId);
+
+    const mapped: ProjectMember[] = data.map((m: any) => ({
+      id: m.id,
+      projectId: m.project_id,
+      userId: m.user_id,
+      name: m.name || m.email?.split("@")[0] || "Member",
+      email: m.email,
+      role: m.role as ProjectRole,
+      status: m.status as ProjectMember["status"],
+      avatarColor: m.avatar_color || "#087BFF",
+      joinedAt: m.joined_at ? dateLabel(new Date(m.joined_at).getTime()) : "Recently",
+    }));
+
+    const other = members().filter((m) => m.projectId !== projectId);
+    saveMembers([...other, ...mapped]);
+    return mapped;
+  } catch {
+    return projectMembers(projectId);
   }
 }
 
-export function addProjectMember(member: Omit<ProjectMember, "id" | "joinedAt">) {
-  const all = members();
+export async function addProjectMember(
+  member: Omit<ProjectMember, "id" | "joinedAt">
+): Promise<ProjectMember> {
+  // Check if profile exists for this email
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("id")
+    .ilike("email", member.email.trim())
+    .maybeSingle();
+
+  const { data, error } = await supabase
+    .from("project_members")
+    .upsert(
+      {
+        project_id: member.projectId,
+        user_id: profile?.id || null,
+        email: member.email.toLowerCase().trim(),
+        name: member.name.trim(),
+        role: member.role,
+        status: member.status || "invited",
+        avatar_color: member.avatarColor || "#087BFF",
+      },
+      { onConflict: "project_id, email" }
+    )
+    .select("*")
+    .single();
+
+  if (error || !data) throw error || new Error("Failed to save member in database");
+
   const newMember: ProjectMember = {
-    ...member,
-    id: `mem_${Date.now()}`,
+    id: data.id,
+    projectId: data.project_id,
+    userId: data.user_id,
+    name: data.name,
+    email: data.email,
+    role: data.role as ProjectRole,
+    status: data.status as ProjectMember["status"],
+    avatarColor: data.avatar_color || "#087BFF",
     joinedAt: "Just now",
   };
-  saveMembers([...all, newMember]);
-  void syncMemberToSupabase(newMember);
+
+  const other = members().filter(
+    (m) => !(m.projectId === newMember.projectId && m.email.toLowerCase() === newMember.email.toLowerCase())
+  );
+  saveMembers([...other, newMember]);
   return newMember;
 }
 
-export function removeProjectMember(memberId: string) {
+export async function removeProjectMember(memberId: string): Promise<void> {
   const target = members().find((m) => m.id === memberId);
-  saveMembers(members().filter((m) => m.id !== memberId));
   if (target) {
-    void (async () => {
-      try {
-        await supabase
-          .from("project_members")
-          .delete()
-          .eq("project_id", target.projectId)
-          .eq("email", target.email.toLowerCase());
-      } catch {}
-    })();
+    const { error } = await supabase
+      .from("project_members")
+      .delete()
+      .eq("project_id", target.projectId)
+      .ilike("email", target.email);
+    if (error) throw error;
   }
+  saveMembers(members().filter((m) => m.id !== memberId));
 }
 
-export function updateProjectMemberRole(memberId: string, role: ProjectMember["role"]) {
+export async function updateProjectMemberRole(
+  memberId: string,
+  role: ProjectMember["role"]
+): Promise<void> {
   const target = members().find((m) => m.id === memberId);
-  saveMembers(members().map((m) => (m.id === memberId ? { ...m, role } : m)));
   if (target) {
-    void (async () => {
-      try {
-        await supabase
-          .from("project_members")
-          .update({ role, updated_at: new Date().toISOString() })
-          .eq("project_id", target.projectId)
-          .eq("email", target.email.toLowerCase());
-      } catch {}
-    })();
+    const { error } = await supabase
+      .from("project_members")
+      .update({ role })
+      .eq("project_id", target.projectId)
+      .ilike("email", target.email);
+    if (error) throw error;
   }
+  saveMembers(members().map((m) => (m.id === memberId ? { ...m, role } : m)));
+}
+
+/** Determine accurate project role for the current user. */
+export function getProjectRole(
+  project: Project | null | undefined,
+  membersList: ProjectMember[],
+  userId: string | null | undefined,
+  userEmail: string | null | undefined,
+  workspaceRole?: string | null
+): "owner" | "admin" | "reviewer" | "client" | "approver" | "guest" {
+  if (!project) return "guest";
+  if (!userId) return "guest";
+  if (project.ownerId && project.ownerId === userId) return "owner";
+  if (workspaceRole === "owner") return "owner";
+  if (workspaceRole === "admin") return "admin";
+
+  const member = membersList.find(
+    (m) =>
+      m.projectId === project.id &&
+      (m.email.toLowerCase() === (userEmail || "").toLowerCase() || m.userId === userId)
+  );
+  if (member) return member.role;
+
+  return "reviewer";
+}
+
+export function canManageProject(role: string): boolean {
+  return role === "owner" || role === "admin";
+}
+
+export function canManageMembers(role: string): boolean {
+  return role === "owner" || role === "admin";
+}
+
+export function canDeleteProject(role: string): boolean {
+  return role === "owner";
+}
+
+export function canChangeIssueStatus(role: string): boolean {
+  return role === "owner" || role === "admin" || role === "reviewer" || role === "approver";
 }
 
 export function useWorkspace() {
@@ -825,7 +992,7 @@ async function probe(p: Project) {
   const timeout = window.setTimeout(() => controller.abort(), 35000);
   const complete = (status: LiveState, checkMessage: string) => {
     if (projects().some((x) => x.id === p.id && x.websiteUrl === p.websiteUrl && x.status === "PROBING")) {
-      updateProject(p.id, { status, checkMessage, checkedAt: Date.now() });
+      void updateProject(p.id, { status, checkMessage, checkedAt: Date.now() });
     }
   };
   try {

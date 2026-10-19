@@ -1,6 +1,6 @@
 /* Common types for Proofly Review Portal */
 
-export type AppMode = "browse" | "inspect" | "comment";
+export type AppMode = "browse" | "inspect";
 
 export type PanelTab = "feedback" | "changes" | "versions" | "pages" | "activity";
 
@@ -68,14 +68,17 @@ export interface CommentAttachment {
   createdAt?: string;
 }
 
+export type UserRole = "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
+
 export interface Comment {
   editedAt?: string;
   attachments?: CommentAttachment[];
   id: string;
   author: string;
-  authorRole: "owner" | "guest" | "approver";
+  authorRole: UserRole;
   body: string;
   createdAt: string;
+  reactions?: Record<string, string[]>;
 }
 
 export interface IssueArea {
@@ -99,7 +102,7 @@ export interface Issue {
   title: string;
   description?: string;
   elementSelector?: string;
-  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string };
+  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string; reactions?: Record<string, string[]> };
   assignee?: { id: string; name: string; avatarColor?: string };
   tags?: string[];
   devNotes?: string;
@@ -114,6 +117,7 @@ export interface Issue {
   createdAt: string;
   comments: Comment[];
   anchorLabel?: string;
+  reactions?: Record<string, string[]>;
 }
 
 export interface ChangeDraft {

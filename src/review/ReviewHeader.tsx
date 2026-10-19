@@ -10,7 +10,6 @@ import {
   X,
   Compass,
   MousePointer2,
-  MessageSquare,
   Undo2,
   Redo2,
 } from "lucide-react";
@@ -46,7 +45,6 @@ export interface ReviewHeaderProps {
 const MODES = [
   { id: "browse", label: "Browse", icon: Compass },
   { id: "inspect", label: "Inspect", icon: MousePointer2 },
-  { id: "comment", label: "Comment", icon: MessageSquare },
 ] as const;
 
 export function ModeSwitch({
@@ -200,7 +198,7 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
         {props.clientReview ? <div className="header-project flex items-center gap-2 min-w-0">
           <Link to="/" aria-label="Proofly home"><ProoflyLogo size="sm" /></Link>
           <span className="text-zinc-300" aria-hidden="true">/</span>
-          <span className="max-w-40 truncate text-sm font-semibold" title={props.projectName}>{props.projectName}</span>
+          <span className="max-w-[16rem] sm:max-w-[22rem] md:max-w-[28rem] truncate text-sm font-semibold" title={props.projectName}>{props.projectName}</span>
         </div> : <ProjectControls
           projectName={props.projectName}
           onResetToDemo={props.onResetToDemo}
@@ -240,7 +238,7 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
                   type="button"
                   onClick={props.onUndo}
                   disabled={!props.canUndo}
-                  className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                  className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
                   aria-label="Undo"
                 >
                   <Undo2 className="size-3.5" />
@@ -255,7 +253,7 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
                   type="button"
                   onClick={props.onRedo}
                   disabled={!props.canRedo}
-                  className="flex items-center justify-center rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                  className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
                   aria-label="Redo"
                 >
                   <Redo2 className="size-3.5" />
