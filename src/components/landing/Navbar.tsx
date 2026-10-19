@@ -2,12 +2,14 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Menu, X, ArrowRight } from "lucide-react";
 import ProoflyLogo from "@/components/ProoflyLogo";
+import { useAuth } from "@/lib/AuthContext";
 
 interface NavbarProps {
   onOpenDemo?: () => void;
 }
 
 export default function Navbar({ onOpenDemo }: NavbarProps) {
+  const { user } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
@@ -73,28 +75,40 @@ export default function Navbar({ onOpenDemo }: NavbarProps) {
 
           {/* Desktop Right CTAs */}
           <div className="hidden lg:flex items-center gap-3">
-            <Link
-              to="/login"
-              className="text-sm font-semibold text-slate-700 hover:text-[#0866F5] px-3.5 py-2 rounded-xl transition-colors hover:bg-slate-100/70"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/register"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold bg-[#0866F5] hover:bg-[#0052CC] text-white px-4 py-2.5 rounded-xl transition-all shadow-md shadow-[#0866F5]/25 hover:shadow-lg hover:shadow-[#0866F5]/35 active:scale-[0.98]"
-            >
-              <span>Start for Free</span>
-              <ArrowRight size={15} />
-            </Link>
+            {user ? (
+              <Link
+                to="/projects"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold bg-[#0866F5] hover:bg-[#0052CC] text-white px-4 py-2.5 rounded-xl transition-all shadow-md shadow-[#0866F5]/25 hover:shadow-lg hover:shadow-[#0866F5]/35 active:scale-[0.98]"
+              >
+                <span>Go to Workspace</span>
+                <ArrowRight size={15} />
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  className="text-sm font-semibold text-slate-700 hover:text-[#0866F5] px-3.5 py-2 rounded-xl transition-colors hover:bg-slate-100/70"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/register"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold bg-[#0866F5] hover:bg-[#0052CC] text-white px-4 py-2.5 rounded-xl transition-all shadow-md shadow-[#0866F5]/25 hover:shadow-lg hover:shadow-[#0866F5]/35 active:scale-[0.98]"
+                >
+                  <span>Start for Free</span>
+                  <ArrowRight size={15} />
+                </Link>
+              </>
+            )}
           </div>
 
           {/* Mobile Menu Button */}
           <div className="flex lg:hidden items-center gap-2">
             <Link
-              to="/register"
+              to={user ? "/projects" : "/register"}
               className="text-xs font-semibold bg-[#0866F5] text-white px-3 py-1.5 rounded-lg shadow-sm"
             >
-              Start Free
+              {user ? "Workspace" : "Start Free"}
             </Link>
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -124,20 +138,32 @@ export default function Navbar({ onOpenDemo }: NavbarProps) {
           </nav>
 
           <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
-            <Link
-              to="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center text-sm font-semibold text-slate-700 hover:text-[#0866F5] py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/register"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center text-sm font-semibold bg-[#0866F5] hover:bg-[#0052CC] text-white py-2.5 rounded-xl shadow-md shadow-[#0866F5]/25"
-            >
-              Start for Free
-            </Link>
+            {user ? (
+              <Link
+                to="/projects"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full text-center text-sm font-semibold bg-[#0866F5] hover:bg-[#0052CC] text-white py-2.5 rounded-xl shadow-md shadow-[#0866F5]/25"
+              >
+                Go to Workspace
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center text-sm font-semibold text-slate-700 hover:text-[#0866F5] py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 transition-colors"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/register"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center text-sm font-semibold bg-[#0866F5] hover:bg-[#0052CC] text-white py-2.5 rounded-xl shadow-md shadow-[#0866F5]/25"
+                >
+                  Start for Free
+                </Link>
+              </>
+            )}
             {onOpenDemo && (
               <button
                 type="button"

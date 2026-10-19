@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   ChevronDown,
@@ -13,7 +13,9 @@ import {
   Users,
   X,
   Zap,
+  LogOut,
 } from "lucide-react";
+import { useAuth } from "@/lib/AuthContext";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -175,7 +177,12 @@ export function Shell({
   onSearchChange?: (value: string) => void;
 }) {
   const { projects, issues } = useWorkspace();
+  const { user, profile, workspace, signOut } = useAuth();
+  const navigate = useNavigate();
   const location = useLocation();
+  const userName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "User";
+  const userEmail = user?.email || "";
+  const workspaceName = workspace?.name || "My Workspace";
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [openSection, setOpenSection] = useState<"members" | "settings" | null>(
@@ -353,8 +360,8 @@ export function Shell({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button className="ws-workspace-switch">
-                <Avatar name="Proofly Workspace" />
-                <span>My Workspace</span>
+                <Avatar name={workspaceName} />
+                <span>{workspaceName}</span>
                 <ChevronDown size={15} />
               </button>
             </DropdownMenuTrigger>
@@ -431,17 +438,39 @@ export function Shell({
             label="Workspace menu"
             trigger={
               <>
-                <Avatar name="Tuấn" />
+                <Avatar name={userName} />
                 <ChevronDown size={15} />
               </>
             }
           >
+            {user && (
+              <div style={{ padding: "8px 12px", borderBottom: "1px solid var(--ws-line)", marginBottom: 4 }}>
+                <p style={{ margin: 0, fontWeight: 600, fontSize: 13, color: "var(--ws-ink)" }}>{userName}</p>
+                <p style={{ margin: 0, fontSize: 11, color: "#64748b" }}>{userEmail}</p>
+              </div>
+            )}
             <DropdownMenuItem asChild>
               <Link to="/dashboard">Workspace activity</Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <Link to="/projects">My projects</Link>
             </DropdownMenuItem>
+            {user ? (
+              <DropdownMenuItem
+                onSelect={async () => {
+                  await signOut();
+                  navigate("/login");
+                }}
+                style={{ color: "#ef4444", cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
+              >
+                <LogOut size={14} />
+                <span>Sign out</span>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem asChild>
+                <Link to="/login" style={{ color: "var(--ws-blue)" }}>Sign in to account</Link>
+              </DropdownMenuItem>
+            )}
           </ActionMenu>
         </header>
         <main className="ws-body-scroll">

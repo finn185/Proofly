@@ -10,42 +10,119 @@ import {
 } from "@/workspace/WorkspacePages";
 import ReviewPage from "@/pages/ReviewPage";
 import NotFoundPage from "@/pages/NotFoundPage";
+import { AuthProvider } from "@/lib/AuthContext";
+import { ProtectedRoute, PublicOnlyRoute } from "@/lib/RouteGuards";
 import "@/workspace/workspace-reference.css";
 
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        {/* Landing Page */}
-        <Route path="/" element={<LandingPage />} />
+      <AuthProvider>
+        <Routes>
+          {/* Public Landing Page */}
+          <Route path="/" element={<LandingPage />} />
 
-        {/* Authentication */}
-        <Route path="/login" element={<AuthPage mode="login" />} />
-        <Route path="/register" element={<AuthPage mode="register" />} />
+          {/* Guest / Public Authentication Routes */}
+          <Route
+            path="/login"
+            element={
+              <PublicOnlyRoute>
+                <AuthPage mode="login" />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <PublicOnlyRoute>
+                <AuthPage mode="register" />
+              </PublicOnlyRoute>
+            }
+          />
 
-        {/* User Dashboard */}
-        <Route path="/activity" element={<ActivityPage />} />
-        <Route path="/dashboard" element={<ExecutiveDashboard />} />
-        <Route path="/projects" element={<WorkspaceDashboard />} />
-        <Route
-          path="/projects/new"
-          element={<WorkspaceDashboard newProject />}
-        />
-        <Route path="/projects/:id/created" element={<ProjectPage created />} />
-        <Route
-          path="/projects/:id/settings"
-          element={<ProjectPage settings />}
-        />
-        <Route path="/projects/:id" element={<ProjectPage />} />
+          {/* Protected Workspace & Project Routes */}
+          <Route
+            path="/activity"
+            element={
+              <ProtectedRoute>
+                <ActivityPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <ExecutiveDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects"
+            element={
+              <ProtectedRoute>
+                <WorkspaceDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/new"
+            element={
+              <ProtectedRoute>
+                <WorkspaceDashboard newProject />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:id/created"
+            element={
+              <ProtectedRoute>
+                <ProjectPage created />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:id/settings"
+            element={
+              <ProtectedRoute>
+                <ProjectPage settings />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/projects/:id"
+            element={
+              <ProtectedRoute>
+                <ProjectPage />
+              </ProtectedRoute>
+            }
+          />
 
-        {/* Client Review Portal */}
-        <Route path="/r/:token" element={<SharedReviewPage />} />
-        <Route path="/review" element={<ReviewPage />} />
-        <Route path="/project/:projectId" element={<ReviewPage />} />
+          {/* Client Review Portal (Public with token, enriched with user session if logged in) */}
+          <Route path="/r/:token" element={<SharedReviewPage />} />
 
-        {/* 404 Not Found */}
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
+          {/* Protected Internal Review Studio */}
+          <Route
+            path="/review"
+            element={
+              <ProtectedRoute>
+                <ReviewPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/project/:projectId"
+            element={
+              <ProtectedRoute>
+                <ReviewPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* 404 Not Found */}
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   );
 }
