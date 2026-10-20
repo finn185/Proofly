@@ -127,7 +127,7 @@ export async function rewriteHtml(source, documentUrl, session) {
             if (map.imports) for (const key of Object.keys(map.imports)) map.imports[key] = mapUrl(map.imports[key], base, session, { discover: true });
             if (map.scopes) map.scopes = Object.fromEntries(Object.entries(map.scopes).map(([key, entries]) => [mapUrl(key, base, session, { discover: true }), Object.fromEntries(Object.entries(entries).map(([specifier, target]) => [specifier, mapUrl(target, base, session, { discover: true })]))]));
             child.value = JSON.stringify(map).replace(/</g, '\\u003c');
-          } catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Import map của website không hợp lệ.'); }
+          } catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Website import map is invalid.'); }
         }
       }
     }

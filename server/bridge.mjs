@@ -43,7 +43,7 @@ export function previewBridge(config) {
   window.fetch = (input, options = {}) => {
     try {
       const method = (options.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-      if (!['GET', 'HEAD'].includes(method)) { report('BLOCKED', 'Bản xem trước chỉ hỗ trợ đọc dữ liệu (GET/HEAD).'); return Promise.reject(new TypeError('Read-only preview')); }
+      if (!['GET', 'HEAD'].includes(method)) { report('BLOCKED', 'Preview only supports read-only requests (GET/HEAD).'); return Promise.reject(new TypeError('Read-only preview')); }
       const url = rewrite(input instanceof Request ? input.url : input);
       // Upstream credentials and client-supplied authorization are never needed.
       return originalFetch(url, { method, signal: options.signal, credentials: 'omit', redirect: 'follow' });
@@ -51,7 +51,7 @@ export function previewBridge(config) {
   };
   const originalOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    if (!['GET', 'HEAD'].includes(String(method).toUpperCase())) { report('BLOCKED', 'Bản xem trước không hỗ trợ gửi biểu mẫu hoặc thao tác ghi dữ liệu.'); throw new TypeError('Read-only preview'); }
+    if (!['GET', 'HEAD'].includes(String(method).toUpperCase())) { report('BLOCKED', 'Preview does not support form submissions or write requests.'); throw new TypeError('Read-only preview'); }
     return originalOpen.call(this, method, rewrite(url), ...rest);
   };
   const originalAttribute = Element.prototype.setAttribute;
@@ -117,7 +117,7 @@ export function previewBridge(config) {
   document.addEventListener('pointerdown', (event) => {
     if (event.button === 0 && event.isPrimary) report('CANVAS_POINTER_DOWN');
   }, true);
-  document.addEventListener('submit', (event) => { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Biểu mẫu, đăng nhập và thanh toán chưa được hỗ trợ trong bản xem trước.'); }, true);
+  document.addEventListener('submit', (event) => { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Forms, sign-in, and checkout are disabled in preview.'); }, true);
   document.addEventListener('click', (event) => {
     if (textEditEnabled) {
       const anchor = event.target instanceof Element ? event.target.closest('a') : null;
@@ -136,7 +136,7 @@ export function previewBridge(config) {
       if (url.pathname !== location.pathname || url.search !== location.search) queueMicrotask(() => {
         if (!event.defaultPrevented) report('NAVIGATING');
       });
-    } catch { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Liên kết này nằm ngoài phạm vi website đang xem.'); }
+    } catch { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'This link points outside the previewed website.'); }
   }, true);
   document.addEventListener('auxclick', (event) => {
     if (textEditEnabled) {

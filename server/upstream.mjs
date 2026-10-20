@@ -8,7 +8,7 @@ let active = 0;
 // DNS is validated for every hop, then the TLS connection is pinned to that IP.
 // No incoming cookie, authorization, Origin, Referer or arbitrary headers are forwarded.
 export async function fetchPublic(input, { method = 'GET', allowRedirect = () => false } = {}) {
-  if (++active > 64) { active--; throw new ProxyError('RATE_LIMITED', 'Gateway đang bận. Vui lòng thử lại.', 429); }
+  if (++active > 64) { active--; throw new ProxyError('RATE_LIMITED', 'Gateway is busy. Please try again.', 429); }
   const signal = AbortSignal.timeout(20_000);
   try {
     let url = publicUrl(input);
@@ -56,7 +56,7 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
         if (!response.isFetch) response.destroy();
         const next = publicUrl(new URL(response.headers.location, url).href);
         if (next.origin !== url.origin && !allowRedirect(next, url)) {
-          throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Website chuyển hướng ra ngoài phạm vi được phép.');
+          throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Website redirected outside the allowed origin.');
         }
         url = next;
         continue;
@@ -66,15 +66,15 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
         return { url, status, headers: response.headers, body: Buffer.alloc(0) };
       }
       if (response.isFetch) {
-        if (response.body.length > MAX_BYTES) throw new ProxyError('RESPONSE_TOO_LARGE', 'Tài nguyên vượt giới hạn 12 MB.');
+        if (response.body.length > MAX_BYTES) throw new ProxyError('RESPONSE_TOO_LARGE', 'Resource exceeds the 12 MB limit.');
         return { url, status, headers: response.headers, body: response.body };
       }
       const declared = Number(response.headers['content-length'] ?? 0);
-      if (declared > MAX_BYTES) { response.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Tài nguyên vượt giới hạn 12 MB.'); }
+      if (declared > MAX_BYTES) { response.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Resource exceeds the 12 MB limit.'); }
       const encoding = response.headers['content-encoding'];
       const decoder = encoding === 'gzip' ? createGunzip() : encoding === 'br' ? createBrotliDecompress() : encoding === 'deflate' ? createInflate() : null;
       if (encoding && encoding !== 'identity' && !decoder) {
-        response.destroy(); throw new ProxyError('REWRITE_UNSUPPORTED', 'Website dùng kiểu nén chưa hỗ trợ.');
+        response.destroy(); throw new ProxyError('REWRITE_UNSUPPORTED', 'Website uses an unsupported compression encoding.');
       }
       let wireBytes = 0;
       response.on('data', (chunk) => { wireBytes += chunk.length; if (wireBytes > MAX_BYTES) response.destroy(new Error('size')); });
@@ -84,15 +84,15 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
       try {
         for await (const chunk of stream) {
           size += chunk.length;
-          if (size > MAX_BYTES) { response.destroy(); stream.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Nội dung giải nén vượt giới hạn 12 MB.'); }
+          if (size > MAX_BYTES) { response.destroy(); stream.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Decompressed content exceeds the 12 MB limit.'); }
           chunks.push(chunk);
         }
       } finally { response.destroy(); }
       return { url, status, headers: response.headers, body: Buffer.concat(chunks) };
     }
-    throw new ProxyError('REWRITE_UNSUPPORTED', 'Website chuyển hướng quá nhiều lần.');
+    throw new ProxyError('REWRITE_UNSUPPORTED', 'Website redirected too many times.');
   } catch (error) {
-    if (signal.aborted) throw new ProxyError('UPSTREAM_TIMEOUT', 'Website phản hồi quá chậm. Vui lòng thử lại.', 504);
+    if (signal.aborted) throw new ProxyError('UPSTREAM_TIMEOUT', 'The website took too long to respond. Please try again.', 504);
     throw error;
   } finally { active--; }
 }

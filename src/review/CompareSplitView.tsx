@@ -123,11 +123,11 @@ function describeSelector(selector: string): string {
   const parts = selector.split(">").map((s) => s.trim());
   const last = parts[parts.length - 1] || "";
   const tag = last.split(":")[0]?.toLowerCase() || "";
-  if (tag === "a") return "Liên kết (Link)";
-  if (/^h[1-6]$/.test(tag)) return "Tiêu đề";
-  if (tag === "button") return "Nút bấm";
-  if (tag === "li") return "Mục danh sách";
-  return "Đoạn văn bản";
+  if (tag === "a") return "Link";
+  if (/^h[1-6]$/.test(tag)) return "Heading";
+  if (tag === "button") return "Button";
+  if (tag === "li") return "List item";
+  return "Text block";
 }
 
 function formatVersionLabel(v: ReviewVersion): string {
@@ -135,11 +135,10 @@ function formatVersionLabel(v: ReviewVersion): string {
   const isDefaultTitle =
     !rawTitle ||
     /^version\s*\d+$/i.test(rawTitle) ||
-    /^v\d+$/i.test(rawTitle) ||
-    /^phiên bản\s*\d+$/i.test(rawTitle);
+    /^v\d+$/i.test(rawTitle);
 
-  const base = isDefaultTitle ? `Phiên bản ${v.ordinal}` : `V${v.ordinal} · ${rawTitle}`;
-  return v.isCurrent ? `${base} (Hiện tại)` : base;
+  const base = isDefaultTitle ? `Version ${v.ordinal}` : `V${v.ordinal} · ${rawTitle}`;
+  return v.isCurrent ? `${base} (Current)` : base;
 }
 
 export default function CompareSplitView({
@@ -263,7 +262,7 @@ export default function CompareSplitView({
   }, [syncScroll, mode]);
 
   return (
-    <div className="compare-split-container" role="region" aria-label="So sánh phiên bản">
+    <div className="compare-split-container" role="region" aria-label="Compare versions">
       {/* Single Clean Monochrome Toolbar */}
       <header className="compare-split-header">
         {/* Left: Mode Switcher */}
@@ -277,7 +276,7 @@ export default function CompareSplitView({
               onClick={() => setMode("split")}
             >
               <Columns2 size={14} />
-              <span>Xem 2 màn hình</span>
+              <span>Side-by-Side</span>
             </button>
             <button
               type="button"
@@ -288,7 +287,7 @@ export default function CompareSplitView({
             >
               <FileText size={14} />
               <span>
-                Chữ đã sửa{textEdits.length > 0 ? ` (${textEdits.length})` : ""}
+                Text Edits{textEdits.length > 0 ? ` (${textEdits.length})` : ""}
               </span>
             </button>
           </div>
@@ -299,15 +298,15 @@ export default function CompareSplitView({
           {mode === "split" ? (
             <div className="compare-selector-bar">
               <label className="compare-select-group" htmlFor="compare-left-select">
-                <span className="compare-select-label">Màn hình trái</span>
+                <span className="compare-select-label">Left</span>
                 <div className="compare-select-box">
                   <select
                     id="compare-left-select"
-                    aria-label="Chọn phiên bản màn hình trái"
+                    aria-label="Select left pane version"
                     value={leftId}
                     onChange={(e) => setLeftId(e.target.value)}
                   >
-                    <option value="before">Bản gốc (Chưa sửa)</option>
+                    <option value="before">Original (Unedited)</option>
                     {versions.map((v) => (
                       <option key={v.id} value={v.id} disabled={v.id === rightId}>
                         {formatVersionLabel(v)}
@@ -323,11 +322,11 @@ export default function CompareSplitView({
               </span>
 
               <label className="compare-select-group" htmlFor="compare-right-select">
-                <span className="compare-select-label">Màn hình phải</span>
+                <span className="compare-select-label">Right</span>
                 <div className="compare-select-box">
                   <select
                     id="compare-right-select"
-                    aria-label="Chọn phiên bản màn hình phải"
+                    aria-label="Select right pane version"
                     value={rightId}
                     onChange={(e) => setRightId(e.target.value)}
                   >
@@ -343,21 +342,21 @@ export default function CompareSplitView({
             </div>
           ) : (
             <div className="compare-preview-switch">
-              <span className="compare-select-label">Xem trên trang web:</span>
-              <div className="compare-mode-tabs" role="group" aria-label="Chế độ hiển thị chữ trên web">
+              <span className="compare-select-label">Website preview:</span>
+              <div className="compare-mode-tabs" role="group" aria-label="Website text preview mode">
                 <button
                   type="button"
                   className={`compare-mode-tab ${previewShowAfter ? "is-active" : ""}`}
                   onClick={() => setPreviewShowAfter(true)}
                 >
-                  <span>Bản mới (Sau khi sửa)</span>
+                  <span>Edited (After)</span>
                 </button>
                 <button
                   type="button"
                   className={`compare-mode-tab ${!previewShowAfter ? "is-active" : ""}`}
                   onClick={() => setPreviewShowAfter(false)}
                 >
-                  <span>Bản gốc (Trước khi sửa)</span>
+                  <span>Original (Before)</span>
                 </button>
               </div>
             </div>
@@ -372,10 +371,10 @@ export default function CompareSplitView({
               className={`compare-sync-btn ${syncScroll ? "is-active" : ""}`}
               onClick={() => setSyncScroll((val) => !val)}
               aria-pressed={syncScroll}
-              title={syncScroll ? "Đang bật cuộn đồng bộ 2 màn hình" : "Đang tắt cuộn đồng bộ"}
+              title={syncScroll ? "Sync scroll enabled" : "Sync scroll disabled"}
             >
               {syncScroll ? <Link2 size={14} /> : <Unlink2 size={14} />}
-              <span>Cuộn cùng nhau</span>
+              <span>Sync Scroll</span>
             </button>
           )}
 
@@ -383,11 +382,11 @@ export default function CompareSplitView({
             type="button"
             className="compare-close-btn"
             onClick={onClose}
-            aria-label="Đóng chế độ so sánh"
-            title="Đóng chế độ so sánh (Esc)"
+            aria-label="Close compare mode"
+            title="Close compare mode (Esc)"
           >
             <X size={15} />
-            <span>Đóng</span>
+            <span>Close</span>
           </button>
         </div>
       </header>
@@ -396,7 +395,7 @@ export default function CompareSplitView({
       {mode === "split" ? (
         <div className="compare-split-body">
           {/* Left Comparison Pane */}
-          <section className="compare-pane is-left" aria-label="Màn hình bên trái">
+          <section className="compare-pane is-left" aria-label="Left comparison pane">
             <div ref={leftPaneRef} className="compare-pane-viewport">
               <div className="compare-viewport-inner">
                 <ProxyPreview
@@ -438,7 +437,7 @@ export default function CompareSplitView({
           </section>
 
           {/* Right Comparison Pane */}
-          <section className="compare-pane is-right" aria-label="Màn hình bên phải">
+          <section className="compare-pane is-right" aria-label="Right comparison pane">
             <div ref={rightPaneRef} className="compare-pane-viewport">
               <div className="compare-viewport-inner">
                 <ProxyPreview
@@ -481,11 +480,11 @@ export default function CompareSplitView({
         /* Interactive Website + Word-by-Word Diff Workspace */
         <div className="compare-proposals-workspace">
           {/* Left Sidebar: Word-by-Word Diff Cards */}
-          <aside className="compare-proposals-sidebar" aria-label="Danh sách các đoạn chữ đã sửa">
+          <aside className="compare-proposals-sidebar" aria-label="Edited text blocks list">
             <div className="compare-sidebar-header">
               <div>
-                <h3>Chữ đã sửa ({pageTextEdits.length})</h3>
-                <p>Bấm vào từng mục để định vị trên website và xem từ thay đổi</p>
+                <h3>Text Edits ({pageTextEdits.length})</h3>
+                <p>Click an item to locate it on the website and inspect word changes</p>
               </div>
             </div>
 
@@ -511,12 +510,12 @@ export default function CompareSplitView({
                         </div>
                         <span className="compare-diff-locate">
                           <Crosshair size={12} />
-                          <span>{isSelected ? "Đang chọn" : "Định vị"}</span>
+                          <span>{isSelected ? "Focused" : "Locate"}</span>
                         </span>
                       </div>
 
                       {/* Inline Word-by-Word Diff */}
-                      <div className="compare-word-diff" aria-label="So sánh từng từ">
+                      <div className="compare-word-diff" aria-label="Word-by-word diff">
                         {diffTokens.map((token, tokenIdx) => {
                           if (token.type === "del") {
                             return (
@@ -542,16 +541,16 @@ export default function CompareSplitView({
             ) : (
               <div className="compare-diff-empty">
                 <MessageSquare size={32} className="mx-auto mb-2.5 opacity-30 text-zinc-400" />
-                <h4>Chưa có chữ nào được sửa</h4>
+                <h4>No text edits yet</h4>
                 <p>
-                  Chọn công cụ <strong>Edit Copy (T)</strong> ở thanh dưới cùng và bấm vào chữ trên web để sửa trực tiếp.
+                  Select the <strong>Edit Copy (T)</strong> tool in the bottom bar and click any text on the page to edit it directly.
                 </p>
               </div>
             )}
           </aside>
 
           {/* Right Live Website Canvas with Highlighted Element */}
-          <section className="compare-proposals-canvas" aria-label="Website hiển thị vị trí chữ đã sửa">
+          <section className="compare-proposals-canvas" aria-label="Website preview highlighting edited text">
             <div className="compare-pane-viewport">
               <div className="compare-viewport-inner">
                 <ProxyPreview

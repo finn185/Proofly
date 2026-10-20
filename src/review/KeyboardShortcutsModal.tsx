@@ -55,8 +55,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "select",
     name: "Select / Move",
-    nameEn: "Chọn & Di chuyển",
-    desc: "Chọn đối tượng, di chuyển ghim bình luận & hình vẽ",
+    nameEn: "Select & Move",
+    desc: "Select elements, move comment pins and markup shapes",
     category: "tools",
     combos: [{ keys: ["V"] }],
     icon: MousePointer2,
@@ -64,8 +64,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "inspect",
     name: "Inspect Mode",
-    nameEn: "Chế độ Inspect",
-    desc: "Kiểm tra đo lường kích thước & bố cục giao diện",
+    nameEn: "Inspect Mode",
+    desc: "Inspect layout, dimensions, and annotate elements",
     category: "tools",
     combos: [{ keys: ["2"] }],
     icon: Scan,
@@ -73,8 +73,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "browse",
     name: "Browse Mode (Hand)",
-    nameEn: "Duyệt Web (Hand)",
-    desc: "Tương tác click link và cuộn trang bình thường",
+    nameEn: "Browse Mode (Hand)",
+    desc: "Interact with links and scroll the website normally",
     category: "tools",
     combos: [{ keys: ["H"] }, { keys: ["1"] }],
     icon: Hand,
@@ -82,18 +82,18 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "quick-browse",
     name: "Quick Browse",
-    nameEn: "Cuộn trang tạm thời",
-    desc: "Giữ Space để lướt trang, nhả Space để quay lại công cụ cũ",
+    nameEn: "Temporary Pan / Scroll",
+    desc: "Hold Space to pan/scroll the page, release to return to your tool",
     category: "tools",
     combos: [{ keys: ["Space"] }],
-    badge: { text: "Giữ phím", variant: "amber" },
+    badge: { text: "Hold key", variant: "amber" },
     icon: Compass,
   },
   {
     id: "comment",
     name: "Comment Pin",
-    nameEn: "Ghim bình luận",
-    desc: "Thả pin ghi chú trực tiếp lên vị trí website",
+    nameEn: "Comment Pin",
+    desc: "Drop a feedback pin or drag an area directly on the website",
     category: "tools",
     combos: [{ keys: ["C"] }, { keys: ["3"] }],
     icon: MessageSquarePlus,
@@ -101,8 +101,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "text",
     name: "Edit Copy / Text",
-    nameEn: "Sửa văn bản",
-    desc: "Click vào chữ trên trang để đề xuất bản chỉnh sửa trực tiếp",
+    nameEn: "Edit Copy / Text",
+    desc: "Click any text on the page to propose live copy changes",
     category: "tools",
     combos: [{ keys: ["T"] }],
     icon: Type,
@@ -110,8 +110,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "markup-menu",
     name: "Draw / Markup Menu",
-    nameEn: "Menu vẽ chú thích",
-    desc: "Mở hoặc đóng thanh công cụ vẽ hình & highlight",
+    nameEn: "Draw / Markup Menu",
+    desc: "Open or toggle the drawing shapes and highlighter toolbar",
     category: "tools",
     combos: [{ keys: ["M"] }],
     icon: Pencil,
@@ -121,8 +121,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "arrow",
     name: "Arrow",
-    nameEn: "Mũi tên chỉ dẫn",
-    desc: "Vẽ mũi tên vector chỉ hướng lưu ý trên trang (A hoặc L)",
+    nameEn: "Directional Arrow",
+    desc: "Draw a directional vector arrow on the canvas (A or L)",
     category: "shapes",
     combos: [{ keys: ["A"] }, { keys: ["L"] }],
     icon: FigmaArrowIcon,
@@ -130,8 +130,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "rectangle",
     name: "Rectangle",
-    nameEn: "Khung chữ nhật",
-    desc: "Vẽ khung chữ nhật bao quanh vùng cần chú ý",
+    nameEn: "Rectangle Box",
+    desc: "Draw a rectangular box around an area of interest",
     category: "shapes",
     combos: [{ keys: ["R"] }],
     icon: Square,
@@ -139,8 +139,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "circle",
     name: "Circle / Oval",
-    nameEn: "Hình tròn khoanh vùng",
-    desc: "Vẽ hình tròn hoặc oval bao quanh đối tượng",
+    nameEn: "Circle / Ellipse",
+    desc: "Draw a circle or ellipse around an element",
     category: "shapes",
     combos: [{ keys: ["O"] }],
     icon: Circle,
@@ -148,8 +148,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "pen",
     name: "Pen (Freehand)",
-    nameEn: "Bút vẽ tự do",
-    desc: "Bút vẽ tự do nét mảnh trên giao diện",
+    nameEn: "Freehand Pen",
+    desc: "Draw freehand strokes directly on the interface",
     category: "shapes",
     combos: [{ keys: ["P"] }],
     icon: Pen,
@@ -157,8 +157,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "highlighter",
     name: "Highlighter",
-    nameEn: "Dạ quang tô sáng",
-    desc: "Đánh dấu tô sáng mảng nội dung hoặc nút bấm",
+    nameEn: "Highlighter",
+    desc: "Highlight text blocks, buttons, or visual areas",
     category: "shapes",
     combos: [{ keys: ["U"] }, { keys: ["Shift", "H"] }],
     icon: Highlighter,
@@ -166,11 +166,11 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "constrain",
     name: "Constrain Ratio & Angle",
-    nameEn: "Khóa tỉ lệ & Góc thẳng",
-    desc: "Giữ Shift khi vẽ để khóa góc 45°/90° hoặc hình vuông/tròn 1:1",
+    nameEn: "Lock Ratio & Angle",
+    desc: "Hold Shift while drawing to lock 45°/90° angles or 1:1 square/circle",
     category: "shapes",
     combos: [{ keys: ["Shift"] }],
-    badge: { text: "Giữ khi vẽ", variant: "purple" },
+    badge: { text: "Hold while drawing", variant: "purple" },
     icon: Maximize2,
   },
 
@@ -178,8 +178,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "panel-feedback",
     name: "Feedback Panel",
-    nameEn: "Bảng phản hồi",
-    desc: "Mở / đóng danh sách phản hồi & task",
+    nameEn: "Feedback Panel",
+    desc: "Open or close the feedback & task list panel",
     category: "panels",
     combos: [{ keys: ["F"] }],
     icon: MessageSquareText,
@@ -187,8 +187,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "panel-versions",
     name: "Versions Panel",
-    nameEn: "Lịch sử phiên bản",
-    desc: "Xem lịch sử các phiên bản & mốc duyệt website",
+    nameEn: "Versions Panel",
+    desc: "View version history and review milestones",
     category: "panels",
     combos: [{ keys: ["Shift", "V"] }],
     icon: History,
@@ -196,8 +196,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "panel-pages",
     name: "Pages Panel",
-    nameEn: "Danh sách trang",
-    desc: "Xem và chuyển đổi giữa các trang/route được audit",
+    nameEn: "Pages Panel",
+    desc: "View and switch between audited website routes",
     category: "panels",
     combos: [{ keys: ["Shift", "P"] }],
     icon: Files,
@@ -205,8 +205,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "panel-dock",
     name: "Toggle Side Rail",
-    nameEn: "Ẩn / hiện dock phải",
-    desc: "Thu gọn thanh bên phải để tối đa hóa màn hình review",
+    nameEn: "Toggle Side Rail",
+    desc: "Collapse or expand the right dock to maximize canvas space",
     category: "panels",
     combos: [{ keys: ["\\"] }, { keys: ["Ctrl", "\\"] }],
     icon: PanelRightClose,
@@ -216,8 +216,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "undo",
     name: "Undo",
-    nameEn: "Hoàn tác",
-    desc: "Hoàn tác hành động hoặc nét vẽ gần nhất",
+    nameEn: "Undo",
+    desc: "Undo the most recent action or markup stroke",
     category: "general",
     combos: [{ keys: ["Ctrl", "Z"] }],
     icon: Undo2,
@@ -225,8 +225,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "redo",
     name: "Redo",
-    nameEn: "Làm lại",
-    desc: "Làm lại hành động vừa hoàn tác",
+    nameEn: "Redo",
+    desc: "Redo the previously undone action",
     category: "general",
     combos: [{ keys: ["Ctrl", "Shift", "Z"] }, { keys: ["Ctrl", "Y"] }],
     icon: Redo2,
@@ -234,8 +234,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "delete",
     name: "Delete Selected",
-    nameEn: "Xóa đối tượng",
-    desc: "Xóa ghim hoặc nét vẽ đang được chọn",
+    nameEn: "Delete Selected",
+    desc: "Delete the currently selected pin or markup shape",
     category: "general",
     combos: [{ keys: ["Delete"] }, { keys: ["Backspace"] }],
     icon: Trash2,
@@ -243,8 +243,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "deselect",
     name: "Deselect / Exit Tool",
-    nameEn: "Hủy chọn / Thoát công cụ",
-    desc: "Quay về công cụ Select (V) hoặc hủy chọn đối tượng",
+    nameEn: "Deselect / Exit Tool",
+    desc: "Return to the Select tool (V) or clear current selection",
     category: "general",
     combos: [{ keys: ["Esc"] }],
     icon: CircleOff,
@@ -252,8 +252,8 @@ const SHORTCUTS: ShortcutItem[] = [
   {
     id: "shortcuts",
     name: "Show Shortcuts",
-    nameEn: "Bảng tra cứu phím tắt",
-    desc: "Mở hoặc đóng bảng tra cứu phím tắt nhanh này",
+    nameEn: "Keyboard Shortcuts",
+    desc: "Open or close this keyboard shortcuts reference modal",
     category: "general",
     combos: [{ keys: ["?"] }, { keys: ["Shift", "/"] }],
     icon: Keyboard,
@@ -261,28 +261,28 @@ const SHORTCUTS: ShortcutItem[] = [
 ];
 
 const CATEGORIES = [
-  { id: "all", label: "Tất cả", labelEn: "All" },
-  { id: "tools", label: "Công cụ", labelEn: "Tools" },
-  { id: "shapes", label: "Hình vẽ", labelEn: "Shapes" },
-  { id: "panels", label: "Bảng điều khiển", labelEn: "Panels" },
-  { id: "general", label: "Hệ thống", labelEn: "General" },
+  { id: "all", label: "All", labelEn: "All" },
+  { id: "tools", label: "Tools", labelEn: "Tools" },
+  { id: "shapes", label: "Shapes", labelEn: "Shapes" },
+  { id: "panels", label: "Panels", labelEn: "Panels" },
+  { id: "general", label: "General", labelEn: "General" },
 ] as const;
 
 const CATEGORY_HEADERS: Record<string, { title: string; subtitle: string }> = {
   tools: {
-    title: "Công Cụ Thao Tác",
+    title: "Workspace Tools",
     subtitle: "Navigation, Select & Comment Tools",
   },
   shapes: {
-    title: "Hình Vẽ & Chú Thích",
-    subtitle: "Drawing, Shapes & Markup",
+    title: "Shapes & Markup",
+    subtitle: "Drawing, Shapes & Highlighting",
   },
   panels: {
-    title: "Bảng Điều Khiển",
+    title: "Workspace Panels",
     subtitle: "Sidebar Panels & Layouts",
   },
   general: {
-    title: "Hệ Thống & Thao Tác Nhanh",
+    title: "General & Quick Actions",
     subtitle: "Actions, History & Shortcuts",
   },
 };
@@ -364,7 +364,7 @@ function ShortcutRow({ item, isMac }: { item: ShortcutItem; isMac: boolean }) {
           <span key={cIdx} className="inline-flex items-center gap-1.5">
             {cIdx > 0 && (
               <span className="text-[10px] font-semibold text-zinc-400 bg-zinc-100 px-1.5 py-0.5 rounded text-center select-none uppercase tracking-wide">
-                hoặc
+                or
               </span>
             )}
             <KeyComboView combo={combo} isMac={isMac} />
@@ -455,14 +455,14 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-zinc-900">
-                  Phím Tắt / Shortcuts
+                  Keyboard Shortcuts
                 </h2>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200">
-                  Quick Shortcuts
+                  Quick Reference
                 </span>
               </div>
               <p className="text-xs text-zinc-500">
-                Thao tác nhanh, trực quan &amp; chuẩn quốc tế trong không gian review
+                Fast, intuitive shortcuts for navigating and annotating in the review workspace
               </p>
             </div>
           </div>
@@ -478,7 +478,7 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
                     ? "bg-white text-zinc-900 shadow-2xs font-semibold"
                     : "text-zinc-500 hover:text-zinc-800"
                 }`}
-                title="Hiển thị phím theo macOS (⌘, ⌥, ⇧)"
+                title="Show macOS keys (⌘, ⌥, ⇧)"
               >
                 <span>⌘</span>
                 <span>Mac</span>
@@ -491,7 +491,7 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
                     ? "bg-white text-zinc-900 shadow-2xs font-semibold"
                     : "text-zinc-500 hover:text-zinc-800"
                 }`}
-                title="Hiển thị phím theo Windows (Ctrl, Alt, Shift)"
+                title="Show Windows keys (Ctrl, Alt, Shift)"
               >
                 <span>⊞</span>
                 <span>Windows</span>
@@ -503,7 +503,7 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
               type="button"
               onClick={onClose}
               className="size-8 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60 flex items-center justify-center transition-colors cursor-pointer"
-              aria-label="Đóng bảng phím tắt"
+              aria-label="Close keyboard shortcuts"
             >
               <X size={18} />
             </button>
@@ -518,7 +518,7 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="Tìm phím tắt, công cụ (ví dụ: comment, v, arrow, undo, c)..."
+              placeholder="Search shortcuts or tools (e.g. comment, v, arrow, undo, c)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-10 pr-9 py-2 text-xs sm:text-sm bg-zinc-50 border border-zinc-200/90 rounded-xl text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#087BFF] focus:bg-white focus:ring-2 focus:ring-[#087BFF]/10 transition-all"
@@ -528,7 +528,7 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
                 type="button"
                 onClick={() => setSearch("")}
                 className="absolute right-3 top-1/2 -translate-y-1/2 size-5 rounded-full bg-zinc-200/70 hover:bg-zinc-300 text-zinc-600 flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="Xóa tìm kiếm"
+                aria-label="Clear search"
               >
                 <X size={12} />
               </button>
@@ -579,17 +579,17 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
                 <Search size={22} />
               </div>
               <p className="text-sm font-semibold text-zinc-700 mb-1">
-                Không tìm thấy phím tắt phù hợp
+                No matching shortcuts found
               </p>
               <p className="text-xs text-zinc-500 mb-4">
-                Không có kết quả nào cho từ khóa "{search}". Vui lòng thử từ khóa khác.
+                No results for "{search}". Try a different keyword.
               </p>
               <button
                 type="button"
                 onClick={() => setSearch("")}
                 className="px-3.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
               >
-                Xóa tìm kiếm
+                Clear search
               </button>
             </div>
           ) : activeTab === "all" && !query ? (
@@ -629,7 +629,7 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
             <div className="space-y-1">
               {query && (
                 <div className="text-xs font-medium text-zinc-500 px-2 pb-2">
-                  Tìm thấy <strong className="text-zinc-800">{filteredShortcuts.length}</strong> phím tắt phù hợp:
+                  Found <strong className="text-zinc-800">{filteredShortcuts.length}</strong> matching shortcuts:
                 </div>
               )}
               {filteredShortcuts.map((item) => (
@@ -642,23 +642,23 @@ export default function KeyboardShortcutsModal({ isOpen, onClose }: KeyboardShor
         {/* Footer */}
         <footer className="px-5 sm:px-6 py-3.5 border-t border-zinc-100 bg-zinc-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500">
           <div className="flex items-center gap-2">
-            <span>Mẹo: Nhấn</span>
+            <span>Tip: Press</span>
             <kbd className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 text-[11px] font-mono font-bold bg-white border border-zinc-200 border-b-[2px] border-b-zinc-300 rounded shadow-2xs text-zinc-700">
               ?
             </kbd>
-            <span>bất kỳ lúc nào để mở bảng tra cứu này</span>
+            <span>anytime to open this shortcuts reference</span>
           </div>
 
           <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
             <span className="text-[11px] text-zinc-400 hidden sm:inline">
-              Đang hiển thị {filteredShortcuts.length} / {SHORTCUTS.length} phím tắt
+              Showing {filteredShortcuts.length} of {SHORTCUTS.length} shortcuts
             </span>
             <button
               type="button"
               onClick={onClose}
               className="px-4 py-1.5 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 font-semibold rounded-lg text-xs transition-colors cursor-pointer"
             >
-              Đã hiểu (Esc)
+              Got it (Esc)
             </button>
           </div>
         </footer>

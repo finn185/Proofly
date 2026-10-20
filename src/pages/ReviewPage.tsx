@@ -83,7 +83,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const navigate = useNavigate();
   const { projectId: routeProjectId, id: routeId, token: reviewToken } = useParams();
   const { user, profile } = useAuth();
-  const authorName = user ? (profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Thành viên") : "Khách";
+  const authorName = user ? (profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Member") : "Guest";
   const [project, setProject] = useState<ProjectData>(() => {
     if (initialProject) return initialProject;
     return DEFAULT_PROJECT;

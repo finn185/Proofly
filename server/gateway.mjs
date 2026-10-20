@@ -15,7 +15,7 @@ const wwwRedirect = (next, previous) => next.hostname.replace(/^www\./, '') === 
 const text = (result) => {
   const charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(result.headers['content-type'] ?? '')?.[1] ?? 'utf-8';
   try { return new TextDecoder(charset).decode(result.body); }
-  catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Website dùng bảng mã chưa hỗ trợ.'); }
+  catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Website uses an unsupported character encoding.'); }
 };
 
 export function isSameOrLoopbackHost(hostA, hostB) {
@@ -74,14 +74,14 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       // Old iframe links are ephemeral, including after a server restart. The
       // parent verifies session status on load and reconnects through the API.
       const returnLink = request.url?.startsWith('/__proofly__/s/')
-        ? '<a href="/" target="_top" rel="noreferrer">Quay về Proofly</a>' : '';
+        ? '<a href="/" target="_top" rel="noreferrer">Return to Proofly</a>' : '';
       response.writeHead(410, {
         'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
         'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
         'access-control-allow-origin': '*',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
       });
-      response.end(`<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kết nối lại bản xem trước</title><style>body{font:16px/1.6 system-ui;max-width:36rem;margin:12vh auto;padding:24px;color:#334155}a{color:#4f46e5}</style><h1>Phiên xem trước không còn hiệu lực</h1><p>Ứng dụng sẽ tự tạo phiên mới. Nếu đang mở đường dẫn này trong tab riêng, hãy quay về Proofly để mở lại dự án.</p>${returnLink}</html>`);
+      response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reconnect preview</title><style>body{font:16px/1.6 system-ui;max-width:36rem;margin:12vh auto;padding:24px;color:#334155}a{color:#4f46e5}</style><h1>Preview session expired</h1><p>Proofly will automatically create a new session. If you opened this link in a separate tab, return to Proofly to reopen the project.</p>${returnLink}</html>`);
       return;
     }
     const origin = request.headers.origin || '*';
@@ -99,8 +99,8 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
   async function prepare(session) {
     try {
       const result = await fetchPublic(session.websiteUrl, { allowRedirect: wwwRedirect });
-      if (result.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website trả về lỗi HTTP ${result.status}. Trang có thể yêu cầu đăng nhập hoặc chặn truy cập tự động.`, 502);
-      if (!/^text\/html\b/i.test(result.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL cần trỏ tới một trang HTML công khai.');
+      if (result.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website returned HTTP ${result.status}. The page may require login or block automated access.`, 502);
+      if (!/^text\/html\b/i.test(result.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL must point to a public HTML page.');
       session.origin = result.url.origin;
       session.entry = result.url.pathname + result.url.search + result.url.hash;
       session.initialHtml = await rewriteHtml(text(result), result.url.href, session);
@@ -132,9 +132,9 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
     // comparable. Local sessions keep the strict per-session host check.
     const hostMismatch = !remote && !isSameOrLoopbackHost(rawHost, previewHost) && !isSameOrLoopbackHost(effectiveHost, previewHost);
     if (!session || session.expiresAt <= Date.now()) {
-      throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy quay lại Proofly và kết nối lại.', 410);
+      throw new ProxyError('PROXY_SESSION_EXPIRED', 'Preview session has expired. Return to Proofly and reconnect.', 410);
     }
-    if (hostMismatch) throw new ProxyError('PROXY_ORIGIN_MISMATCH', 'Địa chỉ host không khớp phiên xem trước. Hãy mở lại dự án từ Proofly.', 403);
+    if (hostMismatch) throw new ProxyError('PROXY_ORIGIN_MISMATCH', 'Host does not match the preview session. Reopen the project from Proofly.', 403);
     if (request.method === 'OPTIONS') {
       response.writeHead(204, {
         'access-control-allow-origin': '*',
@@ -146,8 +146,8 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       response.end();
       return;
     }
-    if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Bản xem trước chỉ hỗ trợ GET/HEAD, không hỗ trợ Service Worker.', 405);
-    if (session.status !== 'PREVIEW_AVAILABLE') throw new ProxyError('PROXY_PROBING', 'Website chưa sẵn sàng để xem trước.', 409);
+    if (!['GET', 'HEAD'].includes(request.method) || request.headers['service-worker']) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Preview only supports GET/HEAD and does not support Service Workers.', 405);
+    if (session.status !== 'PREVIEW_AVAILABLE') throw new ProxyError('PROXY_PROBING', 'Website preview is not ready yet.', 409);
     // Entry-document requests are recorded so the app can tell "the iframe never
     // reached the gateway" apart from "the iframe loaded but its script never
     // reported". `sec-fetch-dest` is not reliable here (proxies and dev servers may
@@ -165,24 +165,24 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       });
     }
     if (Date.now() - session.window > 60_000) { session.window = Date.now(); session.requests = 0; }
-    if (++session.requests > 900 || session.active >= 40) throw new ProxyError('RATE_LIMITED', 'Quá nhiều yêu cầu xem trước. Vui lòng thử lại.', 429);
+    if (++session.requests > 900 || session.active >= 40) throw new ProxyError('RATE_LIMITED', 'Too many preview requests. Please try again.', 429);
     session.active++;
     try {
       const base = new URL(session.previewOrigin);
       const url = new URL(request.url, session.previewOrigin);
-      if (url.origin !== base.origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Địa chỉ không nằm trong phiên xem trước.');
+      if (url.origin !== base.origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Destination is outside this preview session.');
       const prefix = remote ? base.pathname : '';
       const path = remote ? url.pathname.slice(prefix.length) || '/' : url.pathname;
       let target;
       const resource = /^\/__proofly__\/resource\/([0-9]+)(\/.*)$/.exec(path);
-      if (path.startsWith('/__proofly__/') && !resource) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Tài nguyên không thuộc phiên xem trước.');
+      if (path.startsWith('/__proofly__/') && !resource) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Resource does not belong to this preview session.');
       if (resource) {
         const origin = [...session.resources].find(([, value]) => value === resource[1])?.[0];
-        if (!origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Nguồn tài nguyên không được phép.');
+        if (!origin) throw new ProxyError('PROXY_DESTINATION_BLOCKED', 'Resource origin is not permitted.');
         target = origin + resource[2] + url.search;
       } else target = session.origin + path + url.search;
       if (/(?:^|\/)(?:logout|signout|checkout|payment|delete|remove|add_to_cart|delete_cart)(?:\/|$)/i.test(new URL(target).pathname)) {
-        throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Thao tác tài khoản, giỏ hàng và thanh toán chưa được hỗ trợ.');
+        throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Account, cart, and checkout actions are disabled in preview.');
       }
       // A sandboxed remote frame has an opaque origin. Explicit session URLs and
       // credential-free CORS let modules/fonts/fetch load without granting it access
@@ -219,14 +219,14 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       let type = result.headers['content-type'] ?? 'application/octet-stream';
       let body = result.body;
       if (/^(?:text\/html|application\/xhtml\+xml)\b/i.test(type)) {
-        if (resource) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Không cho phép điều hướng tới trang HTML từ nguồn tài nguyên phụ.');
+        if (resource) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'HTML navigation from external resource origins is not permitted.');
         body = await rewriteHtml(text(result), result.url.href, session); type = 'text/html; charset=utf-8';
       } else if (/^text\/css\b/i.test(type)) {
         body = rewriteCss(text(result), result.url.href, session); type = 'text/css; charset=utf-8';
       } else if (/^(?:text|application)\/(?:javascript|ecmascript|x-javascript)\b/i.test(type)) {
         body = await rewriteJs(text(result), result.url.href, session); type = 'application/javascript; charset=utf-8';
       } else if (!/^(?:image\/|font\/|audio\/|video\/|text\/plain\b|application\/(?:json|[^;]+\+json|octet-stream|wasm|vnd\.ms-fontobject|x-font-))/i.test(type)) {
-        throw new ProxyError('UNSUPPORTED_CAPABILITY', 'Loại tài nguyên này chưa được hỗ trợ.');
+        throw new ProxyError('UNSUPPORTED_CAPABILITY', 'This resource type is not supported in preview.');
       }
       response.writeHead(result.status, { ...securityHeaders, 'content-type': type });
       response.end(request.method === 'HEAD' ? undefined : body);
@@ -316,11 +316,11 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
     };
 
     if (!isContainer && request.headers['sec-fetch-site'] === 'cross-site' && browserOrigin && !isOriginAllowed(browserOrigin)) {
-      throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway chỉ nhận yêu cầu từ cùng website của ứng dụng hoặc origin được phép.', 403);
+      throw new ProxyError('LOCAL_GATEWAY_ONLY', 'Gateway only accepts requests from the application origin or allowed origins.', 403);
     }
 
     if (browserOrigin && !isOriginAllowed(browserOrigin)) {
-      throw new ProxyError('INVALID_ORIGIN', 'Gateway chỉ nhận yêu cầu từ origin đã cấu hình của Proofly.', 403);
+      throw new ProxyError('INVALID_ORIGIN', 'Gateway only accepts requests from configured Proofly origins.', 403);
     }
 
     if (request.method === 'POST' && path === API) {
@@ -341,18 +341,18 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       }
 
       if (!sameSiteOrigin || !/^application\/json\b/.test(request.headers['content-type'] ?? '')) {
-        throw new ProxyError('INVALID_ORIGIN', 'Yêu cầu kết nối không hợp lệ.', 403);
+        throw new ProxyError('INVALID_ORIGIN', 'Invalid connection request.', 403);
       }
       if (Date.now() - creationWindow > 60_000) { creationWindow = Date.now(); creations = 0; }
-      if (++creations > 150) throw new ProxyError('RATE_LIMITED', 'Bạn tạo quá nhiều phiên xem trước. Vui lòng thử lại sau.', 429);
+      if (++creations > 150) throw new ProxyError('RATE_LIMITED', 'Too many preview sessions created. Please try again later.', 429);
       let raw = '';
       for await (const chunk of request) {
         raw += chunk;
-        if (raw.length > 8192) throw new ProxyError('INVALID_REQUEST', 'Yêu cầu vượt giới hạn.', 413);
+        if (raw.length > 8192) throw new ProxyError('INVALID_REQUEST', 'Request payload exceeds limit.', 413);
       }
       let input;
-      try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Dữ liệu không hợp lệ.', 400); }
-      if (!input || typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Thiếu thông tin dự án.', 400);
+      try { input = JSON.parse(raw); } catch { throw new ProxyError('INVALID_REQUEST', 'Invalid request body.', 400); }
+      if (!input || typeof input.websiteUrl !== 'string' || typeof input.projectId !== 'string' || input.projectId.length > 100) throw new ProxyError('INVALID_REQUEST', 'Missing project information.', 400);
 
       // Clean up expired sessions
       const now = Date.now();
@@ -381,13 +381,13 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       const websiteUrl = publicUrl(input.websiteUrl);
       const declaredOrigin = parseOrigin(input.appOrigin);
       if (declaredOrigin && !isOriginAllowed(declaredOrigin)) {
-        throw new ProxyError('INVALID_ORIGIN', 'Origin ứng dụng không nằm trong danh sách được phép.', 403);
+        throw new ProxyError('INVALID_ORIGIN', 'Application origin is not in the allowed list.', 403);
       }
       const frontendOrigin = declaredOrigin ?? browserOrigin ?? appOrigin;
       const gatewayOrigin = publicOrigin ?? appOrigin;
       const ancestors = input.ancestorOrigins ?? [];
       if (!Array.isArray(ancestors) || ancestors.length > 16 || ancestors.some((origin) => !parseOrigin(origin))) {
-        throw new ProxyError('INVALID_REQUEST', 'Danh sách trang cha của bản xem trước không hợp lệ.', 400);
+        throw new ProxyError('INVALID_REQUEST', 'Invalid ancestor origins list for preview.', 400);
       }
       const frameAncestors = [...new Set([frontendOrigin, gatewayOrigin, ...ancestors])];
       const id = randomBytes(20).toString('hex');
@@ -413,9 +413,9 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       const sessionHost = session ? new URL(session.appOrigin).host : '';
       const hostMismatch = !session?.remote && !isSameOrLoopbackHost(sessionHost, host) && !isSameOrLoopbackHost(sessionHost, rawHost);
       if (!session || session.expiresAt <= Date.now()) {
-        throw new ProxyError('PROXY_SESSION_EXPIRED', 'Phiên xem trước đã hết hạn. Hãy kết nối lại.', 410);
+        throw new ProxyError('PROXY_SESSION_EXPIRED', 'Preview session has expired. Please reconnect.', 410);
       }
-      if (hostMismatch) throw new ProxyError('PROXY_ORIGIN_MISMATCH', 'Địa chỉ host không khớp phiên xem trước. Hãy mở lại dự án từ Proofly.', 403);
+      if (hostMismatch) throw new ProxyError('PROXY_ORIGIN_MISMATCH', 'Host does not match the preview session. Reopen the project from Proofly.', 403);
       if (request.method === 'DELETE') {
         sessions.delete(id);
         response.writeHead(204, {
@@ -427,7 +427,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         response.end();
         return;
       }
-      if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Phương thức không hỗ trợ.', 405);
+      if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Method not allowed.', 405);
       const debug = new URL(request.url, appOrigin).searchParams.get('debug') === '1';
       sendApiJson(200, { id, status: session.status, error: session.error, expiresAt: session.expiresAt,
         ...(debug ? { diagnostics: session.diagnostics.slice(-10) } : {}),

@@ -392,12 +392,12 @@ export function ViewControls({
 }
 
 const ROLE_LABEL: Record<string, string> = {
-  owner: "Chủ dự án",
-  admin: "Quản trị",
-  approver: "Khách duyệt",
-  client: "Khách hàng",
-  reviewer: "Thành viên",
-  guest: "Khách",
+  owner: "Owner",
+  admin: "Admin",
+  approver: "Approver",
+  client: "Client",
+  reviewer: "Reviewer",
+  guest: "Guest",
 };
 
 function getInitials(name: string): string {
@@ -425,7 +425,7 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
     <Popover>
       <PopoverTrigger
         className="flex h-[34px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 transition-colors cursor-pointer outline-none"
-        aria-label="Người tham gia"
+        aria-label="Participants"
       >
         <span className="flex -space-x-1.5 items-center">
           {visibleAvatars.map((p) => {
@@ -434,7 +434,7 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
               <span
                 key={p.id}
                 className="relative inline-flex size-6 shrink-0 rounded-full ring-2 ring-white"
-                title={`${p.name}${p.isCurrentUser ? " (Bạn)" : ""} · ${ROLE_LABEL[p.role] || "Thành viên"}`}
+                title={`${p.name}${p.isCurrentUser ? " (You)" : ""} · ${ROLE_LABEL[p.role] || "Reviewer"}`}
               >
                 <span
                   className={cn(
@@ -464,7 +464,7 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
           )}
         </span>
         <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-zinc-600 font-medium select-none">
-          <span>{onlineCount || 1} đang xem</span>
+          <span>{onlineCount || 1} viewing</span>
         </span>
       </PopoverTrigger>
 
@@ -472,7 +472,7 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
         {/* Header */}
         <div className="border-b border-zinc-100 px-4 py-3 bg-white">
           <div className="flex items-center justify-between">
-            <p className="text-[13px] font-semibold text-zinc-900">Người tham gia</p>
+            <p className="text-[13px] font-semibold text-zinc-900">Participants</p>
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
               <span
                 className={cn(
@@ -481,10 +481,10 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
                 )}
               />
               {isSaving
-                ? "Đang lưu…"
+                ? "Saving…"
                 : collaborationStatus === "offline"
-                  ? "Ngoại tuyến"
-                  : `${onlineCount || 1} đang xem`}
+                  ? "Offline"
+                  : `${onlineCount || 1} viewing`}
             </span>
           </div>
         </div>
@@ -493,7 +493,7 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
         <div className="max-h-80 overflow-y-auto divide-y divide-zinc-100">
           <div className="p-2">
             <p className="px-2 py-1 text-[11px] font-medium text-zinc-400">
-              Đang xem trang này
+              Viewing now
             </p>
             <ul className="space-y-0.5">
               {onlineList.map((p) => {
@@ -527,23 +527,23 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <p className="truncate text-[13px] font-medium text-zinc-900">
-                          {isGuest ? "Khách xem qua link" : p.name}
+                          {isGuest ? "Anonymous Guest" : p.name}
                         </p>
                         {p.isCurrentUser && (
                           <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600">
-                            Bạn
+                            You
                           </span>
                         )}
                       </div>
                       <p className="truncate text-[11.5px] text-zinc-500">
                         {isGuest
-                          ? "Truy cập không đăng nhập"
-                          : p.email || "Tài khoản thành viên"}
+                          ? "Viewing via shared link"
+                          : p.email || "Team member"}
                       </p>
                     </div>
 
                     <span className="shrink-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
-                      {ROLE_LABEL[p.role] || "Thành viên"}
+                      {ROLE_LABEL[p.role] || "Reviewer"}
                     </span>
                   </li>
                 );
@@ -555,7 +555,7 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
           {offlineList.length > 0 && (
             <div className="p-2">
               <p className="px-2 py-1 text-[11px] font-medium text-zinc-400">
-                Thành viên khác trong dự án ({offlineList.length})
+                Other project members ({offlineList.length})
               </p>
               <ul className="space-y-0.5">
                 {offlineList.map((p) => (
@@ -578,11 +578,11 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-medium text-zinc-800">{p.name}</p>
                       <p className="truncate text-[11px] text-zinc-400">
-                        {p.email || "Chưa trực tuyến"}
+                        {p.email || "Offline"}
                       </p>
                     </div>
                     <span className="shrink-0 text-[11px] text-zinc-400">
-                      {ROLE_LABEL[p.role] || "Thành viên"}
+                      {ROLE_LABEL[p.role] || "Reviewer"}
                     </span>
                   </li>
                 ))}
@@ -594,12 +594,12 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
         {/* Context Footer for Guest vs Logged-in User */}
         {currentUser?.isGuest && (
           <div className="border-t border-zinc-100 bg-zinc-50 px-3.5 py-2.5 flex items-center justify-between gap-2">
-            <span className="text-[11.5px] text-zinc-600">Đang xem với tư cách Khách</span>
+            <span className="text-[11.5px] text-zinc-600">Viewing as Guest</span>
             <Link
               to={loginHref}
               className="text-[11.5px] font-semibold text-zinc-900 hover:underline whitespace-nowrap"
             >
-              Đăng nhập →
+              Sign in →
             </Link>
           </div>
         )}
