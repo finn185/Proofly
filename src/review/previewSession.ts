@@ -87,7 +87,7 @@ export async function preparePreviewSession(
   return { id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote };
 }
 
-const SESSION_BRIDGE_REV = "v6";
+const SESSION_BRIDGE_REV = "v7";
 const activeSessionCache = new Map<string, PreviewSession>();
 const inFlightPrewarm = new Map<string, Promise<PreviewSession | null>>();
 const cacheKey = (projectId: string, websiteUrl: string) => `${projectId}:${websiteUrl}:${SESSION_BRIDGE_REV}`;

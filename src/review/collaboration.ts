@@ -1,6 +1,9 @@
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import { GATEWAY_URL } from "./previewSession";
 import type { Annotation, Comment, Issue, IssueArea, Participant, TextEdit } from "./types";
+
+const COLLAB_API = `${GATEWAY_URL}/api/collab`;
 
 type Row = Record<string, unknown>;
 export function guestReviewerIdentity() {
@@ -210,7 +213,7 @@ function updateCachedSnapshot(projectId: string, incoming: Partial<CollabSnapsho
 function ensureProjectStream(projectId: string) {
   if (!projectId || projectStreams.has(projectId) || typeof EventSource === "undefined") return;
   try {
-    const es = new EventSource(`/api/collab/${encodeURIComponent(projectId)}/stream?sessionId=${encodeURIComponent(CLIENT_SESSION_ID)}`);
+    const es = new EventSource(`${COLLAB_API}/${encodeURIComponent(projectId)}/stream?sessionId=${encodeURIComponent(CLIENT_SESSION_ID)}`);
     projectStreams.set(projectId, es);
 
     es.addEventListener("init", (e: MessageEvent) => {
@@ -337,7 +340,7 @@ export async function fetchCollabRoomState(projectId: string): Promise<{
 } | null> {
   if (!projectId) return null;
   try {
-    const res = await fetch(`/api/collab/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+    const res = await fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, { cache: "no-store" });
     if (!res.ok) return null;
     const data = await res.json();
     if (Array.isArray(data?.batches)) {
@@ -364,7 +367,7 @@ export function publishCollabSnapshot(projectId: string, snapshot: Partial<Colla
   if (!changed) return;
   const batches = [...getProjectBatchMap(projectId).values()];
   const versionOps = [...getProjectVersionOpMap(projectId).values()];
-  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+  void fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -379,7 +382,7 @@ export function publishCollabSnapshot(projectId: string, snapshot: Partial<Colla
 
 export function publishPresence(projectId: string, participant: Participant) {
   if (!projectId) return;
-  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+  void fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -409,7 +412,7 @@ export function publishLiveDrag(projectId: string, drag: LiveDragState | null) {
       payload: { senderId: CLIENT_SESSION_ID, projectId, drag },
     });
   } catch {}
-  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+  void fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -438,7 +441,7 @@ export function publishVersionOp(projectId: string, op: any) {
       payload: { senderId: CLIENT_SESSION_ID, projectId, op },
     });
   } catch {}
-  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+  void fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -465,7 +468,7 @@ function publishReviewBatch(projectId: string, batch: StoredBatch) {
       payload: { senderId: CLIENT_SESSION_ID, projectId, batch },
     });
   } catch {}
-  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+  void fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

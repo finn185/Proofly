@@ -1401,10 +1401,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   const handlePreviewNavigate = useCallback((path: string) => {
     setRoute(path as DemoRoute);
-    if (versionStore.canManage && !versionStore.pages.includes(path.split(/[?#]/)[0])) {
+    if (user?.id && project.id !== DEMO_PROJECT_ID && versionStore.canManage && !versionStore.pages.includes(path.split(/[?#]/)[0])) {
       void supabase.rpc("register_review_page", { target_project: project.id, path: path.split(/[?#]/)[0] }).then(({ error }) => { if (!error) void versionStore.refresh(); });
     }
-  }, [versionStore.canManage, versionStore.pages, versionStore.refresh, project.id]);
+  }, [user?.id, versionStore.canManage, versionStore.pages, versionStore.refresh, project.id]);
 
   const handleReplyToIssue = useCallback(async (issueId: string, comment: { id: string; author: string; authorRole?: any; body: string; createdAt: string; attachments?: CommentAttachment[] }) => {
     if (isHistory) return false;

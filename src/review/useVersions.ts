@@ -122,20 +122,23 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
     if (!projectId) return;
     const loop = liveRefresh(async signal => {
       let effectiveToken = reviewToken || null;
-      let grant = await supabase.rpc("open_review_version", {
-        target_project: projectId, review_token: effectiveToken,
-        requested_version: requested.current || null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
-      }).abortSignal(signal);
-
-      if (grant.error) {
+      let grant: { data: any; error: any } = { data: null, error: null };
+      if (projectId !== DEMO_PROJECT_ID) {
         if (!effectiveToken) {
           const { data: projData } = await supabase.from("projects").select("token").eq("id", projectId).abortSignal(signal).maybeSingle();
           if (projData?.token) effectiveToken = projData.token;
         }
         grant = await supabase.rpc("open_review_version", {
           target_project: projectId, review_token: effectiveToken,
-          requested_version: null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
+          requested_version: requested.current || null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
         }).abortSignal(signal);
+
+        if (grant.error && requested.current) {
+          grant = await supabase.rpc("open_review_version", {
+            target_project: projectId, review_token: effectiveToken,
+            requested_version: null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
+          }).abortSignal(signal);
+        }
       }
 
       if (grant.error && projectId !== DEMO_PROJECT_ID) throw grant.error;

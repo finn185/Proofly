@@ -1,5 +1,50 @@
 // Runs before upstream scripts. This bridge reports preview health, never authorization.
 export function previewBridge(config) {
+  // Shim document.cookie, localStorage, and sessionStorage when sandboxed without allow-same-origin
+  // so client frameworks (e.g. Saleor / Next.js) never crash with SecurityError during hydration.
+  try {
+    void document.cookie;
+  } catch {
+    let memoryCookie = '';
+    const cookieDescriptor = {
+      configurable: true,
+      enumerable: true,
+      get() { return memoryCookie; },
+      set(val) {
+        const pair = String(val).split(';')[0].trim();
+        if (!pair) return;
+        const eqIdx = pair.indexOf('=');
+        const key = eqIdx >= 0 ? pair.slice(0, eqIdx).trim() : pair;
+        const existing = memoryCookie ? memoryCookie.split('; ').filter(c => !c.startsWith(key + '=')) : [];
+        existing.push(pair);
+        memoryCookie = existing.join('; ');
+      },
+    };
+    try { Object.defineProperty(Document.prototype, 'cookie', cookieDescriptor); } catch {}
+    try { Object.defineProperty(document, 'cookie', cookieDescriptor); } catch {}
+  }
+  for (const storageProp of ['localStorage', 'sessionStorage']) {
+    try {
+      void window[storageProp];
+    } catch {
+      const store = new Map();
+      const memoryStorage = {
+        get length() { return store.size; },
+        clear() { store.clear(); },
+        getItem(k) { return store.has(String(k)) ? store.get(String(k)) : null; },
+        key(i) { return [...store.keys()][Number(i)] ?? null; },
+        removeItem(k) { store.delete(String(k)); },
+        setItem(k, v) { store.set(String(k), String(v)); },
+      };
+      try {
+        Object.defineProperty(window, storageProp, {
+          configurable: true,
+          enumerable: true,
+          get() { return memoryStorage; },
+        });
+      } catch {}
+    }
+  }
   const NativeURL = window.URL;
   const previewBase = config.previewBase;
   const previewUrl = new NativeURL(previewBase);
@@ -65,10 +110,27 @@ export function previewBridge(config) {
     if (this.__prooflyReadOnlyBlocked) return;
     return originalSend.call(this, ...args);
   };
+  function rewriteSrcset(value) {
+    return String(value).split(',').map((part) => {
+      const trimmed = part.trim();
+      if (!trimmed) return '';
+      const spaceIdx = trimmed.search(/\s/);
+      const rawUrl = spaceIdx >= 0 ? trimmed.slice(0, spaceIdx) : trimmed;
+      const descriptor = spaceIdx >= 0 ? trimmed.slice(spaceIdx) : '';
+      try {
+        return rewrite(rawUrl) + descriptor;
+      } catch {
+        return 'about:blank' + descriptor;
+      }
+    }).filter(Boolean).join(', ');
+  }
   const originalAttribute = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name, value) {
-    if (['src', 'href', 'poster'].includes(String(name).toLowerCase()) && !['iframe', 'base'].includes(this.localName)) {
+    const attr = String(name).toLowerCase();
+    if (['src', 'href', 'poster'].includes(attr) && !['iframe', 'base'].includes(this.localName)) {
       try { value = rewrite(value); } catch { value = 'about:blank'; }
+    } else if (['srcset', 'imagesrcset'].includes(attr)) {
+      value = rewriteSrcset(value);
     }
     return originalAttribute.call(this, name, value);
   };
@@ -100,6 +162,12 @@ export function previewBridge(config) {
     const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, property);
     if (descriptor?.set && descriptor.configurable) Object.defineProperty(constructor.prototype, property, {
       ...descriptor, set(value) { try { descriptor.set.call(this, rewrite(value)); } catch { descriptor.set.call(this, 'about:blank'); } },
+    });
+  }
+  for (const [constructor, property] of [[HTMLImageElement, 'srcset'], [HTMLSourceElement, 'srcset'], [HTMLLinkElement, 'imageSrcset']]) {
+    const descriptor = Object.getOwnPropertyDescriptor(constructor?.prototype ?? {}, property);
+    if (descriptor?.set && descriptor.configurable) Object.defineProperty(constructor.prototype, property, {
+      ...descriptor, set(value) { descriptor.set.call(this, rewriteSrcset(value)); },
     });
   }
   for (const method of ['pushState', 'replaceState']) {

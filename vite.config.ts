@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 // into this config file. Bundling it would pull its runtime packages
 // (parse5, postcss, ...) into `vite build` itself, so on hosted sandboxes such
 // as Bolt.new or StackBlitz a not-yet-installed package breaks the whole build.
-const gatewayEntry = `${pathToFileURL(path.resolve(__dirname, "server/vite-plugin.mjs")).href}?v=6`;
+const gatewayEntry = `${pathToFileURL(path.resolve(__dirname, "server/vite-plugin.mjs")).href}?v=7`;
 
 export default defineConfig(async () => {
   const { default: prooflyGateway } = (await import(gatewayEntry)) as { default: () => Plugin };
