@@ -4,6 +4,7 @@
 -- 2. Sets default baseline_status to READY for all review versions.
 -- 3. Makes initialize_review_version() create V1 as 'in-review' (published) immediately upon project creation.
 -- 4. Removes crawler / baseline_status dependencies from change_review_version(publish).
+-- 5. Simplifies guard_review_version_write() so feedback is allowed whenever the version is active (in-review), without baseline crawler or pageScope blocking.
 
 UPDATE public.review_versions 
 SET baseline_status = 'READY' 
@@ -41,17 +42,11 @@ BEGIN
   IF p.archived OR v.revision <> expected_revision THEN RAISE EXCEPTION 'VERSION_CONFLICT' USING ERRCODE = 'P0002'; END IF;
   IF action = 'edit' THEN
     IF v.state <> 'draft' THEN RAISE EXCEPTION 'VERSION_READ_ONLY'; END IF;
-    IF length(trim(title)) NOT BETWEEN 1 AND 120 OR title IS NULL OR length(coalesce(notes,'')) > 5000
-      OR coalesce(cardinality(pages),0) NOT BETWEEN 1 AND 20
-      OR cardinality(pages) <> (SELECT count(DISTINCT path) FROM unnest(pages) path) OR EXISTS (
-        SELECT 1 FROM unnest(pages) path WHERE path IS NULL OR NOT EXISTS (
-          SELECT 1 FROM public.project_pages pp WHERE pp.project_id = p.id AND pp.pathname = path)
-      ) THEN RAISE EXCEPTION 'Invalid title, notes or page scope'; END IF;
-    IF EXISTS (SELECT 1 FROM public.issues WHERE version_id = v.id AND NOT (page_path = ANY(pages))) THEN
-      RAISE EXCEPTION 'Keep pages containing carried feedback in this draft scope';
+    IF length(trim(title)) NOT BETWEEN 1 AND 120 OR title IS NULL OR length(coalesce(notes,'')) > 5000 THEN 
+      RAISE EXCEPTION 'Invalid title or notes'; 
     END IF;
     UPDATE public.review_versions SET title = trim(change_review_version.title), notes = coalesce(change_review_version.notes,''),
-      page_scope = pages, revision = revision + 1, updated_at = now() WHERE id = v.id;
+      page_scope = coalesce(pages, v.page_scope), revision = revision + 1, updated_at = now() WHERE id = v.id;
   ELSIF action = 'publish' THEN
     SELECT id INTO current_id FROM public.review_versions WHERE project_id = p.id AND is_current;
     IF current_id IS DISTINCT FROM expected_current THEN RAISE EXCEPTION 'VERSION_CONFLICT' USING ERRCODE = 'P0002'; END IF;
@@ -68,5 +63,41 @@ BEGIN
     UPDATE public.review_versions SET state = 'archived', is_current = false, revision = revision + 1, updated_at = now() WHERE id = v.id;
   ELSE RAISE EXCEPTION 'Unknown version action'; END IF;
   INSERT INTO public.version_events(project_id, version_id, actor_id, action) VALUES (p.id, v.id, auth.uid(), action);
+END;
+$$;
+
+-- Simplify write protection trigger so active review versions can receive comments directly
+CREATE OR REPLACE FUNCTION public.guard_review_version_write() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE row_data jsonb; old_data jsonb; version uuid; project uuid; v public.review_versions;
+BEGIN
+  row_data := CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;
+  IF TG_OP = 'UPDATE' THEN
+    old_data := to_jsonb(OLD);
+    IF (row_data ->> 'project_id') IS DISTINCT FROM (old_data ->> 'project_id')
+      OR (row_data ->> 'version_id') IS DISTINCT FROM (old_data ->> 'version_id')
+      OR (row_data ->> 'version_key') IS DISTINCT FROM (old_data ->> 'version_key')
+      OR (row_data ->> 'issue_id') IS DISTINCT FROM (old_data ->> 'issue_id')
+      OR (row_data ->> 'source_issue_id') IS DISTINCT FROM (old_data ->> 'source_issue_id')
+    THEN RAISE EXCEPTION 'Version scope is immutable'; END IF;
+  END IF;
+  IF TG_TABLE_NAME IN ('comments','annotations') THEN
+    SELECT i.project_id, i.version_id INTO project, version FROM public.issues i WHERE i.id = (row_data ->> 'issue_id')::uuid;
+  ELSE
+    project := (row_data ->> 'project_id')::uuid;
+    version := CASE TG_TABLE_NAME WHEN 'review_markups' THEN split_part(row_data #>> '{payload,scope}', ':', 2)::uuid
+      WHEN 'review_text_edits' THEN (row_data ->> 'version_key')::uuid ELSE (row_data ->> 'version_id')::uuid END;
+  END IF;
+  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM public.projects WHERE id = project) THEN RETURN OLD; END IF;
+  SELECT * INTO v FROM public.review_versions WHERE id = version AND project_id = project;
+  IF NOT FOUND THEN RAISE EXCEPTION 'VERSION_CONFLICT' USING ERRCODE = 'P0002'; END IF;
+  
+  -- Version is read-only ONLY if it is closed or archived
+  IF v.state IN ('closed', 'archived') THEN
+    RAISE EXCEPTION 'VERSION_READ_ONLY: this version is closed' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
 END;
 $$;
