@@ -4,7 +4,7 @@ import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED, type DocumentPoint } from "./documentCoordinates";
 import type { AppMode, ElementContext, IssueArea, TextEdit, TextEditDraft, ToolId } from "./types";
-import { PREVIEW_API as API, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, invalidatePreviewSession, isExpiredSession, normalizeReviewPath, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
+import { PREVIEW_API as API, applyResumePath, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, invalidatePreviewSession, isEquivalentReviewPath, isExpiredSession, normalizeReviewPath, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -71,6 +71,8 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   const resumePath = useRef<string | null>(null);
   const recovery = useRef({ startedAt: 0, attempts: 0 });
   const checkSession = useRef<() => void>(() => {});
+  const lastFrameMessageAt = useRef(0);
+  const unbridgedReloadTimer = useRef<number | null>(null);
   const restartSession = useCallback(() => {
     resumePath.current = currentPath.current ?? resumePath.current;
     setSession(null);
@@ -107,11 +109,22 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     if (session) frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type, ...payload }, session.remote ? "*" : new URL(session.previewUrl).origin);
   };
   useEffect(() => {
-    if (phase === "live" && currentPath.current !== null && pagePath !== currentPath.current) {
+    if (
+      phase === "live" &&
+      currentPath.current !== null &&
+      !isEquivalentReviewPath(pagePath, currentPath.current)
+    ) {
       setPhase("loading");
       send("NAVIGATE", { path: pagePath });
     }
   }, [pagePath]);
+  useEffect(() => {
+    if (phase !== "loading") return;
+    const timer = window.setTimeout(() => {
+      setPhase((prev) => (prev === "loading" ? "live" : prev));
+    }, 8_000);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
   useEffect(() => {
     if (phase === "live") {
       send("SET_BROWSE_MODE", { enabled: isBrowsing });
@@ -439,7 +452,17 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       lastSequence = message.seq;
       heardFromFrame = true;
       connected = true;
+      lastFrameMessageAt.current = Date.now();
+      if (unbridgedReloadTimer.current !== null) {
+        window.clearTimeout(unbridgedReloadTimer.current);
+        unbridgedReloadTimer.current = null;
+      }
       if (message.type === "NAVIGATING") { waitForPage(); }
+      if (message.type === "ALIVE" || message.type === "NAVIGATED") {
+        pending = false;
+        clearTimeout(timer);
+        setPhase("live");
+      }
       if (message.type === "GEOMETRY") {
         pending = false;
         clearTimeout(timer);
@@ -572,6 +595,10 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       stopped = true;
       diagnostics.abort();
       clearTimeout(timer);
+      if (unbridgedReloadTimer.current !== null) {
+        window.clearTimeout(unbridgedReloadTimer.current);
+        unbridgedReloadTimer.current = null;
+      }
       clearInterval(heartbeat);
       window.removeEventListener("message", receive);
       window.removeEventListener("focus", verify);
@@ -647,11 +674,23 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
             style={{ height, pointerEvents: interactiveFrame ? "auto" : "none" }}
             sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
+              const loadStartedAt = Date.now();
               checkSession.current();
               frame.current?.contentWindow?.postMessage(
                 { protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" },
                 session.remote ? "*" : new URL(session.previewUrl).origin
               );
+              if (unbridgedReloadTimer.current !== null) {
+                window.clearTimeout(unbridgedReloadTimer.current);
+              }
+              unbridgedReloadTimer.current = window.setTimeout(() => {
+                unbridgedReloadTimer.current = null;
+                if (lastFrameMessageAt.current < loadStartedAt && frame.current) {
+                  const restored = applyResumePath(session, currentPath.current);
+                  frame.current.src = restored.previewUrl;
+                  setPhase("live");
+                }
+              }, 1_500);
             }}
             onError={() => { setPhase("error"); setError("Could not connect to preview page."); }} />
           {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: interactiveFrame ? "none" : "auto" }}>

@@ -70,6 +70,9 @@ async function serveApp(request, response) {
       sendJson(response, 200, { ok: true, service: 'Proofly Gateway Service', status: 'ready', gateway: 'proofly-preview-v1' });
       return;
     }
+    if (gateway.recoverOrphanPreview?.(request, response)) {
+      return;
+    }
     sendJson(response, 404, { error: 'NOT_FOUND', message: 'Frontend is hosted separately (e.g. Cloudflare Pages).' });
     return;
   }

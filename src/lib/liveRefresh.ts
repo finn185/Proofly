@@ -12,7 +12,7 @@ export function liveRefresh(read: (signal: AbortSignal) => Promise<() => void>, 
         observed = revision;
         try {
           const apply = await read(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
-          if (!controller.signal.aborted && observed === revision) apply();
+          if (!controller.signal.aborted) apply();
         } catch (error) {
           if (!controller.signal.aborted && observed === revision) onError(error);
         }
@@ -26,7 +26,7 @@ export function liveRefresh(read: (signal: AbortSignal) => Promise<() => void>, 
   window.addEventListener("proofly-review-saved", foreground);
   document.addEventListener("visibilitychange", foreground);
   // Also heals missed DELETEs and servers whose publication has not been enabled.
-  const timer = window.setInterval(foreground, 10_000);
+  const timer = window.setInterval(foreground, 30_000);
   return {
     refresh,
     dispose() {

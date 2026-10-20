@@ -6,7 +6,21 @@ export interface PreviewSession {
   remote: boolean;
 }
 
-export const GATEWAY_URL = (import.meta.env.VITE_GATEWAY_URL || "").replace(/\/$/, "");
+const DEFAULT_PROD_GATEWAY_URL = "https://proofly-production-8434.up.railway.app";
+
+function resolveGatewayUrl(): string {
+  const configured = (import.meta.env.VITE_GATEWAY_URL || "").trim().replace(/\/$/, "");
+  if (
+    import.meta.env.DEV &&
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+  ) {
+    return "";
+  }
+  return configured || (import.meta.env.PROD ? DEFAULT_PROD_GATEWAY_URL : "");
+}
+
+export const GATEWAY_URL = resolveGatewayUrl();
 export const PREVIEW_API = `${GATEWAY_URL}/api/preview-sessions`;
 
 export class PreviewError extends Error {
@@ -97,12 +111,30 @@ export function normalizeReviewPath(path: string | null | undefined): string {
   return p;
 }
 
-const SESSION_BRIDGE_REV = "v8";
+function canonicalHomepagePath(path: string | null | undefined): string {
+  const normalized = normalizeReviewPath(path).split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  if (normalized === "/" || normalized === "/en/default" || normalized === "/default-channel") {
+    return "/";
+  }
+  return normalized;
+}
+
+export function isEquivalentReviewPath(
+  pathA: string | null | undefined,
+  pathB: string | null | undefined
+): boolean {
+  const normA = normalizeReviewPath(pathA);
+  const normB = normalizeReviewPath(pathB);
+  if (normA === normB) return true;
+  return canonicalHomepagePath(normA) === canonicalHomepagePath(normB);
+}
+
+const SESSION_BRIDGE_REV = "v9";
 const activeSessionCache = new Map<string, PreviewSession>();
 const inFlightPrewarm = new Map<string, Promise<PreviewSession | null>>();
 const cacheKey = (projectId: string, websiteUrl: string) => `${projectId}:${websiteUrl}:${SESSION_BRIDGE_REV}`;
 
-function applyResumePath(session: PreviewSession, resumePath: string | null): PreviewSession {
+export function applyResumePath(session: PreviewSession, resumePath: string | null): PreviewSession {
   if (!resumePath) return session;
   try {
     const preview = new URL(session.previewUrl);

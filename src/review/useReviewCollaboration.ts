@@ -102,9 +102,18 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
       cacheProjectIssues(projectId, mapped);
       if (lastDbState.current.members.length > 0) {
         callbacks.current.onMembers(lastDbState.current.members.map(mapDbProjectMember));
+      } else if (projectId === DEMO_PROJECT_ID) {
+        callbacks.current.onMembers(DEMO_SEED_MEMBERS);
       }
       setStatus(!navigator.onLine ? "offline" : "live");
     };
+
+    if (projectId === DEMO_PROJECT_ID) {
+      if (lastDbState.current.issues.length === 0) {
+        lastDbState.current.issues = DEMO_SEED_DB_ISSUES;
+      }
+      applyImmediateMerge();
+    }
 
     const unsubscribeCollab = subscribeCollabEvents(projectId, {
       onBatch: () => {

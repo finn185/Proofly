@@ -1,3 +1,4 @@
+import { isEquivalentReviewPath } from "./previewSession";
 import type { Comment, Issue } from "./types";
 
 export type IssuePatch = Partial<Pick<Issue, "title" | "status" | "priority" | "category" | "anchor" | "area" | "elementSelector" | "elementContext" | "editedAt" | "reactions">>;
@@ -8,7 +9,7 @@ export function isOpenFeedback(issue: Pick<Issue, "status">) { return issue.stat
 
 /** Completed feedback is archived; reveal one only when explicitly inspecting its location. */
 export function canvasFeedback(issues: Issue[], pagePath: string, inspectedResolvedId: string | null = null) {
-  return issues.filter((issue) => issue.pagePath === pagePath && (isOpenFeedback(issue) || issue.id === inspectedResolvedId));
+  return issues.filter((issue) => isEquivalentReviewPath(issue.pagePath, pagePath) && (isOpenFeedback(issue) || issue.id === inspectedResolvedId));
 }
 
 export function normalizeSearch(value: string) {

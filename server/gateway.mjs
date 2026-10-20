@@ -283,6 +283,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
     }
     if (Date.now() - session.window > 60_000) { session.window = Date.now(); session.requests = 0; }
     if (++session.requests > 6000 || session.active >= 200) throw new ProxyError('RATE_LIMITED', 'Too many preview requests. Please try again.', 429);
+    session.lastActiveAt = Date.now();
     session.active++;
     try {
       const base = new URL(session.previewOrigin);
@@ -353,7 +354,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         body = rewriteCss(text(result), result.url.href, session); type = 'text/css; charset=utf-8';
       } else if (/^(?:text|application)\/(?:javascript|ecmascript|x-javascript)\b/i.test(type)) {
         body = await rewriteJs(text(result), result.url.href, session); type = 'application/javascript; charset=utf-8';
-      } else if (!/^(?:image\/|font\/|audio\/|video\/|text\/plain\b|application\/(?:json|[^;]+\+json|octet-stream|wasm|vnd\.ms-fontobject|x-font-))/i.test(type)) {
+      } else if (!/^(?:image\/|font\/|audio\/|video\/|text\/(?:plain|x-component|xml|vtt|csv)\b|application\/(?:json|[^;]+\+json|xml|[^;]+\+xml|octet-stream|wasm|vnd\.ms-fontobject|x-font-))/i.test(type)) {
         throw new ProxyError('UNSUPPORTED_CAPABILITY', 'This resource type is not supported in preview.');
       }
       response.writeHead(result.status, { ...securityHeaders, 'content-type': type });
@@ -530,6 +531,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         previewOrigin: remote ? `${gatewayOrigin}/__proofly__/s/${id}` : `http://${id}.localhost:${port}`,
         resources: new Map(),
         status: 'PROBING', expiresAt: Date.now() + SESSION_TTL,
+        lastActiveAt: Date.now(),
         requests: 0, window: Date.now(), active: 0, diagnostics: [],
       };
       sessions.set(id, session);
@@ -565,6 +567,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         return;
       }
       if (request.method !== 'GET') throw new ProxyError('METHOD_NOT_ALLOWED', 'Method not allowed.', 405);
+      session.lastActiveAt = Date.now();
       const debug = new URL(request.url, appOrigin).searchParams.get('debug') === '1';
       sendApiJson(200, { id, status: session.status, error: session.error, expiresAt: session.expiresAt,
         ...(debug ? { diagnostics: session.diagnostics.slice(-10) } : {}),
@@ -764,7 +767,44 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
     response.end(JSON.stringify({ error: 'METHOD_NOT_ALLOWED' }));
   }
 
+  function findActiveRemoteSession(request) {
+    const now = Date.now();
+    const refId = /\/__proofly__\/s\/([a-f0-9]{40})(?:\/|\?|$)/i.exec(request.headers.referer ?? '')?.[1];
+    if (refId) {
+      const refSession = sessions.get(refId);
+      if (refSession && refSession.remote && refSession.status === 'PREVIEW_AVAILABLE' && refSession.expiresAt > now) {
+        return refSession;
+      }
+    }
+    let latest = null;
+    for (const s of sessions.values()) {
+      if (s.remote && s.status === 'PREVIEW_AVAILABLE' && s.expiresAt > now) {
+        if (!latest || (s.lastActiveAt ?? 0) > (latest.lastActiveAt ?? 0)) {
+          latest = s;
+        }
+      }
+    }
+    return latest;
+  }
+
+  function recoverOrphanPreview(request, response) {
+    const reqUrl = request.url ?? '/';
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? '')) return false;
+    const session = findActiveRemoteSession(request);
+    if (!session) return false;
+    const cleanTarget = reqUrl.startsWith('/') ? reqUrl : '/' + reqUrl;
+    response.writeHead(302, {
+      location: session.previewOrigin + cleanTarget,
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+      'referrer-policy': 'no-referrer',
+    });
+    response.end();
+    return true;
+  }
+
   return {
+    recoverOrphanPreview,
     middleware(request, response, next) {
       if (request.url?.startsWith('/__proofly__/s/')) {
         void servePreview(request, response).catch((error) => previewFailure(request, response, error));
@@ -777,7 +817,13 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         });
         return;
       }
-      if (!request.url?.startsWith(API)) return next();
+      if (!request.url?.startsWith(API)) {
+        const refId = /\/__proofly__\/s\/([a-f0-9]{40})(?:\/|\?|$)/i.exec(request.headers.referer ?? '')?.[1];
+        if (refId && !/^\/(?:@|src\/|node_modules\/|assets\/|healthz\b)/.test(request.url ?? '')) {
+          if (recoverOrphanPreview(request, response)) return;
+        }
+        return next();
+      }
       void handleApi(request, response).catch((error) => {
         const failure = safeError(error);
         if (!response.headersSent) json(response, failure.status, { error: failure.code, message: failure.message });

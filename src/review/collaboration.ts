@@ -332,33 +332,53 @@ export function subscribeCollabEvents(projectId: string, handlers: CollabHandler
   };
 }
 
-export async function fetchCollabRoomState(projectId: string): Promise<{
+type RoomStateResult = {
   batches: StoredBatch[];
   versionOps: any[];
   snapshot: CollabSnapshot;
   participants: Participant[];
-} | null> {
+};
+const inFlightRoomState = new Map<string, Promise<RoomStateResult | null>>();
+const recentRoomState = new Map<string, { at: number; value: RoomStateResult | null }>();
+
+export async function fetchCollabRoomState(projectId: string): Promise<RoomStateResult | null> {
   if (!projectId) return null;
-  try {
-    const res = await fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, { cache: "no-store" });
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (Array.isArray(data?.batches)) {
-      for (const b of data.batches) recordIncomingBatch(projectId, b);
-    }
-    if (Array.isArray(data?.versionOps)) {
-      for (const op of data.versionOps) recordIncomingVersionOp(projectId, op);
-    }
-    const { snap } = updateCachedSnapshot(projectId, data?.snapshot || {});
-    return {
-      batches: Array.isArray(data?.batches) ? data.batches : [],
-      versionOps: Array.isArray(data?.versionOps) ? data.versionOps : [],
-      snapshot: snap,
-      participants: Array.isArray(data?.participants) ? data.participants : [],
-    };
-  } catch {
-    return null;
+  const cached = recentRoomState.get(projectId);
+  if (cached && Date.now() - cached.at < 1_500) {
+    return cached.value;
   }
+  const active = inFlightRoomState.get(projectId);
+  if (active) return active;
+
+  const request = (async (): Promise<RoomStateResult | null> => {
+    try {
+      const res = await fetch(`${COLLAB_API}/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (Array.isArray(data?.batches)) {
+        for (const b of data.batches) recordIncomingBatch(projectId, b);
+      }
+      if (Array.isArray(data?.versionOps)) {
+        for (const op of data.versionOps) recordIncomingVersionOp(projectId, op);
+      }
+      const { snap } = updateCachedSnapshot(projectId, data?.snapshot || {});
+      const result: RoomStateResult = {
+        batches: Array.isArray(data?.batches) ? data.batches : [],
+        versionOps: Array.isArray(data?.versionOps) ? data.versionOps : [],
+        snapshot: snap,
+        participants: Array.isArray(data?.participants) ? data.participants : [],
+      };
+      recentRoomState.set(projectId, { at: Date.now(), value: result });
+      return result;
+    } catch {
+      return null;
+    } finally {
+      inFlightRoomState.delete(projectId);
+    }
+  })();
+
+  inFlightRoomState.set(projectId, request);
+  return request;
 }
 
 export function publishCollabSnapshot(projectId: string, snapshot: Partial<CollabSnapshot>) {

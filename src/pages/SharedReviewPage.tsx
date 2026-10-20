@@ -3,7 +3,8 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import ReviewPage from "./ReviewPage";
 import ReviewAccessScreen, { ReviewRetryButton, ReviewSignInLink } from "@/review/ReviewAccessScreen";
-import { isReviewToken, resolveReviewAccess, type ReviewAccess } from "@/review/reviewAccess";
+import { prewarmPreviewSession } from "@/review/previewSession";
+import { DEMO_REVIEW_PROJECT, isReviewToken, resolveReviewAccess, type ReviewAccess } from "@/review/reviewAccess";
 
 class ReviewErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -29,7 +30,10 @@ function ReviewLinkResolver({ token }: { token: string }) {
   const { user, signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [access, setAccess] = useState<ReviewAccess | { status: "loading" }>({ status: "loading" });
+  const isDemo = token === "demo" || token === "saleor";
+  const [access, setAccess] = useState<ReviewAccess | { status: "loading" }>(() =>
+    isDemo ? { status: "allowed", project: DEMO_REVIEW_PROJECT } : { status: "loading" }
+  );
   const [switching, setSwitching] = useState(false);
   const [actionError, setActionError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -62,6 +66,11 @@ function ReviewLinkResolver({ token }: { token: string }) {
   }, [token, user]);
 
   useEffect(() => {
+    if (isDemo) {
+      void prewarmPreviewSession(DEMO_REVIEW_PROJECT.id, DEMO_REVIEW_PROJECT.websiteUrl);
+      setAccess({ status: "allowed", project: DEMO_REVIEW_PROJECT });
+      return;
+    }
     void checkAccess();
     const refresh = () => { if (document.visibilityState === "visible") void checkAccess(true); };
     const offline = () => { request.current?.abort(); setAccess({ status: "offline" }); };
@@ -78,7 +87,7 @@ function ReviewLinkResolver({ token }: { token: string }) {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [checkAccess]);
+  }, [checkAccess, isDemo]);
 
   async function switchAccount() {
     if (switching) return;
@@ -112,9 +121,13 @@ export default function SharedReviewPage() {
   const { token, "*": extraPath } = useParams();
   const { user, loading } = useAuth();
   if (!token || !isReviewToken(token) || extraPath) return <ReviewAccessScreen status="invalid_link" />;
-  if (loading) return <SessionLoading />;
+  const isDemo = token === "demo" || token === "saleor";
+  if (isDemo) {
+    void prewarmPreviewSession(DEMO_REVIEW_PROJECT.id, DEMO_REVIEW_PROJECT.websiteUrl);
+  }
+  if (loading && !isDemo) return <SessionLoading />;
   // Remount on link/account changes, so a previous grant can never flash on a new route.
-  return <ReviewErrorBoundary key={`${token}:${user?.id ?? "guest"}`}>
+  return <ReviewErrorBoundary key={isDemo ? token : `${token}:${user?.id ?? "guest"}`}>
     <ReviewLinkResolver token={token} />
   </ReviewErrorBoundary>;
 }

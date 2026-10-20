@@ -63,6 +63,7 @@ export function previewBridge(config) {
   const report = (type, detail = '', payload = {}) => {
     if (type === 'NAVIGATING') navigating = true;
     if (type === 'NAVIGATED' || type === 'LOADED') {
+      navigating = false;
       const url = new NativeURL(detail);
       const cleanPath = stripSessionPrefix(url.pathname);
       payload.pagePath = cleanPath + url.search + (/^#(?:\/|!)/.test(url.hash) ? url.hash : '');
@@ -78,7 +79,6 @@ export function previewBridge(config) {
     if (previewPath) {
       if (url.pathname === previewPath) return '/';
       if (url.pathname.startsWith(previewPath + '/')) return stripSessionPrefix(url.pathname.slice(previewPath.length) || '/');
-      return null;
     }
     return url.pathname.startsWith('/') ? stripSessionPrefix(url.pathname) : null;
   };
@@ -114,6 +114,38 @@ export function previewBridge(config) {
         return Promise.resolve(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
       }
       const url = rewrite(input instanceof Request ? input.url : input);
+      const parsedUrl = new NativeURL(url);
+      const rawHeaders = options.headers ?? (input instanceof Request ? input.headers : undefined);
+      const getHeader = (name) => {
+        if (!rawHeaders) return null;
+        if (typeof rawHeaders.get === 'function') return rawHeaders.get(name);
+        if (Array.isArray(rawHeaders)) {
+          const found = rawHeaders.find(([k]) => String(k).toLowerCase() === name.toLowerCase());
+          return found ? String(found[1]) : null;
+        }
+        if (typeof rawHeaders === 'object') {
+          for (const [k, v] of Object.entries(rawHeaders)) {
+            if (k.toLowerCase() === name.toLowerCase()) return String(v);
+          }
+        }
+        return null;
+      };
+      // Intercept Next.js App Router RSC requests so they never fall back to un-prefixed location.assign
+      if (parsedUrl.searchParams.has('_rsc') || getHeader('rsc') === '1') {
+        const isPrefetch = Boolean(
+          getHeader('next-router-prefetch') ||
+          getHeader('x-nextjs-prefetch') ||
+          getHeader('purpose') === 'prefetch'
+        );
+        if (!isPrefetch && browseEnabled && !textEditEnabled && !elementSelectEnabled) {
+          parsedUrl.searchParams.delete('_rsc');
+          if (parsedUrl.pathname !== location.pathname || parsedUrl.search !== location.search) {
+            report('NAVIGATING');
+            location.href = parsedUrl.href;
+          }
+        }
+        return new Promise(() => {});
+      }
       // Upstream credentials and client-supplied authorization are never needed.
       return originalFetch(url, { method, signal: options.signal, credentials: 'omit', redirect: 'follow' });
     } catch (error) { return Promise.reject(error); }
@@ -180,12 +212,37 @@ export function previewBridge(config) {
       };
     }
   }
-  for (const [constructor, property] of [[HTMLImageElement, 'src'], [HTMLScriptElement, 'src'], [HTMLLinkElement, 'href'], [HTMLSourceElement, 'src'], [HTMLMediaElement, 'src']]) {
+  for (const [constructor, property] of [
+    [HTMLImageElement, 'src'],
+    [HTMLScriptElement, 'src'],
+    [HTMLLinkElement, 'href'],
+    [HTMLAnchorElement, 'href'],
+    [HTMLAreaElement, 'href'],
+    [HTMLFormElement, 'action'],
+    [HTMLSourceElement, 'src'],
+    [HTMLMediaElement, 'src'],
+  ]) {
+    if (!constructor?.prototype) continue;
     const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, property);
     if (descriptor?.set && descriptor.configurable) Object.defineProperty(constructor.prototype, property, {
       ...descriptor, set(value) { try { descriptor.set.call(this, rewrite(value)); } catch { descriptor.set.call(this, 'about:blank'); } },
     });
   }
+  try {
+    window.open = (url) => {
+      if (!browseEnabled || url == null) return null;
+      try {
+        const target = new NativeURL(rewrite(url), location.href);
+        const path = sessionPath(target);
+        if (path === null || path.startsWith(resourcePrefix)) throw new Error('blocked');
+        report('NAVIGATING');
+        location.href = target.href;
+      } catch {
+        report('BLOCKED', 'Popups and external links are disabled in preview.');
+      }
+      return null;
+    };
+  } catch {}
   for (const [constructor, property] of [[HTMLImageElement, 'srcset'], [HTMLSourceElement, 'srcset'], [HTMLLinkElement, 'imageSrcset']]) {
     const descriptor = Object.getOwnPropertyDescriptor(constructor?.prototype ?? {}, property);
     if (descriptor?.set && descriptor.configurable) Object.defineProperty(constructor.prototype, property, {
@@ -253,24 +310,48 @@ export function previewBridge(config) {
   }, true);
   document.addEventListener('submit', (event) => { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Forms, sign-in, and checkout are disabled in preview.'); }, true);
   document.addEventListener('click', (event) => {
+    const anchor = event.target instanceof Element ? event.target.closest('a') : null;
     if (!browseEnabled || textEditEnabled || (elementSelectEnabled && !event.shiftKey && !event.altKey)) {
-      const anchor = event.target instanceof Element ? event.target.closest('a') : null;
-      if (anchor) event.preventDefault();
+      if (anchor) {
+        event.preventDefault();
+        if (!textEditEnabled && !elementSelectEnabled) {
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+        }
+      }
       return;
     }
-    const anchor = event.target instanceof Element ? event.target.closest('a') : null;
     if (!anchor) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      return;
+    }
     try {
       if (anchor.hasAttribute('data-proofly-blocked')) throw new Error('blocked');
-      const url = new NativeURL(rewrite(anchor.getAttribute('href') ?? '#'), location.href);
+      const rawHref = (anchor.getAttribute('href') ?? '').trim();
+      if (!rawHref || rawHref.startsWith('#')) return;
+      const url = new NativeURL(rewrite(rawHref), location.href);
       const path = sessionPath(url);
       if (path === null || path.startsWith(resourcePrefix)) throw new Error('blocked');
       anchor.removeAttribute('target'); anchor.removeAttribute('download');
       originalAttribute.call(anchor, 'href', url.href);
-      if (url.pathname !== location.pathname || url.search !== location.search) queueMicrotask(() => {
-        if (!event.defaultPrevented) report('NAVIGATING');
-      });
-    } catch { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'This link points outside the previewed website.'); }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      if (url.pathname !== location.pathname || url.search !== location.search) {
+        report('NAVIGATING');
+        location.href = url.href;
+      } else if (url.hash !== location.hash) {
+        location.hash = url.hash;
+      }
+    } catch {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      report('BLOCKED', 'This link points outside the previewed website.');
+    }
   }, true);
   document.addEventListener('auxclick', (event) => {
     if (!browseEnabled || textEditEnabled || elementSelectEnabled) {

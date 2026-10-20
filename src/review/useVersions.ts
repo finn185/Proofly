@@ -94,14 +94,21 @@ export function versionError(error: unknown): string {
 }
 
 export function useVersions(projectId: string, requestedVersion: string | null, reviewToken?: string, historyGrant?: string | null) {
-  const [loadedProject, setLoadedProject] = useState("");
-  const [versions, setVersions] = useState<ReviewVersion[]>([]);
-  const [pages, setPages] = useState<string[]>([]);
+  const isDemoInit = projectId === DEMO_PROJECT_ID;
+  const [loadedProject, setLoadedProject] = useState(() => (isDemoInit ? DEMO_PROJECT_ID : ""));
+  const [versions, setVersions] = useState<ReviewVersion[]>(() =>
+    isDemoInit ? DEMO_SEED_VERSIONS.map(v => ({ ...v, pageScope: [...v.pageScope] })) : []
+  );
+  const [pages, setPages] = useState<string[]>(() =>
+    isDemoInit ? ["/", "/en/default", "/en/default/products"] : []
+  );
   const [captures, setCaptures] = useState<VersionPage[]>([]);
   const [events, setEvents] = useState<VersionEvent[]>([]);
-  const [canManage, setCanManage] = useState(false);
-  const [selectedId, setSelectedId] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [canManage, setCanManage] = useState(() => isDemoInit);
+  const [selectedId, setSelectedId] = useState(() =>
+    isDemoInit ? (requestedVersion || DEMO_SEED_VERSIONS.find(v => v.isCurrent)?.id || DEMO_SEED_VERSIONS[0]?.id || "") : ""
+  );
+  const [loading, setLoading] = useState(() => !isDemoInit);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [invalidLink, setInvalidLink] = useState(false);
@@ -113,13 +120,29 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
   context.current = projectId;
   const requested = useRef(requestedVersion);
   requested.current = requestedVersion;
-  const initialized = useRef(false);
+  const initialized = useRef(isDemoInit);
   const pendingMutation = useRef(false);
 
   useEffect(() => {
-    initialized.current = false;
-    setVersions([]); setPages([]); setCaptures([]); setEvents([]); setSelectedId(""); setCanManage(false);
-    setLoading(true); setError(null); setInvalidLink(false); setBusy(false); setNewVersionAvailable(false);
+    if (projectId === DEMO_PROJECT_ID) {
+      const seedVersions = DEMO_SEED_VERSIONS.map(v => ({ ...v, pageScope: [...v.pageScope] }));
+      const seedSelected = requested.current || seedVersions.find(v => v.isCurrent)?.id || seedVersions[0]?.id || "";
+      initialized.current = true;
+      setLoadedProject(DEMO_PROJECT_ID);
+      setVersions(prev => (prev.length > 0 ? prev : seedVersions));
+      setPages(prev => (prev.length > 0 ? prev : ["/", "/en/default", "/en/default/products"]));
+      setCanManage(true);
+      setSelectedId(prev => prev || seedSelected);
+      setLoading(false);
+      setError(null);
+      setInvalidLink(false);
+      setBusy(false);
+      setNewVersionAvailable(false);
+    } else {
+      initialized.current = false;
+      setVersions([]); setPages([]); setCaptures([]); setEvents([]); setSelectedId(""); setCanManage(false);
+      setLoading(true); setError(null); setInvalidLink(false); setBusy(false); setNewVersionAvailable(false);
+    }
     if (!projectId) return;
     const loop = liveRefresh(async signal => {
       let effectiveToken = reviewToken || null;

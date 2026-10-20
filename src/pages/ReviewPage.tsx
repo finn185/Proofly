@@ -33,7 +33,7 @@ import EdgeTabs from "@/review/EdgeTabs";
 import AnnotationLayer from "@/review/AnnotationLayer";
 import { CommentLayer, type CommentDraft } from "@/review/CommentLayer";
 import ProxyPreview from "@/review/ProxyPreview";
-import { normalizeReviewPath } from "@/review/previewSession";
+import { isEquivalentReviewPath, normalizeReviewPath } from "@/review/previewSession";
 import { fitViewport, viewportWidth } from "@/review/viewport";
 import NewProjectModal from "@/components/NewProjectModal";
 import {
@@ -95,7 +95,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [accessStatus, setAccessStatus] = useState<"loading" | "allowed" | "forbidden" | "not_found" | "empty">(
     initialProject ? "allowed" : "loading"
   );
-  const [projectMembers, setProjectMembers] = useState<ProjectMember[]>([]);
+  const [projectMembers, setProjectMembers] = useState<ProjectMember[]>(() =>
+    initialProject?.id === DEMO_PROJECT_ID ? DEMO_SEED_MEMBERS : []
+  );
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const newProjectTrigger = useRef<HTMLElement | null>(null);
   const openNewProject = useCallback(() => {
@@ -278,6 +280,17 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setProjectMembers(previous => sameValue(previous, nextMembers) ? previous : nextMembers);
   }, []);
   const handleAccessLost = useCallback(() => setAccessStatus("forbidden"), []);
+  const previousProjectId = useRef(project.id);
+  useEffect(() => {
+    if (previousProjectId.current === project.id) return;
+    previousProjectId.current = project.id;
+    writeIssues([]);
+    writeAnnotations([]);
+    textEditsRef.current = [];
+    setTextEdits([]);
+    setSelectedIssueId(null);
+    setCanvasIssueId(null);
+  }, [project.id, writeIssues, writeAnnotations]);
   const collaboration = useReviewCollaboration({
     projectId: accessStatus === "allowed" ? project.id : "", versionId: selectedVersionId, userId: user?.id, name: authorName, role: userRole,
     onSnapshot: applySnapshot, onMembers: handleMembersSnapshot,
@@ -286,14 +299,6 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const refreshReview = collaboration.refresh;
   const historyScope = useRef(`${project.id}:${selectedVersionId}`);
   historyScope.current = `${project.id}:${selectedVersionId}`;
-  useEffect(() => {
-    writeIssues([]);
-    writeAnnotations([]);
-    textEditsRef.current = [];
-    setTextEdits([]);
-    setSelectedIssueId(null);
-    setCanvasIssueId(null);
-  }, [project.id, writeIssues, writeAnnotations]);
   const participants: Participant[] = useMemo(() => {
     const online = new Map(collaboration.participants.map(person => [person.id, person]));
     const list: Participant[] = projectMembers.map(member => {
@@ -513,7 +518,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const saveTextEdit = useCallback(async (draft: TextEditDraft) => {
     if (isHistory) throw new Error("This version is read-only.");
     let existing = (draft.editId ? textEditsRef.current.find(edit => edit.id === draft.editId) : undefined)
-      ?? textEditsRef.current.find(edit => edit.version_key === selectedVersionId && edit.page_path === route && edit.selector === draft.selector);
+      ?? textEditsRef.current.find(edit => edit.version_key === selectedVersionId && isEquivalentReviewPath(edit.page_path, route) && edit.selector === draft.selector);
 
     if (!existing) {
       const { data: dbEdit } = await supabase
@@ -604,7 +609,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEffect(() => {
     if (selectedVersion && previousVersion.current !== selectedVersion.id) {
       previousVersion.current = selectedVersion.id;
-      if (!selectedVersion.pageScope.includes(route)) setRoute((selectedVersion.pageScope[0] || "/") as DemoRoute);
+      if (!selectedVersion.pageScope.some(p => isEquivalentReviewPath(p, route))) setRoute((selectedVersion.pageScope[0] || "/") as DemoRoute);
     }
   }, [selectedVersion, route]);
 
@@ -837,8 +842,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setCanvasIssueId(id);
     setCanvasSelection(id ? "issue" : null);
     const issue = issues.find((item) => item.id === id);
-    if (issue) setRoute(issue.pagePath as DemoRoute);
-  }, [issues]);
+    if (issue && !isEquivalentReviewPath(issue.pagePath, route)) {
+      setRoute(issue.pagePath as DemoRoute);
+    }
+  }, [issues, route]);
 
   const selectCanvasIssue = useCallback((id: string | null) => {
     setCanvasIssueId(id);
@@ -895,7 +902,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEffect(() => {
     if (!selectedIssueId || project.isCustom) return;
     const issue = issues.find((i) => i.id === selectedIssueId);
-    if (!issue || issue.pagePath !== route) return;
+    if (!issue || !isEquivalentReviewPath(issue.pagePath, route)) return;
 
     const timer = setTimeout(() => {
       const pinEl = document.getElementById(`figma-pin-${selectedIssueId}`) || document.getElementById(`figma-area-${selectedIssueId}`);
@@ -937,7 +944,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   }, [selectedVersion, issuesForVersion]);
 
   const pageTextEdits = useMemo(
-    () => textEdits.filter(edit => edit.version_key === selectedVersionId && edit.page_path === route),
+    () => textEdits.filter(edit => edit.version_key === selectedVersionId && isEquivalentReviewPath(edit.page_path, route)),
     [textEdits, selectedVersionId, route]
   );
 
@@ -957,7 +964,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setActiveTool("select");
     setMode("inspect");
     const nextVersion = versions.find(version => version.id === id);
-    if (nextVersion && !nextVersion.pageScope.includes(route)) setRoute((nextVersion.pageScope[0] || "/") as DemoRoute);
+    if (nextVersion && !nextVersion.pageScope.some(p => isEquivalentReviewPath(p, route))) setRoute((nextVersion.pageScope[0] || "/") as DemoRoute);
     setSelectedIssueId(null);
     setCanvasIssueId(null);
     setCanvasSelection(null);
