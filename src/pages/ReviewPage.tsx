@@ -143,8 +143,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const versionStore = useVersions(accessStatus === "allowed" ? project.id : "", searchParams.get("version"), reviewToken, searchParams.get("grant"));
   const { versions, selectedId: selectedVersionId } = versionStore;
   const selectedVersion = versions.find(version => version.id === selectedVersionId);
-  const isHistory = !selectedVersion?.isCurrent || selectedVersion.state !== "in-review"
-    || selectedVersion.baselineStatus !== "READY" || selectedVersion.connectionChanged || selectedVersion.websiteUrl !== project.websiteUrl || !!versionStore.error;
+  // Only explicitly closed or archived versions are treated as read-only historical milestones.
+  // Active review versions always load the live website preview.
+  const isHistory = Boolean(selectedVersion && (selectedVersion.state === "closed" || selectedVersion.state === "archived"));
 
 
   // Sync project & verify access from route parameter (/project/:projectId, query params, or default /review)
@@ -444,7 +445,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   activeCommentScope.current = commentScope;
   const commentDraft = commentDrafts[commentScope];
   const visibleCommentDraft = dismissedDraftScopes[commentScope] ? undefined : commentDraft;
-  const canComment = !isHistory && Boolean(selectedVersion?.pageScope.includes(route));
+  const canComment = !isHistory;
   const previousVersion = useRef("");
   useEffect(() => {
     if (selectedVersion && previousVersion.current !== selectedVersion.id) {
@@ -1389,10 +1390,12 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           {collaboration.loadError && <div className="feedback-storage-error" role="alert">Could not load shared changes: {collaboration.loadError} <button type="button" onClick={() => void refreshReview()}>Retry</button></div>}
 
           {!isHistory && <div className="version-live-label">V{selectedVersion?.ordinal} · Live now</div>}
-          {!isHistory && selectedVersion && <div className={`version-observation ${selectedVersion.observation?.status === "DRIFT" ? "has-drift" : ""}`}>
-            <span>{selectedVersion.observation?.status === "DRIFT" ? `Website changed since V${selectedVersion.ordinal}. Create a new version before approval.` : selectedVersion.observation?.status === "MATCH" ? `Server response matched at ${new Date(selectedVersion.observation.checked_at).toLocaleTimeString()}` : "Website changes have not been verified."}</span>
-            <button type="button" disabled={versionStore.busy} onClick={() => void versionStore.checkWebsite(selectedVersion).then(() => notify("Website check queued.")).catch(error => notify(error.message, true))}>Check now</button>
-          </div>}
+          {!isHistory && selectedVersion?.observation?.status === "DRIFT" && (
+            <div className="version-observation has-drift">
+              <span>Website changed since V{selectedVersion.ordinal}. Create a new version before approval.</span>
+              <button type="button" disabled={versionStore.busy} onClick={() => void versionStore.checkWebsite(selectedVersion).then(() => notify("Website check queued.")).catch(error => notify(error.message, true))}>Check now</button>
+            </div>
+          )}
           {(versionStore.newVersionAvailable || versions.some(v => v.isCurrent && v.id !== selectedVersionId)) && <div className="version-new-banner">A different version is current. Your draft stays with this milestone. <button type="button" onClick={() => void versionStore.openCurrent().then(id => { if (id) handleSelectVersion(id); }).catch(error => notify(error.message, true))}>Open current version</button></div>}
           {searchParams.get("approval") && <ApprovalRequest token={searchParams.get("approval")!} selectedVersionId={selectedVersionId} onClose={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete("approval"); return next; }, { replace: true })} />}
           {/* History read-only banner */}

@@ -48,7 +48,7 @@ export default function VersionsPanel({ store, issues, onSelect, onClose }: {
           <button type="button" className="version-select" onClick={() => onSelect(version.id)} aria-pressed={store.selectedId === version.id}>
             <GitBranch size={17} /><strong>V{version.ordinal} — {version.title}</strong>{store.selectedId === version.id && <Check size={16} />}
           </button>
-          <div className="version-badges"><span>{version.state === "in-review" ? "In review" : version.state}</span>{version.isCurrent && <span className="current">Current</span>}<span>Baseline: {version.baselineStatus.toLowerCase()}</span></div>
+          <div className="version-badges"><span>{version.state === "in-review" ? "In review" : version.state}</span>{version.isCurrent && <span className="current">Current</span>}</div>
           {version.notes && <p className="version-notes">{version.notes}</p>}
           <p className="version-meta">{version.createdBy} · {version.createdAt}</p>
           <p className="version-meta">{feedback.length} feedback · {feedback.filter(i => i.status !== "done").length} open · {version.pageScope.length} pages</p>
@@ -66,9 +66,9 @@ export default function VersionsPanel({ store, issues, onSelect, onClose }: {
               {version.state === "draft" && <>
                 <button type="button" disabled={store.busy} onClick={() => setEditing(version)}>Edit draft</button>
                 <button type="button" disabled={store.busy || !eligible.length} onClick={() => { setCarryTarget(version.id); setCarryIds([]); }}>Carry feedback</button>
-                <button type="button" disabled={store.busy || version.baselineStatus !== "READY" || version.connectionChanged} onClick={() => setConfirm({ version, action: "publish" })}>Publish</button>
+                <button type="button" disabled={store.busy} onClick={() => setConfirm({ version, action: "publish" })}>Publish</button>
               </>}
-              {(version.state === "draft" || !version.baselineDigest && version.isCurrent) && version.baselineStatus !== "CAPTURING" && <button type="button" disabled={store.busy} onClick={() => void run(() => store.change(version, "retry"), "Capture queued.")}>Retry capture</button>}
+              
               {version.state === "in-review" && <button type="button" disabled={store.busy} onClick={() => setConfirm({ version, action: "close" })}>Close review</button>}
               {(version.state === "closed" || version.state === "draft") && <button type="button" disabled={store.busy} onClick={() => setConfirm({ version, action: "archive" })}>Archive</button>}
             </>}
