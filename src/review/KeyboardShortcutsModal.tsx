@@ -62,6 +62,16 @@ const SHORTCUTS: ShortcutItem[] = [
     icon: MousePointer2,
   },
   {
+    id: "select-element",
+    name: "Select Element (DOM)",
+    nameEn: "Select Element on Preview",
+    desc: "Snap to any live DOM element (buttons, links, dropdown items) to attach context & comment",
+    category: "tools",
+    combos: [{ keys: ["E"] }],
+    badge: { text: "Shift+Click to open menus", variant: "blue" },
+    icon: Scan,
+  },
+  {
     id: "inspect",
     name: "Inspect Mode",
     nameEn: "Inspect Mode",

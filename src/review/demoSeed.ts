@@ -117,6 +117,28 @@ export const DEMO_SEED_DB_ISSUES: any[] = [
       viewport: "1440×900",
       reactions: { "👍": ["Sarah Chen", "Alex Rivera"] },
       reactionActors: { "👍": { "demo-user-sarah": "Sarah Chen", "demo-user-alex": "Alex Rivera" } },
+      elementSelector: "header nav ul li a[href*=\"gift-cards\"]",
+      elementContext: {
+        selector: "header nav ul li a[href*=\"gift-cards\"]",
+        containerSelector: "header nav",
+        tagName: "a",
+        label: "a \"Gift cards\"",
+        text: "Gift cards",
+        breadcrumb: "header > nav > ul > li > a",
+        htmlSnippet: "<a href=\"/default-channel/categories/gift-cards\" class=\"nav-dropdown-link\">Gift cards</a>",
+        attributes: {
+          href: "/default-channel/categories/gift-cards",
+          class: "nav-dropdown-link",
+        },
+        computedStyles: {
+          fontSize: "14px",
+          fontWeight: "500",
+          color: "rgb(23, 23, 23)",
+          dimensions: "148×36px",
+        },
+        isDynamic: true,
+        dynamicParentLabel: "Accessories",
+      },
     },
     comments: [
       {
@@ -163,6 +185,25 @@ export const DEMO_SEED_DB_ISSUES: any[] = [
       viewport: "1440×900",
       reactions: { "🎯": ["Minh Le (Client)"] },
       reactionActors: { "🎯": { "demo-user-minh": "Minh Le (Client)" } },
+      elementSelector: "main section ul[data-testid=\"products-list\"] > li:nth-of-type(2) a",
+      elementContext: {
+        selector: "main section ul[data-testid=\"products-list\"] > li:nth-of-type(2) a",
+        containerSelector: "main section ul[data-testid=\"products-list\"]",
+        tagName: "a",
+        label: "a \"Saleor Monospace T-Shirt\"",
+        text: "Saleor Monospace T-Shirt $20.00",
+        breadcrumb: "main > section > ul[data-testid=\"products-list\"] > li > a",
+        htmlSnippet: "<a href=\"/default-channel/products/saleor-monospace-t-shirt\"><div class=\"product-card\">Saleor Monospace T-Shirt</div></a>",
+        attributes: {
+          href: "/default-channel/products/saleor-monospace-t-shirt",
+        },
+        computedStyles: {
+          fontSize: "16px",
+          fontWeight: "600",
+          color: "rgb(15, 23, 42)",
+          dimensions: "312×420px",
+        },
+      },
     },
     comments: [
       {

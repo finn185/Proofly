@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parse, parseFragment, serialize } from 'parse5';
 import postcss from 'postcss';
 import valueParser from 'postcss-value-parser';
@@ -5,6 +7,25 @@ import parseSrcset from 'parse-srcset';
 import { init, parse as parseModule } from 'es-module-lexer/minimal';
 import { previewBridge } from './bridge.mjs';
 import { publicUrl, ProxyError } from './policy.mjs';
+
+const bridgeFilePath = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
+let cachedBridgeSource = previewBridge.toString();
+let cachedBridgeMtime = 0;
+
+function getBridgeSource() {
+  try {
+    const stat = fs.statSync(bridgeFilePath);
+    if (stat.mtimeMs !== cachedBridgeMtime) {
+      const raw = fs.readFileSync(bridgeFilePath, 'utf8');
+      const idx = raw.indexOf('export function previewBridge');
+      if (idx >= 0) {
+        cachedBridgeSource = raw.slice(idx).replace(/^export\s+/, '').trim();
+        cachedBridgeMtime = stat.mtimeMs;
+      }
+    }
+  } catch {}
+  return cachedBridgeSource;
+}
 
 export const RESOURCE_PREFIX = '/__proofly__/resource/';
 const blocked = 'about:blank#proofly-blocked';
@@ -138,7 +159,7 @@ export async function rewriteHtml(source, documentUrl, session) {
     previewBase: session.previewOrigin, upstreamOrigin: session.origin,
     documentUrl, resources: Object.fromEntries(session.resources),
   }).replace(/</g, '\\u003c');
-  const bridge = parseFragment(`<script>(${previewBridge.toString()})(${config});</script>`).childNodes[0];
+  const bridge = parseFragment(`<script>(${getBridgeSource()})(${config});</script>`).childNodes[0];
   bridge.parentNode = head;
   head.childNodes.unshift(bridge);
   return serialize(document);

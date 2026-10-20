@@ -62,6 +62,7 @@ import type {
   ViewportPresetId,
   TextEdit,
   TextEditDraft,
+  ElementContext,
 } from "@/review/types";
 
 interface ProjectData {
@@ -685,8 +686,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         createdAtTimestamp: now,
         comments: initialComments,
         anchor: { x: draftX, y: draftY, viewportWidth: draftViewport, documentHeight: currentDraft.documentHeight },
-        area: draftArea,
-        anchorLabel: draftArea ? "Area" : "Pin",
+        area: currentDraft.elementContext ? undefined : draftArea,
+        anchorLabel: currentDraft.elementContext?.label || (draftArea ? "Area" : "Pin"),
+        elementSelector: currentDraft.elementContext?.selector,
+        elementContext: currentDraft.elementContext,
       };
 
       try {
@@ -968,7 +971,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const handleSelectTool = useCallback((tool: ToolId) => {
     setActiveTool(tool);
     setMode("inspect");
-    if (tool === "comment") {
+    if (tool === "comment" || tool === "select-element") {
       setDismissedDraftScopes((previous) => {
         if (!previous[commentScope]) return previous;
         const next = { ...previous };
@@ -979,10 +982,18 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   }, [commentScope]);
 
   const dismissComment = useCallback(() => {
+    if (activeTool === "select-element") {
+      if (!commentDraft?.text?.trim() && !commentDraft?.attachments?.length) {
+        discardComment();
+      } else {
+        setDismissedDraftScopes((previous) => ({ ...previous, [commentScope]: true }));
+      }
+      return;
+    }
     setDismissedDraftScopes((previous) => ({ ...previous, [commentScope]: true }));
     handleSelectTool("select");
     requestAnimationFrame(() => focusAfterDismiss(document.querySelector<HTMLButtonElement>('[data-review-tool="comment"]')));
-  }, [commentScope, handleSelectTool]);
+  }, [activeTool, commentDraft, discardComment, commentScope, handleSelectTool]);
 
   const closePanel = useCallback(() => {
     setActivePanel(null);
@@ -999,7 +1010,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const handleModeChange = useCallback((m: AppMode) => {
     setMode(m);
     if (m === "browse") setActiveTool(null);
-    if (m === "inspect") setActiveTool((t) => !t || t === "comment" ? "select" : t);
+    if (m === "inspect") setActiveTool((t) => !t || t === "comment" || t === "select-element" ? "select" : t);
   }, []);
 
   const hasCommentDraft = Boolean(commentDraft);
@@ -1014,6 +1025,67 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     handleSelectTool("comment");
     return true;
   }, [canComment, hasCommentDraft, commentScope, canvasTargetWidth, handleSelectTool]);
+
+  const handleElementSelect = useCallback(({ anchor: point, elementContext }: { elementContext: ElementContext; anchor: DocumentPoint; area: IssueArea }) => {
+    if (!canComment) return;
+    if (relocatingIssueId) {
+      const targetId = relocatingIssueId;
+      setRelocatingIssueId(null);
+      setActiveTool("select");
+      void commitIssues("Linked feedback to element", (previous) =>
+        previous.map((issue) =>
+          issue.id === targetId
+            ? {
+                ...issue,
+                anchor: { ...point, viewportWidth: canvasTargetWidth },
+                area: undefined,
+                anchorLabel: elementContext.label || "Element",
+                elementSelector: elementContext.selector,
+                elementContext,
+              }
+            : issue
+        )
+      ).catch((error) => notify(error.message, true));
+      return;
+    }
+    setDismissedDraftScopes((previous) => {
+      if (!previous[commentScope]) return previous;
+      const next = { ...previous };
+      delete next[commentScope];
+      return next;
+    });
+    setCommentDrafts((previous) => ({
+      ...previous,
+      [commentScope]: {
+        ...point,
+        area: undefined,
+        elementContext,
+        text: previous[commentScope]?.text || "",
+        attachments: previous[commentScope]?.attachments,
+        viewportWidth: canvasTargetWidth,
+      },
+    }));
+    setActiveTool("select-element");
+    setMode("inspect");
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Comment content"]')?.focus());
+  }, [canComment, relocatingIssueId, commitIssues, canvasTargetWidth, notify, commentScope]);
+
+  const focusedElementContext = useMemo(() => {
+    if (visibleCommentDraft?.elementContext) return visibleCommentDraft.elementContext;
+    const targetId = hoveredIssueId || (canvasSelection === "issue" ? canvasIssueId : null) || selectedIssueId;
+    if (!targetId) return null;
+    const issue = issuesForPage.find((item) => item.id === targetId);
+    if (!issue) return null;
+    if (issue.elementContext) return issue.elementContext;
+    if (issue.elementSelector) {
+      return {
+        selector: issue.elementSelector,
+        tagName: "element",
+        label: issue.anchorLabel || issue.elementSelector,
+      } as ElementContext;
+    }
+    return null;
+  }, [visibleCommentDraft, hoveredIssueId, canvasSelection, canvasIssueId, selectedIssueId, issuesForPage]);
 
   const updateCommentDraft = useCallback((text: string, attachments?: CommentAttachment[]) => {
     setCommentDrafts((previous) => previous[commentScope]
@@ -1215,6 +1287,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       }
       if ((key === "c" && !e.shiftKey) || key === "3") {
         handleSelectTool("comment");
+        return;
+      }
+      if (key === "e" && !e.shiftKey) {
+        handleSelectTool("select-element");
         return;
       }
       if (key === "t" && !e.shiftKey) {
@@ -1514,6 +1590,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
               ) : project.websiteUrl ? (
                 <ProxyPreview key={`${project.id}:${project.websiteUrl}`} mode={mode} activeTool={mode === "browse" || !canComment ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={handlePreviewNavigate} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
                   textEdits={pageTextEdits} onTextEdit={saveTextEdit}
+                  onElementSelect={handleElementSelect} focusedElementContext={focusedElementContext}
                   width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
                   {reviewLayers}
                 </ProxyPreview>
@@ -1565,6 +1642,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                     onToggleReaction={handleToggleReaction}
                     onNotify={notify}
                     onCreate={() => handleSelectTool("comment")}
+                    onSelectElementTool={() => handleSelectTool("select-element")}
+                    projectName={project.name}
+                    websiteUrl={project.websiteUrl}
+                    textEdits={pageTextEdits}
                     onStatusChange={(issueId, status) => {
                       void handleUpdateIssues([issueId], { status });
                     }}
@@ -1625,9 +1706,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             />
           )}
           <ReviewNotice notices={notices.map((notice) => ({ ...notice, undo: notice.undo && canUndo }))} onUndo={handleUndo} onDismiss={dismissNotice} />
-          {relocatingIssueId && <div className="comment-hint" role="status"><span>Click the page to place the new feedback pin.</span><button type="button" onClick={() => { setRelocatingIssueId(null); setActiveTool("select"); }}>Cancel</button></div>}
+          {relocatingIssueId && <div className="comment-hint" role="status"><span>Click the page to place the new feedback pin.</span><button type="button" onClick={() => handleSelectTool("select-element")}>Select DOM element</button><button type="button" onClick={() => { setRelocatingIssueId(null); setActiveTool("select"); }}>Cancel</button></div>}
           {!relocatingIssueId && canComment && activeTool === "comment" && !commentDraft && <div className="comment-hint" role="status">
             <span>Click to drop a pin or drag to select an area.</span>
+            <button type="button" onClick={() => handleSelectTool("select-element")}>Select element (E)</button>
             <button type="button" onClick={() => placeComment({ x: 50, y: 20 })}>Comment on page</button>
             <button type="button" aria-label="Exit comment tool" onClick={() => handleSelectTool("select")}><X size={14} /></button>
           </div>}

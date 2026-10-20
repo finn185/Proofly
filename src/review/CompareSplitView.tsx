@@ -18,21 +18,29 @@ import {
   Move,
   Check,
   Sparkles,
+  SlidersHorizontal,
+  ChevronDown,
 } from "lucide-react";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import ProxyPreview from "./ProxyPreview";
 import { CommentLayer } from "./CommentLayer";
 import AnnotationLayer from "./AnnotationLayer";
+import { buildIssueAiPrompt } from "./aiPrompt";
 import type { DocumentPoint } from "./documentCoordinates";
 import type {
   Annotation,
   CompareSelection,
+  ElementContext,
   Issue,
   IssueArea,
   ReviewVersion,
   TextEdit,
 } from "./types";
 import "./CompareSplitView.css";
+
+function getIssueElementContext(issue: Issue): ElementContext | undefined {
+  return issue.elementContext ?? issue.clientDeviceInfo?.elementContext;
+}
 
 interface CompareSplitViewProps {
   selection: CompareSelection;
@@ -222,6 +230,19 @@ export default function CompareSplitView({
   const [showPinsLayer, setShowPinsLayer] = useState(true);
   const [showMarkupsLayer, setShowMarkupsLayer] = useState(true);
   const [showTextHighlights, setShowTextHighlights] = useState(true);
+  const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isFilterMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
+        setIsFilterMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    return () => window.removeEventListener("pointerdown", handlePointerDown);
+  }, [isFilterMenuOpen]);
 
   const [leftId, setLeftId] = useState<string>(() => {
     if (selection.left && selection.left !== selection.right) {
@@ -242,6 +263,7 @@ export default function CompareSplitView({
   const [selectedCompareIssueId, setSelectedCompareIssueId] = useState<string | null>(null);
   const [selectedCompareMarkupId, setSelectedCompareMarkupId] = useState<string | null>(null);
   const [scrollSeq, setScrollSeq] = useState(0);
+  const [copiedAiIssueId, setCopiedAiIssueId] = useState<string | null>(null);
 
   // Synchronized scroll targets for Left, Right, and Inspector ProxyPreviews
   const [leftSyncTarget, setLeftSyncTarget] = useState<{ ratio: number; scrollY?: number; seq: number } | null>(null);
@@ -386,7 +408,7 @@ export default function CompareSplitView({
 
     // 2. Comment-linked visual regions/drawings (rectangles, circles, arrows, pen strokes) on Issues
     for (const rIssue of rightIssues) {
-      if (!rIssue.area) continue;
+      if (!rIssue.area || getIssueElementContext(rIssue)) continue;
       const syntheticId = `area-${rIssue.id}`;
       if (seenIds.has(syntheticId)) continue;
       seenIds.add(syntheticId);
@@ -498,10 +520,24 @@ export default function CompareSplitView({
     }
   }
 
+  const selectedCompareIssue = useMemo(
+    () =>
+      rightIssues.find((i) => i.id === selectedCompareIssueId) ||
+      leftIssues.find((i) => i.id === selectedCompareIssueId) ||
+      null,
+    [rightIssues, leftIssues, selectedCompareIssueId]
+  );
+
+  const focusedCompareElementContext = useMemo(
+    () => (selectedCompareIssue ? getIssueElementContext(selectedCompareIssue) ?? null : null),
+    [selectedCompareIssue]
+  );
+
   function handleSelectIssueDiff(entry: IssueDiffEntry) {
     setActiveDiffKey(entry.id);
     setSelectedCompareIssueId(entry.issue.id);
     setSelectedCompareMarkupId(null);
+    setScrollSeq((s) => s + 1);
     const yPct = entry.issue.anchor?.y ?? entry.issue.area?.y ?? 25;
     scrollToPercentY(yPct);
   }
@@ -613,39 +649,86 @@ export default function CompareSplitView({
           </div>
         </div>
 
-        {/* Right: Layer Toggles, Sync Scroll & Close */}
+        {/* Right: Single Filter Dropdown, Sync Scroll & Close */}
         <div className="compare-header-right">
-          <div className="compare-layer-toggles" role="group" aria-label="Visible review layers">
+          <div ref={filterMenuRef} className="compare-filter-dropdown-wrap">
             <button
               type="button"
-              className={`compare-layer-pill ${showPinsLayer ? "is-active" : ""}`}
-              onClick={() => setShowPinsLayer((v) => !v)}
-              title="Toggle feedback pins"
+              className={`compare-filter-trigger-btn ${isFilterMenuOpen ? "is-open" : ""} ${
+                !showPinsLayer || !showMarkupsLayer || !showTextHighlights ? "is-filtered" : ""
+              }`}
+              onClick={() => setIsFilterMenuOpen((prev) => !prev)}
+              aria-expanded={isFilterMenuOpen}
+              aria-haspopup="menu"
+              title="Filter visible review layers"
             >
-              <MessageSquare size={13} />
-              <span>Pins</span>
-              <span className="compare-layer-count">{issueDiffs.length}</span>
+              <SlidersHorizontal size={14} />
+              <span>Filter</span>
+              <span className="compare-filter-trigger-badge">
+                {(showPinsLayer ? 1 : 0) + (showMarkupsLayer ? 1 : 0) + (showTextHighlights ? 1 : 0)}/3
+              </span>
+              <ChevronDown size={13} className={`compare-filter-chevron ${isFilterMenuOpen ? "is-open" : ""}`} />
             </button>
-            <button
-              type="button"
-              className={`compare-layer-pill ${showMarkupsLayer ? "is-active" : ""}`}
-              onClick={() => setShowMarkupsLayer((v) => !v)}
-              title="Toggle visual markups & drawings"
-            >
-              <Pencil size={13} />
-              <span>Markups</span>
-              <span className="compare-layer-count">{markupDiffs.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`compare-layer-pill ${showTextHighlights ? "is-active" : ""}`}
-              onClick={() => setShowTextHighlights((v) => !v)}
-              title="Toggle edited text highlights"
-            >
-              <FileText size={13} />
-              <span>Text</span>
-              <span className="compare-layer-count">{pageTextEdits.length}</span>
-            </button>
+
+            {isFilterMenuOpen && (
+              <div className="compare-filter-popover" role="menu" aria-label="Visible review layers">
+                <div className="compare-filter-popover-header">
+                  <span>Visible Layers</span>
+                  {(!showPinsLayer || !showMarkupsLayer || !showTextHighlights) && (
+                    <button
+                      type="button"
+                      className="compare-filter-reset-btn"
+                      onClick={() => {
+                        setShowPinsLayer(true);
+                        setShowMarkupsLayer(true);
+                        setShowTextHighlights(true);
+                      }}
+                    >
+                      Show all
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={showPinsLayer}
+                  className={`compare-filter-menu-item ${showPinsLayer ? "is-checked" : ""}`}
+                  onClick={() => setShowPinsLayer((v) => !v)}
+                >
+                  <span className="compare-filter-checkbox">{showPinsLayer && <Check size={11} strokeWidth={3} />}</span>
+                  <MessageSquare size={14} className="compare-filter-item-icon" />
+                  <span className="compare-filter-item-label">Pins</span>
+                  <span className="compare-filter-item-count">{issueDiffs.length}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={showMarkupsLayer}
+                  className={`compare-filter-menu-item ${showMarkupsLayer ? "is-checked" : ""}`}
+                  onClick={() => setShowMarkupsLayer((v) => !v)}
+                >
+                  <span className="compare-filter-checkbox">{showMarkupsLayer && <Check size={11} strokeWidth={3} />}</span>
+                  <Pencil size={14} className="compare-filter-item-icon" />
+                  <span className="compare-filter-item-label">Markups</span>
+                  <span className="compare-filter-item-count">{markupDiffs.length}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={showTextHighlights}
+                  className={`compare-filter-menu-item ${showTextHighlights ? "is-checked" : ""}`}
+                  onClick={() => setShowTextHighlights((v) => !v)}
+                >
+                  <span className="compare-filter-checkbox">{showTextHighlights && <Check size={11} strokeWidth={3} />}</span>
+                  <FileText size={14} className="compare-filter-item-icon" />
+                  <span className="compare-filter-item-label">Text</span>
+                  <span className="compare-filter-item-count">{pageTextEdits.length}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {mode === "split" && (
@@ -851,7 +934,8 @@ export default function CompareSplitView({
                   {issueDiffs.map((entry) => {
                     const isSelected = activeDiffKey === entry.id || selectedCompareIssueId === entry.issue.id;
                     const { issue, beforeIssue, changeKind } = entry;
-                    const isArea = Boolean(issue.area);
+                    const elCtx = getIssueElementContext(issue);
+                    const isArea = Boolean(issue.area) && !elCtx;
                     const lastReply =
                       issue.comments && issue.comments.length > 0
                         ? issue.comments[issue.comments.length - 1]
@@ -877,7 +961,11 @@ export default function CompareSplitView({
                               {issue.code}
                             </span>
                             <span className="compare-diff-element">
-                              {isArea ? describeMarkupKind(issue.area!.kind) : "Feedback Pin"}
+                              {elCtx
+                                ? `🎯 ${elCtx.label || `<${elCtx.tagName}>`}`
+                                : isArea
+                                  ? describeMarkupKind(issue.area!.kind)
+                                  : "Feedback Pin"}
                             </span>
                             <span className={`compare-status-badge is-${changeKind}`}>
                               {changeKind === "resolved" ? (
@@ -912,6 +1000,24 @@ export default function CompareSplitView({
                           )}
                         </div>
 
+                        {elCtx && (
+                          <div className="compare-change-callout">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <code className="rounded bg-blue-100/80 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">
+                                &lt;{elCtx.tagName}&gt;
+                              </code>
+                              {elCtx.isDynamic && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  ⚡ Dynamic{elCtx.dynamicParentLabel ? ` · in "${elCtx.dynamicParentLabel}"` : ""}
+                                </span>
+                              )}
+                              <code className="truncate text-[10px] text-slate-600" title={elCtx.selector}>
+                                {elCtx.selector}
+                              </code>
+                            </div>
+                          </div>
+                        )}
+
                         {(changeKind === "moved" || isArea) && (
                           <div className="compare-change-callout">
                             {changeKind === "moved" && beforeIssue?.anchor && issue.anchor && (
@@ -945,17 +1051,43 @@ export default function CompareSplitView({
                             )}
                           </div>
 
-                          <button
-                            type="button"
-                            className="compare-open-thread-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenIssue(issue);
-                            }}
-                          >
-                            <span>Open Thread</span>
-                            <ExternalLink size={12} />
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {elCtx && (
+                              <button
+                                type="button"
+                                className="compare-open-thread-btn"
+                                title="Copy structured prompt for AI coding agents"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const prompt = buildIssueAiPrompt(issue, {
+                                    projectName,
+                                    websiteUrl,
+                                    textEdits: rightTextEdits,
+                                  });
+                                  void navigator.clipboard.writeText(prompt).then(() => {
+                                    setCopiedAiIssueId(issue.id);
+                                    setTimeout(() => {
+                                      setCopiedAiIssueId((prev) => (prev === issue.id ? null : prev));
+                                    }, 2000);
+                                  });
+                                }}
+                              >
+                                {copiedAiIssueId === issue.id ? <Check size={11} /> : <Sparkles size={11} />}
+                                <span>{copiedAiIssueId === issue.id ? "Copied" : "AI Prompt"}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="compare-open-thread-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenIssue(issue);
+                              }}
+                            >
+                              <span>Open Thread</span>
+                              <ExternalLink size={12} />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1076,7 +1208,8 @@ export default function CompareSplitView({
               pagePath={route}
               onNavigate={onNavigate}
               selectedIssueId={selectedCompareIssueId}
-              focusRequest={0}
+              focusRequest={scrollSeq}
+              focusedElementContext={focusedCompareElementContext}
               textEdits={leftTextEdits}
               width={paneTargetWidth}
               availableWidth={paneAvailWidth}
@@ -1107,6 +1240,7 @@ export default function CompareSplitView({
                   onPlace={() => {}}
                   onSelect={(id: string | null) => {
                     setSelectedCompareIssueId(id);
+                    if (id) setScrollSeq((s) => s + 1);
                   }}
                   onOpenIssue={(id: string) => {
                     const target = leftIssues.find((i) => i.id === id);
@@ -1144,7 +1278,8 @@ export default function CompareSplitView({
               pagePath={route}
               onNavigate={onNavigate}
               selectedIssueId={selectedCompareIssueId}
-              focusRequest={0}
+              focusRequest={scrollSeq}
+              focusedElementContext={focusedCompareElementContext}
               textEdits={mode === "proposals" && !previewShowAfter ? leftTextEdits : rightTextEdits}
               highlightSelectors={highlightSelectors}
               activeHighlightSelector={activeTextEdit?.selector || null}
@@ -1178,6 +1313,7 @@ export default function CompareSplitView({
                   onPlace={() => {}}
                   onSelect={(id: string | null) => {
                     setSelectedCompareIssueId(id);
+                    if (id) setScrollSeq((s) => s + 1);
                   }}
                   onOpenIssue={(id: string) => {
                     const target = rightIssues.find((i) => i.id === id);

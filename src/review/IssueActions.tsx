@@ -1,4 +1,4 @@
-import { Check, Copy, MoreHorizontal, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { Check, Copy, MoreHorizontal, Pencil, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/menu";
 import type { Issue } from "./types";
 
@@ -7,6 +7,7 @@ type Actions = {
   onEdit: () => void;
   onResolve: () => void;
   onDelete: () => void;
+  onCopyAiPrompt?: () => void;
   canEdit?: boolean;
   canResolve?: boolean;
   canDelete?: boolean;
@@ -59,6 +60,7 @@ export default function IssueActions({
   onResolve,
   onDelete,
   onCopy,
+  onCopyAiPrompt,
   readOnly,
   canEdit = true,
   canResolve = true,
@@ -84,6 +86,12 @@ export default function IssueActions({
           <DropdownMenuItem onSelect={onResolve}>
             {issue.status === "done" ? <RotateCcw size={14} /> : <Check size={14} />}
             {issue.status === "done" ? "Reopen feedback" : "Mark as resolved"}
+          </DropdownMenuItem>
+        )}
+        {onCopyAiPrompt && (
+          <DropdownMenuItem onSelect={onCopyAiPrompt} className="text-[#0055F4] font-medium">
+            <Sparkles size={14} />
+            Copy AI Prompt
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={onCopy}>

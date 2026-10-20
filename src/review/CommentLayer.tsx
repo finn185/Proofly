@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
-import { Send, X, CornerDownLeft, Crop, Paperclip, Loader2, AtSign, Smile } from "lucide-react";
+import { Send, X, CornerDownLeft, Crop, Crosshair, Paperclip, Loader2, AtSign, Smile } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { FigmaPin, FigmaDraftPin } from "./FigmaPin";
 import { PARTICIPANTS } from "./mockData";
-import type { Issue, IssueArea, CommentAttachment, Participant } from "./types";
+import type { Issue, IssueArea, CommentAttachment, ElementContext, Participant } from "./types";
 import {
   applyMentionReplacement,
   buildMentionUsers,
@@ -30,6 +30,7 @@ export type CommentDraft = {
   text: string;
   viewportWidth: number;
   area?: IssueArea;
+  elementContext?: ElementContext;
   attachments?: CommentAttachment[];
 };
 
@@ -569,8 +570,8 @@ export const CommentLayer = memo(function CommentLayer({
         />
       )}
 
-      {/* Draft Area Box if current comment has an area (never over arrows or pen strokes) */}
-      {draft?.area && draft.area.kind !== "arrow" && draft.area.kind !== "pen" && (
+      {/* Draft Area Box if current comment has an area (never over arrows, pen strokes, or DOM element selections) */}
+      {draft?.area && !draft.elementContext && draft.area.kind !== "arrow" && draft.area.kind !== "pen" && (
         <div
           className="figma-draft-area"
           style={{
@@ -595,7 +596,7 @@ export const CommentLayer = memo(function CommentLayer({
         </div>;
       })}
       {issues
-        .filter((issue) => issue.area && issue.area.kind !== "arrow" && issue.area.kind !== "pen")
+        .filter((issue) => issue.area && issue.area.kind !== "arrow" && issue.area.kind !== "pen" && !issue.elementContext && !issue.clientDeviceInfo?.elementContext)
         .map((issue) => {
           const isSelected = selectedId === issue.id;
           const isHovered = hoveredId === issue.id;
@@ -656,6 +657,11 @@ export const CommentLayer = memo(function CommentLayer({
                   onClick={() => selectPin(issue.id)}
                 >
                   <span className="font-bold">{issue.code}</span>
+                  {(issue.elementContext?.tagName || issue.clientDeviceInfo?.elementContext?.tagName) && (
+                    <code className="px-1 py-0.2 rounded bg-white/20 text-[10px] font-mono">
+                      &lt;{issue.elementContext?.tagName || issue.clientDeviceInfo?.elementContext?.tagName}&gt;
+                    </code>
+                  )}
                   <span className="truncate max-w-[120px]">{issue.title}</span>
                   {isSelected && quickActions(issue)}
                 </span>
@@ -786,9 +792,10 @@ export function CommentComposer({
   }, [mentionUsers, activeMention]);
 
   useEffect(() => {
-    setLocalText(draft.text);
+    setLocalText((prev) => (prev && !draft.text ? prev : draft.text));
     setActiveMention(null);
-  }, [draft.x, draft.y, draft.annotationId]);
+    requestAnimationFrame(() => input.current?.focus());
+  }, [draft.x, draft.y, draft.annotationId, draft.elementContext?.selector]);
 
   useEffect(() => () => {
     if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
@@ -1023,12 +1030,17 @@ export function CommentComposer({
               <strong className="text-xs font-semibold text-zinc-900 block leading-tight">
                 New Comment
               </strong>
-              {draft.area && (
+              {draft.elementContext ? (
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-[#087BFF] font-semibold border border-blue-200 inline-flex items-center gap-1">
+                  <Crosshair size={10} />
+                  &lt;{draft.elementContext.tagName}&gt;
+                </span>
+              ) : draft.area ? (
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium border border-indigo-200 inline-flex items-center gap-1">
                   <Crop size={10} />
                   Area
                 </span>
-              )}
+              ) : null}
             </div>
             <span className="text-[10px] text-zinc-400 block leading-tight">
               {pagePath === "/" ? "Home" : pagePath === "/products" ? "Products" : pagePath === "/about" ? "About" : pagePath}
@@ -1045,6 +1057,48 @@ export function CommentComposer({
           <X size={15} />
         </button>
       </header>
+
+      {draft.elementContext && (
+        <div className="mt-2 rounded-lg border border-blue-200/80 bg-blue-50/50 px-2.5 py-1.5 text-[11px] text-zinc-700">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[#0055F4] truncate flex items-center gap-1.5">
+              <Crosshair size={12} className="shrink-0" />
+              <span className="truncate">{draft.elementContext.label}</span>
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              {draft.elementContext.dynamicParentLabel && (
+                <span className="rounded bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 border border-amber-200/80">
+                  in {draft.elementContext.dynamicParentLabel}
+                </span>
+              )}
+              <button
+                type="button"
+                title="Select parent container element"
+                onClick={() => window.dispatchEvent(new CustomEvent("proofly:select-relative-element", { detail: { direction: "parent" } }))}
+                className="rounded border border-blue-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:border-[#087BFF] hover:text-[#087BFF] cursor-pointer transition-colors"
+              >
+                ↑ Parent
+              </button>
+              <button
+                type="button"
+                title="Select child element"
+                onClick={() => window.dispatchEvent(new CustomEvent("proofly:select-relative-element", { detail: { direction: "child" } }))}
+                className="rounded border border-blue-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 hover:border-[#087BFF] hover:text-[#087BFF] cursor-pointer transition-colors"
+              >
+                ↓ Child
+              </button>
+            </div>
+          </div>
+          {draft.elementContext.breadcrumb && (
+            <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-500" title={draft.elementContext.breadcrumb}>
+              {draft.elementContext.breadcrumb}
+            </div>
+          )}
+          <div className="mt-0.5 text-[10px] text-zinc-400">
+            Click any other element on the page to switch target
+          </div>
+        </div>
+      )}
 
       <div className="relative mt-2.5">
         {activeMention && filteredMentions.length > 0 && (

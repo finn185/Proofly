@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { MousePointer2, Pencil, Square, Circle, Pen, Highlighter, Type, MessageSquare, Check, HelpCircle } from "lucide-react";
+import { MousePointer2, Crosshair, Pencil, Square, Circle, Pen, Highlighter, Type, MessageSquare, Check, HelpCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { focusAfterDismiss } from "@/lib/useEscapeDismiss";
 import { Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
@@ -19,6 +19,7 @@ interface ToolPaletteProps {
 
 const TOOLS = [
   { id: "select", label: "Select & Move", shortcut: "V", icon: MousePointer2 },
+  { id: "select-element", label: "Select Element", shortcut: "E", icon: Crosshair },
   { id: "comment", label: "Comment Pin", shortcut: "C", icon: MessageSquare },
   { id: "markup", label: "Draw Markup", shortcut: "M", icon: Pencil },
   { id: "edit-text", label: "Edit Copy", shortcut: "T", icon: Type },
@@ -58,8 +59,8 @@ export default function ToolPalette({
   return (
     <div className="editing-tools" role="group" aria-label="Review tools">
       {TOOLS.map(({ id, label, icon: Icon }) => {
-        // If markup is active, display the currently selected markup tool icon (like Figma)
-        const ToolIcon = id === "markup" && activeTool === "markup" ? CurrentMarkupIcon : Icon;
+        // Always display the currently selected markup shape icon on the markup tool button
+        const ToolIcon = id === "markup" ? CurrentMarkupIcon : Icon;
 
         const button = (
           <button
@@ -205,7 +206,7 @@ export default function ToolPalette({
             <TooltipTrigger asChild>{button}</TooltipTrigger>
             <TooltipContent side="top">
               {toolDef?.label || label} ({toolDef?.shortcut || ""})
-              {id === "edit-text" ? " · Click on any headline" : ""}
+              {id === "edit-text" ? " · Click on any headline" : id === "select-element" ? " · Inspect & attach DOM element" : ""}
             </TooltipContent>
           </Tooltip>
         );

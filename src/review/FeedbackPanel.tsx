@@ -1,11 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { ArrowLeft, ArrowUp, AtSign, Check, CheckCheck, ChevronLeft, ChevronRight, Crop, Loader2, LocateFixed, MapPin, MessageSquare, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Smile, Trash2, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, AtSign, Check, CheckCheck, ChevronLeft, ChevronRight, Code2, Copy, Crop, Crosshair, Loader2, LocateFixed, MapPin, MessageSquare, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Smile, Sparkles, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { PARTICIPANTS } from "./mockData";
-import { ISSUE_STATUS_LABEL, type Comment, type CommentAttachment, type Issue, type IssueStatus, type Participant } from "./types";
+import { ISSUE_STATUS_LABEL, type Comment, type CommentAttachment, type ElementContext, type Issue, type IssueStatus, type Participant, type TextEdit } from "./types";
 import { findFeedback, type FeedbackFilter, type IssuePatch, type ReplyPatch } from "./feedback";
+import { buildBatchAiPrompt, buildIssueAiPrompt } from "./aiPrompt";
 import {
   applyMentionReplacement,
   buildMentionUsers,
@@ -136,6 +137,158 @@ function pageName(path: string) {
   return path === "/" ? "Home" : path === "/products" ? "Products" : path === "/about" ? "About" : "Details";
 }
 
+function getIssueElementContext(issue: Issue): ElementContext | undefined {
+  return issue.elementContext || issue.clientDeviceInfo?.elementContext;
+}
+
+function ElementContextCard({
+  ctx,
+  selectorFallback,
+  onCopySelector,
+  onCopyAiPrompt,
+  onLocate,
+}: {
+  ctx?: ElementContext;
+  selectorFallback?: string;
+  onCopySelector: (selector: string) => void;
+  onCopyAiPrompt: () => void;
+  onLocate: () => void;
+}) {
+  const [showCode, setShowCode] = useState(false);
+  const selector = ctx?.selector || selectorFallback || "";
+  if (!ctx && !selector) return null;
+
+  return (
+    <div className="my-2.5 rounded-xl border border-blue-200/80 bg-gradient-to-b from-blue-50/60 to-white p-2.5 text-xs shadow-2xs">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onLocate}
+          title="Locate and highlight element on preview"
+          className="inline-flex items-center gap-1.5 min-w-0 font-semibold text-[#0055F4] hover:underline cursor-pointer"
+        >
+          <Crosshair size={13} className="shrink-0 text-[#087BFF]" />
+          {ctx?.tagName && (
+            <code className="rounded bg-blue-100/90 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0055F4]">
+              &lt;{ctx.tagName}&gt;
+            </code>
+          )}
+          <span className="truncate">{ctx?.label || "Selected DOM Element"}</span>
+        </button>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {ctx?.dynamicParentLabel && (
+            <span
+              className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+              title={`Dynamic element inside "${ctx.dynamicParentLabel}"`}
+            >
+              in {ctx.dynamicParentLabel}
+            </span>
+          )}
+          {(ctx?.htmlSnippet || selector) && (
+            <button
+              type="button"
+              onClick={() => setShowCode((v) => !v)}
+              title="Toggle DOM selector & HTML snippet"
+              aria-expanded={showCode}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer",
+                showCode
+                  ? "border-blue-300 bg-blue-100/80 text-[#0055F4]"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+              )}
+            >
+              <Code2 size={11} />
+              <span>DOM</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {ctx?.breadcrumb && (
+        <div
+          className="mt-1.5 truncate font-mono text-[10px] text-zinc-500"
+          title={ctx.breadcrumb}
+        >
+          {ctx.breadcrumb}
+        </div>
+      )}
+
+      {ctx?.computedStyles && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] text-zinc-600">
+          {ctx.computedStyles.dimensions && (
+            <span className="rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono">
+              {ctx.computedStyles.dimensions}
+            </span>
+          )}
+          {ctx.computedStyles.fontSize && (
+            <span className="rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono">
+              {ctx.computedStyles.fontSize}
+            </span>
+          )}
+          {ctx.computedStyles.color && (
+            <span className="inline-flex items-center gap-1 rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono">
+              <span
+                className="size-2 rounded-full border border-zinc-300"
+                style={{ backgroundColor: ctx.computedStyles.color }}
+              />
+              {ctx.computedStyles.color}
+            </span>
+          )}
+          {ctx.attributes?.href && (
+            <span
+              className="max-w-[160px] truncate rounded border border-zinc-200/80 bg-zinc-50 px-1.5 py-0.5 font-mono text-zinc-500"
+              title={`href="${ctx.attributes.href}"`}
+            >
+              href={ctx.attributes.href}
+            </span>
+          )}
+        </div>
+      )}
+
+      {showCode && (
+        <div className="mt-2 space-y-1.5 border-t border-blue-100 pt-2">
+          {selector && (
+            <div className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200 bg-zinc-900 px-2 py-1 text-[10px] font-mono text-zinc-100">
+              <span className="truncate" title={selector}>
+                {selector}
+              </span>
+              <button
+                type="button"
+                onClick={() => onCopySelector(selector)}
+                title="Copy CSS selector"
+                className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-700 cursor-pointer inline-flex items-center gap-1"
+              >
+                <Copy size={10} />
+                Copy
+              </button>
+            </div>
+          )}
+          {ctx?.htmlSnippet && (
+            <pre className="max-h-24 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-50 p-2 font-mono text-[10px] leading-relaxed text-zinc-700">
+              {ctx.htmlSnippet}
+            </pre>
+          )}
+        </div>
+      )}
+
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-blue-100/80 pt-2">
+        <span className="text-[10px] text-zinc-500">
+          Ready for Cursor / Claude / AI Agent
+        </span>
+        <button
+          type="button"
+          onClick={onCopyAiPrompt}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#087BFF] hover:bg-[#0055F4] px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs transition-colors cursor-pointer"
+        >
+          <Sparkles size={12} />
+          Copy AI Prompt
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const FeedbackPanel = memo(function FeedbackPanel({
   draftScope,
   onOpenSource,
@@ -158,11 +311,15 @@ const FeedbackPanel = memo(function FeedbackPanel({
   completionRevision,
   editRequest,
   onCreate,
+  onSelectElementTool,
   onClose,
   currentUserName,
   currentUserId,
   userRole = "reviewer",
   participants,
+  projectName,
+  websiteUrl,
+  textEdits,
 }: {
   draftScope: string;
   onOpenSource?: (issueId: string) => void;
@@ -171,6 +328,9 @@ const FeedbackPanel = memo(function FeedbackPanel({
   currentUserId?: string;
   userRole?: "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
   participants?: Participant[];
+  projectName?: string;
+  websiteUrl?: string;
+  textEdits?: TextEdit[];
   issues: Issue[];
   selectedIssueId: string | null;
   hoveredIssueId?: string | null;
@@ -189,6 +349,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
   completionRevision: number;
   editRequest?: { id: string; at: number } | null;
   onCreate: () => void;
+  onSelectElementTool?: () => void;
   onClose?: () => void;
 }) {
   const [filter, setFilter] = useState<FeedbackFilter>("open");
@@ -302,6 +463,42 @@ const FeedbackPanel = memo(function FeedbackPanel({
       onNotify("Copied feedback to clipboard");
     } catch {
       onNotify("Could not copy. Please try again.", true);
+    }
+  }
+
+  async function copyAiPrompt(issue: Issue) {
+    try {
+      const prompt = buildIssueAiPrompt(issue, { projectName, websiteUrl, textEdits });
+      await navigator.clipboard.writeText(prompt);
+      const elLabel = getIssueElementContext(issue)?.label;
+      onNotify(
+        elLabel
+          ? `Copied AI Prompt for ${issue.code} (${elLabel})`
+          : `Copied AI Prompt for ${issue.code} to clipboard`
+      );
+    } catch {
+      onNotify("Could not copy AI prompt. Please try again.", true);
+    }
+  }
+
+  async function copyBatchAiPrompt(ids: string[]) {
+    const selectedIssues = issues.filter((item) => ids.includes(item.id));
+    if (!selectedIssues.length) return;
+    try {
+      const prompt = buildBatchAiPrompt(selectedIssues, { projectName, websiteUrl, textEdits });
+      await navigator.clipboard.writeText(prompt);
+      onNotify(`Copied AI Prompt for ${selectedIssues.length} feedback item${selectedIssues.length > 1 ? "s" : ""}`);
+    } catch {
+      onNotify("Could not copy AI prompt. Please try again.", true);
+    }
+  }
+
+  async function copySelectorText(selector: string) {
+    try {
+      await navigator.clipboard.writeText(selector);
+      onNotify("Copied CSS selector to clipboard");
+    } catch {
+      onNotify("Could not copy selector.", true);
     }
   }
 
@@ -461,6 +658,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
         onResolve={() => onStatusChange(issue.id, issue.status === "done" ? "reopened" : "done")}
         onDelete={() => onDeleteIssue?.(issue.id)}
         onCopy={() => void copyIssue(issue)}
+        onCopyAiPrompt={() => void copyAiPrompt(issue)}
       />
     );
   }
@@ -510,10 +708,23 @@ const FeedbackPanel = memo(function FeedbackPanel({
           </span>
         )}
         {!active && !readOnly && (
-          <button type="button" className="feedback-create" onClick={onCreate}>
-            <Plus size={13} />
-            Comment
-          </button>
+          <div className="flex items-center gap-1">
+            {onSelectElementTool && (
+              <button
+                type="button"
+                className="feedback-create"
+                title="Select any DOM element on the preview (E)"
+                onClick={onSelectElementTool}
+              >
+                <Crosshair size={13} />
+                Element
+              </button>
+            )}
+            <button type="button" className="feedback-create" onClick={onCreate}>
+              <Plus size={13} />
+              Comment
+            </button>
+          </div>
         )}
         <button
           type="button"
@@ -600,6 +811,17 @@ const FeedbackPanel = memo(function FeedbackPanel({
                 {chosen.length ? `${chosen.length} selected` : "Select feedback"}
               </label>
               <div>
+                <button
+                  type="button"
+                  title="Copy AI Prompt for selected feedback"
+                  aria-label="Copy AI Prompt for selected feedback"
+                  disabled={!chosen.length}
+                  onClick={() => {
+                    void copyBatchAiPrompt(chosen);
+                  }}
+                >
+                  <Sparkles size={15} className="text-[#087BFF]" />
+                </button>
                 <button
                   type="button"
                   title="Resolve selected feedback"
@@ -724,12 +946,24 @@ const FeedbackPanel = memo(function FeedbackPanel({
                         <strong>{issue.author}</strong>
                         <time>{issue.createdAt}</time>
                       </span>
-                      <span className="feedback-row-title">{issue.title}</span>{issue.sourceIssueId && <small className="block text-amber-700">Carried forward · {!issue.anchor ? "needs a new pin" : "pin updated"}</small>}
+                      <span className="feedback-row-title">{issue.title}</span>
+                      {getIssueElementContext(issue) && (
+                        <small className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate rounded bg-blue-50/90 px-1.5 py-0.5 text-[10px] font-medium text-[#0055F4] border border-blue-200/70">
+                          <Crosshair size={10} className="shrink-0" />
+                          <span className="truncate">{getIssueElementContext(issue)!.label}</span>
+                          {getIssueElementContext(issue)!.dynamicParentLabel && (
+                            <span className="shrink-0 text-amber-700">· in {getIssueElementContext(issue)!.dynamicParentLabel}</span>
+                          )}
+                        </small>
+                      )}
+                      {issue.sourceIssueId && <small className="block text-amber-700">Carried forward · {!issue.anchor ? "needs a new pin" : "pin updated"}</small>}
                     </span>
                   </span>
                   <span className="feedback-row-meta">
                     {issue.status === "done" ? (
                       <Check size={12} className="text-emerald-500" />
+                    ) : getIssueElementContext(issue) ? (
+                      <Crosshair size={12} className="text-[#087BFF]" />
                     ) : issue.area ? (
                       <Crop size={12} />
                     ) : (
@@ -811,6 +1045,13 @@ const FeedbackPanel = memo(function FeedbackPanel({
               ) : (
                 <>
                   <p className="feedback-message">{renderRichTextWithMentions(active.title, mentionNames)}</p>
+                  <ElementContextCard
+                    ctx={getIssueElementContext(active)}
+                    selectorFallback={active.elementSelector || active.clientDeviceInfo?.elementSelector}
+                    onCopySelector={(sel) => void copySelectorText(sel)}
+                    onCopyAiPrompt={() => void copyAiPrompt(active)}
+                    onLocate={locate}
+                  />
                   <ReactionChips
                     reactions={active.reactions}
                     reactionActors={active.reactionActors}
@@ -822,7 +1063,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
                 </>
               )}
 
-              {!readOnly && (
+              {!readOnly ? (
                 <div className="feedback-primary-actions">
                   <button
                     type="button"
@@ -833,6 +1074,14 @@ const FeedbackPanel = memo(function FeedbackPanel({
                   >
                     {active.status === "done" ? <RotateCcw size={14} /> : <Check size={14} />}
                     {active.status === "done" ? "Reopen" : "Resolve"}
+                  </button>
+                  <button
+                    type="button"
+                    title="Copy structured prompt with element context for Cursor / Claude / AI Agent"
+                    onClick={() => void copyAiPrompt(active)}
+                  >
+                    <Sparkles size={13} className="text-[#087BFF]" />
+                    AI Prompt
                   </button>
                   <button
                     type="button"
@@ -849,6 +1098,17 @@ const FeedbackPanel = memo(function FeedbackPanel({
                     onClick={() => onDeleteIssue?.(active.id)}
                   >
                     <Trash2 size={14} />
+                  </button>
+                </div>
+              ) : (
+                <div className="feedback-primary-actions">
+                  <button
+                    type="button"
+                    title="Copy structured prompt with element context for Cursor / Claude / AI Agent"
+                    onClick={() => void copyAiPrompt(active)}
+                  >
+                    <Sparkles size={13} className="text-[#087BFF]" />
+                    Copy AI Prompt
                   </button>
                 </div>
               )}

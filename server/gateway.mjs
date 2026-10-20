@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { publicUrl, ProxyError, safeError } from './policy.mjs';
 import { fetchPublic } from './upstream.mjs';
-import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs';
+import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs?v=6';
 
 const SESSION_TTL = 20 * 60_000;
 const UPSTREAM_CACHE_TTL = 10 * 60_000;
@@ -282,7 +282,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       });
     }
     if (Date.now() - session.window > 60_000) { session.window = Date.now(); session.requests = 0; }
-    if (++session.requests > 900 || session.active >= 40) throw new ProxyError('RATE_LIMITED', 'Too many preview requests. Please try again.', 429);
+    if (++session.requests > 6000 || session.active >= 200) throw new ProxyError('RATE_LIMITED', 'Too many preview requests. Please try again.', 429);
     session.active++;
     try {
       const base = new URL(session.previewOrigin);
@@ -472,7 +472,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         throw new ProxyError('INVALID_ORIGIN', 'Invalid connection request.', 403);
       }
       if (Date.now() - creationWindow > 60_000) { creationWindow = Date.now(); creations = 0; }
-      if (++creations > 150) throw new ProxyError('RATE_LIMITED', 'Too many preview sessions created. Please try again later.', 429);
+      if (++creations > 600) throw new ProxyError('RATE_LIMITED', 'Too many preview sessions created. Please try again later.', 429);
       let raw = '';
       for await (const chunk of request) {
         raw += chunk;

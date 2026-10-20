@@ -593,6 +593,7 @@ textarea:focus-visible { outline: 2px solid #087BFF; outline-offset: 2px; }
   border: 1.5px solid #087BFF;
   border-radius: 2px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  pointer-events: auto;
 }
 .handle-nw { top: -4px; left: -4px; cursor: nwse-resize; }
 .handle-ne { top: -4px; right: -4px; cursor: nesw-resize; }

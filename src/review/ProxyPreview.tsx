@@ -2,9 +2,9 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type R
 import { LoaderCircle, AlertCircle } from "lucide-react";
 import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
-import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
-import type { AppMode, TextEdit, TextEditDraft, ToolId } from "./types";
-import { PREVIEW_API as API, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, isExpiredSession, previewAncestors, preparePreviewSession, prewarmPreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
+import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED, type DocumentPoint } from "./documentCoordinates";
+import type { AppMode, ElementContext, IssueArea, TextEdit, TextEditDraft, ToolId } from "./types";
+import { PREVIEW_API as API, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, invalidatePreviewSession, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -22,6 +22,8 @@ interface Props {
   focusRequest: number;
   textEdits?: TextEdit[];
   onTextEdit?: (edit: TextEditDraft) => Promise<void>;
+  onElementSelect?: (payload: { elementContext: ElementContext; anchor: DocumentPoint; area: IssueArea }) => void;
+  focusedElementContext?: ElementContext | null;
   highlightSelectors?: string[];
   activeHighlightSelector?: string | null;
   highlightScrollSeq?: number;
@@ -31,7 +33,7 @@ interface Props {
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0, onScrollPositionChange, syncScrollTarget = null, compactPadding = false }: Props) {
+const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, onElementSelect, focusedElementContext = null, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0, onScrollPositionChange, syncScrollTarget = null, compactPadding = false }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const scrollCallbackRef = useRef(onScrollPositionChange);
@@ -45,6 +47,14 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   const [failedTextEdit, setFailedTextEdit] = useState<{ text: string; message: string } | null>(null);
   const editCallback = useRef(onTextEdit);
   editCallback.current = onTextEdit;
+  const elementSelectCallback = useRef(onElementSelect);
+  elementSelectCallback.current = onElementSelect;
+  const activeToolRef = useRef(activeTool);
+  activeToolRef.current = activeTool;
+  const focusedElementRef = useRef(focusedElementContext);
+  focusedElementRef.current = focusedElementContext;
+  const focusRequestRef = useRef(focusRequest);
+  focusRequestRef.current = focusRequest;
   const sharedEdits = useRef(textEdits);
   sharedEdits.current = textEdits;
   const highlightSelectorsRef = useRef(highlightSelectors);
@@ -83,6 +93,9 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     recovery.current = { startedAt: 0, attempts: 0 };
   }, [projectId, websiteUrl]);
   const isBrowsing = mode === "browse";
+  const isBrowsingRef = useRef(isBrowsing);
+  isBrowsingRef.current = isBrowsing;
+  const interactiveFrame = isBrowsing || activeTool === "select" || activeTool === "edit-text" || activeTool === "select-element";
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
   const send = (type: string, payload: object) => {
@@ -96,9 +109,30 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   }, [pagePath]);
   useEffect(() => {
     if (phase === "live") {
+      send("SET_BROWSE_MODE", { enabled: isBrowsing });
       send("SET_TEXT_EDIT_MODE", { enabled: activeTool === "edit-text" });
+      send("SET_ELEMENT_SELECT_MODE", { enabled: activeTool === "select-element" });
     }
-  }, [activeTool, phase]);
+  }, [isBrowsing, activeTool, phase]);
+  useEffect(() => {
+    function onSelectRelative(e: Event) {
+      if (phase !== "live") return;
+      const direction = (e as CustomEvent<{ direction?: string }>).detail?.direction;
+      if (direction === "parent" || direction === "child") {
+        send("SELECT_ELEMENT_RELATIVE", { direction });
+      }
+    }
+    window.addEventListener("proofly:select-relative-element", onSelectRelative);
+    return () => window.removeEventListener("proofly:select-relative-element", onSelectRelative);
+  }, [phase]);
+  useEffect(() => {
+    if (phase === "live") {
+      send("FOCUS_ISSUE_ELEMENT", {
+        elementContext: focusedElementContext,
+        scrollSeq: focusRequest,
+      });
+    }
+  }, [focusedElementContext, focusRequest, phase, pagePath]);
   useEffect(() => {
     if (phase === "live") {
       send("SYNC_TEXT_EDITS", { edits: textEdits });
@@ -227,21 +261,23 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     async function connect() {
       try {
         if (attempt === 0) {
-          if (session && session.expiresAt > Date.now() + 30_000) {
-            activeSession = session;
+          const syncCached = consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath.current);
+          if (syncCached) {
+            activeSession = syncCached;
+            setSession((prev) => (prev?.id === syncCached.id && prev?.previewUrl === syncCached.previewUrl ? prev : syncCached));
             setPhase("live");
-            void prewarmPreviewSession(projectId, websiteUrl);
             return;
           }
           const prewarmed = await consumeOrAwaitPrewarmedSession(projectId, websiteUrl, resumePath.current);
-          if (prewarmed && !disposed) {
+          if (disposed) return;
+          if (prewarmed) {
             activeSession = prewarmed;
             setSession(prewarmed);
             setPhase("live");
-            void prewarmPreviewSession(projectId, websiteUrl);
             return;
           }
         }
+        if (disposed) return;
         setSession(null);
         setPhase("connecting");
         const ancestorOrigins = previewAncestors();
@@ -254,25 +290,24 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
 
         if (created.status === "PREVIEW_AVAILABLE" && created.previewUrl && created.nonce) {
           const next = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, resumePath.current);
-          if (!disposed) {
-            activeSession = next;
-            setSession(next);
-            setPhase("live");
-            void prewarmPreviewSession(projectId, websiteUrl);
-          }
+          if (disposed) return;
+          activeSession = next;
+          releasePreviewSession(projectId, websiteUrl, next);
+          setSession(next);
+          setPhase("live");
           return;
         }
 
         while (!controller.signal.aborted) {
           const data = await readResponse(await fetch(`${API}/${created.id}`, { signal: controller.signal, cache: "no-store" }));
+          if (disposed) return;
           if (data.status === "PREVIEW_AVAILABLE") {
             const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, resumePath.current);
-            if (!disposed) {
-              activeSession = next;
-              setSession(next);
-              setPhase("live");
-              void prewarmPreviewSession(projectId, websiteUrl);
-            }
+            if (disposed) return;
+            activeSession = next;
+            releasePreviewSession(projectId, websiteUrl, next);
+            setSession(next);
+            setPhase("live");
             return;
           }
           if (data.status !== "PROBING") throw new Error(data.error?.message ?? "This website is not compatible with preview mode.");
@@ -285,8 +320,14 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         throw controller.signal.reason;
       } catch (failure) {
         if (!disposed) {
-          if (isExpiredSession(failure)) recoverSession();
-          else { setPhase("error"); setError(failure instanceof Error ? failure.message : "Unable to load website through gateway."); }
+          if (isExpiredSession(failure)) {
+            invalidatePreviewSession(projectId, websiteUrl, activeSession?.id);
+            activeSession = null;
+            recoverSession();
+          } else {
+            setPhase("error");
+            setError(failure instanceof Error ? failure.message : "Unable to load website through gateway.");
+          }
         }
       } finally { clearTimeout(timeout); }
     }
@@ -312,6 +353,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       stopped = true;
       clearTimeout(timer);
       diagnostics.abort();
+      invalidatePreviewSession(projectId, websiteUrl, session.id);
       recoverSession();
     };
     let checking = false;
@@ -369,6 +411,15 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         setPhase("live");
         pingFrame();
         send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+        send("SET_BROWSE_MODE", { enabled: isBrowsingRef.current });
+        send("SET_TEXT_EDIT_MODE", { enabled: activeToolRef.current === "edit-text" });
+        send("SET_ELEMENT_SELECT_MODE", { enabled: activeToolRef.current === "select-element" });
+        if (focusedElementRef.current) {
+          send("FOCUS_ISSUE_ELEMENT", {
+            elementContext: focusedElementRef.current,
+            scrollSeq: focusRequestRef.current,
+          });
+        }
         if (highlightSelectorsRef.current) {
           send("HIGHLIGHT_TEXT_EDITS", {
             enabled: highlightSelectorsRef.current.length > 0,
@@ -401,6 +452,43 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         } catch { /* Ignore malformed navigation metadata. */ }
       }
       if (message.type === "CANVAS_POINTER_DOWN") frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
+      if (message.type === "ELEMENT_SELECTED") {
+        const ctx = message.elementContext;
+        const anc = message.anchor;
+        const ar = message.area;
+        if (
+          ctx &&
+          typeof ctx.selector === "string" &&
+          typeof ctx.tagName === "string" &&
+          typeof ctx.label === "string" &&
+          anc &&
+          typeof anc.x === "number" &&
+          typeof anc.y === "number" &&
+          ar &&
+          typeof ar.x === "number" &&
+          typeof ar.y === "number" &&
+          typeof ar.w === "number" &&
+          typeof ar.h === "number" &&
+          elementSelectCallback.current
+        ) {
+          elementSelectCallback.current({
+            elementContext: ctx as ElementContext,
+            anchor: {
+              x: anc.x,
+              y: anc.y,
+              documentHeight: typeof anc.documentHeight === "number" ? anc.documentHeight : geometry.height,
+            },
+            area: {
+              x: ar.x,
+              y: ar.y,
+              w: ar.w,
+              h: ar.h,
+              kind: "rectangle",
+              color: "#087BFF",
+            },
+          });
+        }
+      }
       if (message.type === "TEXT_EDIT_COMMITTED") {
         const edit = message.edit;
         if (edit && typeof edit.selector === "string" && edit.selector.length <= 2000
@@ -425,6 +513,15 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         pending = false;
         setPhase("live");
         send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+        send("SET_BROWSE_MODE", { enabled: isBrowsingRef.current });
+        send("SET_TEXT_EDIT_MODE", { enabled: activeToolRef.current === "edit-text" });
+        send("SET_ELEMENT_SELECT_MODE", { enabled: activeToolRef.current === "select-element" });
+        if (focusedElementRef.current) {
+          send("FOCUS_ISSUE_ELEMENT", {
+            elementContext: focusedElementRef.current,
+            scrollSeq: focusRequestRef.current,
+          });
+        }
         if (highlightSelectorsRef.current) {
           send("HIGHLIGHT_TEXT_EDITS", {
             enabled: highlightSelectorsRef.current.length > 0,
@@ -525,7 +622,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       </div> : <>
         {session && <ReviewSurface width={width} availableWidth={availableWidth}>
           <iframe ref={frame} src={session.previewUrl} title={name} className="block w-full border-0 bg-white"
-            style={{ height, pointerEvents: isBrowsing || activeTool === "edit-text" ? "auto" : "none" }}
+            style={{ height, pointerEvents: interactiveFrame ? "auto" : "none" }}
             sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
               checkSession.current();
@@ -535,7 +632,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
               );
             }}
             onError={() => { setPhase("error"); setError("Could not connect to preview page."); }} />
-          {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: isBrowsing || activeTool === "edit-text" ? "none" : "auto" }}>
+          {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: interactiveFrame ? "none" : "auto" }}>
             <div style={{ position: "absolute", width: geometry.width, height: geometry.height, transform: `translate3d(${-geometry.x}px, ${-geometry.y}px, 0)`, willChange: "transform" }}>
               <DocumentCoordinates.Provider value={geometry.height}><LegacyDocumentHeight.Provider value={height}>{children}</LegacyDocumentHeight.Provider></DocumentCoordinates.Provider>
             </div>

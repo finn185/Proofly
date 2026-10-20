@@ -56,7 +56,7 @@ export type MarkupToolId =
   | "highlight";
 
 export const MARKUP_COLORS = [
-  { id: "brand-blue", value: "#087BFF", label: "Proofly Blue" },
+  { id: "brand-blue", value: "#087BFF", label: "Blue" },
   { id: "purple", value: "#8b5cf6", label: "Purple" },
   { id: "pink", value: "#ec4899", label: "Pink" },
   { id: "red", value: "#ef4444", label: "Red" },

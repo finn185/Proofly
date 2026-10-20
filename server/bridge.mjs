@@ -43,16 +43,27 @@ export function previewBridge(config) {
   window.fetch = (input, options = {}) => {
     try {
       const method = (options.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-      if (!['GET', 'HEAD'].includes(method)) { report('BLOCKED', 'Preview only supports read-only requests (GET/HEAD).'); return Promise.reject(new TypeError('Read-only preview')); }
+      if (!['GET', 'HEAD'].includes(method)) {
+        return Promise.resolve(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+      }
       const url = rewrite(input instanceof Request ? input.url : input);
       // Upstream credentials and client-supplied authorization are never needed.
       return originalFetch(url, { method, signal: options.signal, credentials: 'omit', redirect: 'follow' });
     } catch (error) { return Promise.reject(error); }
   };
   const originalOpen = XMLHttpRequest.prototype.open;
+  const originalSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    if (!['GET', 'HEAD'].includes(String(method).toUpperCase())) { report('BLOCKED', 'Preview does not support form submissions or write requests.'); throw new TypeError('Read-only preview'); }
+    const upper = String(method).toUpperCase();
+    this.__prooflyReadOnlyBlocked = !['GET', 'HEAD'].includes(upper);
+    if (this.__prooflyReadOnlyBlocked) {
+      return originalOpen.call(this, 'GET', 'about:blank', ...rest);
+    }
     return originalOpen.call(this, method, rewrite(url), ...rest);
+  };
+  XMLHttpRequest.prototype.send = function (...args) {
+    if (this.__prooflyReadOnlyBlocked) return;
+    return originalSend.call(this, ...args);
   };
   const originalAttribute = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name, value) {
@@ -61,6 +72,30 @@ export function previewBridge(config) {
     }
     return originalAttribute.call(this, name, value);
   };
+  const originalGetAttribute = Element.prototype.getAttribute;
+  Element.prototype.getAttribute = function (name) {
+    const raw = originalGetAttribute.call(this, name);
+    if (typeof raw === 'string' && ['src', 'href'].includes(String(name).toLowerCase())) {
+      if (raw.startsWith(previewBase + '/') && !raw.startsWith(previewBase + resourcePrefix)) {
+        return raw.slice(previewBase.length);
+      }
+    }
+    return raw;
+  };
+  const rewriteSelector = (selector) => {
+    if (typeof selector !== 'string' || (!selector.includes('src') && !selector.includes('href'))) return selector;
+    return selector.replace(/(\[\s*(?:src|href)\s*(?:\^=|=)\s*)(['"]?)(\/(?!__proofly__\/)[^'"\]]*)\2(\s*\])/gi,
+      (_, prefix, quote, path, suffix) => `${prefix}${quote}${previewBase}${path}${quote}${suffix}`);
+  };
+  for (const proto of [Document.prototype, Element.prototype, DocumentFragment.prototype]) {
+    for (const method of ['querySelector', 'querySelectorAll']) {
+      const orig = proto?.[method];
+      if (typeof orig !== 'function') continue;
+      proto[method] = function (selector) {
+        return orig.call(this, rewriteSelector(selector));
+      };
+    }
+  }
   for (const [constructor, property] of [[HTMLImageElement, 'src'], [HTMLScriptElement, 'src'], [HTMLLinkElement, 'href'], [HTMLSourceElement, 'src'], [HTMLMediaElement, 'src']]) {
     const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, property);
     if (descriptor?.set && descriptor.configurable) Object.defineProperty(constructor.prototype, property, {
@@ -70,6 +105,15 @@ export function previewBridge(config) {
   for (const method of ['pushState', 'replaceState']) {
     const original = history[method].bind(history);
     history[method] = (data, unused, url) => {
+      // Never allow SPA router clicks (e.g. Next.js <span role="link">) to navigate away unless in Browse mode
+      if ((!browseEnabled || elementSelectEnabled || textEditEnabled) && !shiftInteractiveHeld && url != null) {
+        try {
+          const targetUrl = new NativeURL(String(url), location.href);
+          if (targetUrl.pathname !== location.pathname) {
+            return;
+          }
+        } catch {}
+      }
       const result = original(data, unused, url == null ? url : rewrite(url));
       currentUrl = upstreamUrl(); report('NAVIGATED', currentUrl); return result;
     };
@@ -119,7 +163,7 @@ export function previewBridge(config) {
   }, true);
   document.addEventListener('submit', (event) => { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Forms, sign-in, and checkout are disabled in preview.'); }, true);
   document.addEventListener('click', (event) => {
-    if (textEditEnabled) {
+    if (!browseEnabled || textEditEnabled || (elementSelectEnabled && !event.shiftKey && !event.altKey)) {
       const anchor = event.target instanceof Element ? event.target.closest('a') : null;
       if (anchor) event.preventDefault();
       return;
@@ -139,7 +183,7 @@ export function previewBridge(config) {
     } catch { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'This link points outside the previewed website.'); }
   }, true);
   document.addEventListener('auxclick', (event) => {
-    if (textEditEnabled) {
+    if (!browseEnabled || textEditEnabled || elementSelectEnabled) {
       const anchor = event.target instanceof Element ? event.target.closest('a') : null;
       if (anchor) event.preventDefault();
     }
@@ -187,8 +231,23 @@ export function previewBridge(config) {
         location.href = rewrite(destination.href);
       }
     }
+    if (message.type === 'SET_BROWSE_MODE') {
+      browseEnabled = Boolean(message.enabled);
+    }
     if (message.type === 'SET_TEXT_EDIT_MODE') {
       setTextEditMode(Boolean(message.enabled));
+    }
+    if (message.type === 'SET_ELEMENT_SELECT_MODE') {
+      setElementSelectMode(Boolean(message.enabled));
+    }
+    if (message.type === 'SELECT_ELEMENT_RELATIVE') {
+      selectRelativeElement(message.direction === 'child' ? 'child' : 'parent');
+    }
+    if (message.type === 'FOCUS_ISSUE_ELEMENT') {
+      setFocusedIssueElement(
+        message.elementContext && typeof message.elementContext === 'object' ? message.elementContext : null,
+        Number.isFinite(message.scrollSeq) ? message.scrollSeq : 0
+      );
     }
     if (message.type === 'HIGHLIGHT_TEXT_EDITS') {
       const nextScrollSeq = Number.isFinite(message.scrollSeq) ? message.scrollSeq : 0;
@@ -218,6 +277,7 @@ export function previewBridge(config) {
     }
   });
 
+  let browseEnabled = false;
   let textEditEnabled = false;
   let activeEditingEl = null;
   let hoveredTextEl = null;
@@ -457,12 +517,810 @@ export function previewBridge(config) {
       finishEditing(activeEditingEl);
     }
   }, true);
+
+  // =========================================================================
+  // Element Select & Dynamic UI Element Context Engine
+  // =========================================================================
+  let elementSelectEnabled = false;
+  let hoveredSelectableEl = null;
+  let selectedDomEl = null;
+  let childHistoryStack = [];
+  let pendingSelectedPayload = null;
+  let shiftInteractiveHeld = false;
+  let freezeDynamicMenu = false;
+  let pinnedMenuTrigger = null;
+  let focusedIssueState = { elementContext: null, scrollSeq: 0 };
+  let overlayRaf = 0;
+
+  function isProoflyUiNode(node) {
+    return node instanceof Element && Boolean(node.closest('[data-proofly-ui="true"], #__proofly_diff_styles__'));
+  }
+
+  function getScrollOffsets() {
+    const root = document.documentElement;
+    const scrollEl = document.scrollingElement || root || document.body;
+    let scrollX = window.scrollX || scrollEl?.scrollLeft || 0;
+    let scrollY = window.scrollY || scrollEl?.scrollTop || 0;
+    if (scrollY === 0) {
+      const container = document.querySelector('main, #root, #app, [data-scroll-container]');
+      if (container && container.scrollTop > 0) {
+        scrollY = container.scrollTop;
+        scrollX = container.scrollLeft;
+      }
+    }
+    return {
+      scrollX,
+      scrollY,
+      docWidth: Math.max(root?.scrollWidth || 0, root?.clientWidth || 0, 1),
+      docHeight: Math.max(root?.scrollHeight || 0, root?.clientHeight || 0, document.body?.scrollHeight || 0, 1),
+    };
+  }
+
+  function cleanElementText(el, maxLen = 120) {
+    if (!(el instanceof Element)) return '';
+    if (el.localName === 'img') {
+      return (el.getAttribute('alt') || el.getAttribute('aria-label') || '').trim().slice(0, maxLen);
+    }
+    if (el.localName === 'input' || el.localName === 'textarea' || el.localName === 'select') {
+      return (el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('name') || '').trim().slice(0, maxLen);
+    }
+    const raw = (el instanceof HTMLElement ? el.innerText : el.textContent) || el.getAttribute('aria-label') || el.getAttribute('title') || '';
+    return raw.replace(/\s+/g, ' ').replace(/[\u25B2\u25BC\u25B4\u25BE\u2303\u2304^›»]+$/g, '').trim().slice(0, maxLen);
+  }
+
+  function getInteractiveMenuTrigger(el) {
+    if (!(el instanceof Element)) return null;
+    return el.closest('button[aria-expanded], [data-radix-collection-item][aria-expanded], [aria-haspopup], summary, [role="tab"]');
+  }
+
+  function isClosedInteractiveTrigger(el) {
+    const trig = getInteractiveMenuTrigger(el);
+    if (!trig) return false;
+    const ariaExpanded = trig.getAttribute('aria-expanded');
+    const dataState = (trig.getAttribute('data-state') || '').toLowerCase();
+    if (ariaExpanded === 'false' || dataState === 'closed') return true;
+    if (trig.hasAttribute('aria-haspopup') && ariaExpanded !== 'true' && dataState !== 'open') return true;
+    if (trig.localName === 'summary' && !trig.closest('details')?.hasAttribute('open')) return true;
+    if (trig.getAttribute('role') === 'tab' && trig.getAttribute('aria-selected') === 'false') return true;
+    return false;
+  }
+
+  function isGiantLayoutWrapper(el) {
+    if (!(el instanceof Element)) return true;
+    if (['html', 'body', 'head', 'script', 'style', 'noscript', 'main'].includes(el.localName)) return true;
+    const rect = el.getBoundingClientRect();
+    const vw = Math.max(window.innerWidth || 1, 1);
+    const vh = Math.max(window.innerHeight || 1, 1);
+    if (['div', 'section', 'article', 'header', 'footer', 'nav', 'ul', 'form'].includes(el.localName)) {
+      if (rect.width > vw * 0.85 && rect.height > vh * 0.48) return true;
+      if (rect.width > vw * 0.92 && el.childElementCount > 4) return true;
+    }
+    return false;
+  }
+
+  function findSelectableElement(rawTarget, allowContainers = false) {
+    if (!(rawTarget instanceof Element) || isProoflyUiNode(rawTarget)) return null;
+    if (['html', 'body', 'head', 'script', 'style', 'noscript'].includes(rawTarget.localName)) return null;
+
+    let el = rawTarget;
+    // If inside an SVG icon, prefer the wrapping button/link or the root <svg>
+    if (el instanceof SVGElement) {
+      const interactiveParent = el.closest('a, button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], label, summary');
+      el = interactiveParent || el.closest('svg') || el;
+    }
+
+    // Only merge an inline text wrapper (span, strong, b, em, i) into its interactive parent
+    // if that parent is a compact button/nav-link/menuitem (NOT a large multi-element Product Card!).
+    if (['span', 'strong', 'b', 'em', 'i', 'small', 'u', 'label'].includes(el.localName)) {
+      const interactive = el.closest('a, button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary');
+      if (interactive && interactive !== document.body) {
+        const iRect = interactive.getBoundingClientRect();
+        const hasBlockMedia = Boolean(interactive.querySelector('img, picture, video, h1, h2, h3, h4, article'));
+        if (!hasBlockMedia && iRect.width <= 340 && iRect.height <= 64) {
+          el = interactive;
+        }
+      }
+    }
+
+    // Walk up if element has zero/tiny box
+    while (el && el !== document.body && el !== document.documentElement) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= 4 && rect.height >= 4) break;
+      el = el.parentElement;
+    }
+
+    if (!el || el === document.body || el === document.documentElement) return null;
+    if (!allowContainers && isGiantLayoutWrapper(el)) return null;
+    return el;
+  }
+
+  function cssEscapeIdent(val) {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(val);
+    return String(val).replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+  }
+
+  function isStableId(id) {
+    if (!id || typeof id !== 'string' || id.length > 64) return false;
+    if (/^(:r|radix-|headlessui-|react-aria-|mui-|\d)/.test(id)) return false;
+    if (/[a-f0-9]{12,}/i.test(id)) return false;
+    return true;
+  }
+
+  function buildSmartSelector(el) {
+    if (!(el instanceof Element)) return '';
+    try {
+      if (isStableId(el.id)) {
+        const byId = '#' + cssEscapeIdent(el.id);
+        if (document.querySelectorAll(byId).length === 1) return byId;
+      }
+      const testId = el.getAttribute('data-testid') || el.getAttribute('data-test') || el.getAttribute('data-cy');
+      if (testId && testId.length <= 80) {
+        const attrName = el.hasAttribute('data-testid') ? 'data-testid' : el.hasAttribute('data-test') ? 'data-test' : 'data-cy';
+        const byTest = `${el.localName}[${attrName}="${ cssEscapeIdent(testId) }"]`;
+        if (document.querySelectorAll(byTest).length === 1) return byTest;
+      }
+      if (el.localName === 'a' && el.getAttribute('href')) {
+        const rawHref = el.getAttribute('href') || '';
+        let cleanHref = rawHref;
+        try {
+          const u = new NativeURL(rawHref, location.href);
+          const sp = sessionPath(u);
+          cleanHref = sp !== null ? sp + u.search + u.hash : u.pathname + u.search + u.hash;
+        } catch {}
+        if (cleanHref && cleanHref !== '#' && cleanHref.length <= 120) {
+          const byHref = `a[href$="${cleanHref.replace(/"/g, '\\"')}"]`;
+          if (document.querySelectorAll(byHref).length === 1) return byHref;
+        }
+      }
+    } catch {}
+    return textSelector(el);
+  }
+
+  function detectDynamicContext(el) {
+    let isDynamic = false;
+    let dynamicParentLabel = undefined;
+    let containerSelector = undefined;
+
+    for (let node = el.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      const role = (node.getAttribute('role') || '').toLowerCase();
+      const state = (node.getAttribute('data-state') || '').toLowerCase();
+      const ariaModal = node.getAttribute('aria-modal') === 'true';
+      const isDetails = node.localName === 'details' && node.hasAttribute('open');
+      const isRadixContent = Boolean(node.hasAttribute('data-radix-navigation-menu-viewport') || node.hasAttribute('data-radix-popper-content-wrapper') || (node.id && node.id.includes('-content-')));
+      let pos = 'static';
+      try { pos = window.getComputedStyle(node).position; } catch {}
+
+      const looksLikeFloatingOverlay =
+        ['menu', 'menubar', 'listbox', 'dialog', 'alertdialog', 'tooltip', 'tree'].includes(role) ||
+        state === 'open' ||
+        ariaModal ||
+        isDetails ||
+        isRadixContent ||
+        ((pos === 'absolute' || pos === 'fixed') && !['header', 'nav', 'footer'].includes(node.localName) && node.getBoundingClientRect().height < window.innerHeight * 0.92);
+
+      if (looksLikeFloatingOverlay) {
+        isDynamic = true;
+        // 1. Check if an element controls this node via aria-controls or aria-owns
+        if (node.id) {
+          try {
+            const controller = document.querySelector(`[aria-controls="${cssEscapeIdent(node.id)}"], [aria-owns="${cssEscapeIdent(node.id)}"]`);
+            if (controller) {
+              dynamicParentLabel = cleanElementText(controller, 48) || undefined;
+              containerSelector = buildSmartSelector(controller);
+              break;
+            }
+          } catch {}
+        }
+        // 2. Check globally inside header/nav for any currently expanded Radix/HeadlessUI trigger (e.g. "Accessories")
+        const globalExpanded = document.querySelector('header button[aria-expanded="true"], nav button[aria-expanded="true"], header [data-state="open"]:is(button, a), nav [data-state="open"]:is(button, a), [aria-haspopup][aria-expanded="true"]');
+        if (globalExpanded && !node.contains(globalExpanded)) {
+          dynamicParentLabel = cleanElementText(globalExpanded, 48) || undefined;
+          containerSelector = buildSmartSelector(globalExpanded);
+          break;
+        }
+        // 3. Check if there is an active/expanded trigger inside the same nav/header/parent container
+        const navScope = node.closest('li, [data-testid], nav, header') || node.parentElement;
+        if (navScope) {
+          const expandedTrigger = navScope.querySelector('[aria-expanded="true"], [data-state="open"], summary, button, a');
+          if (expandedTrigger && !node.contains(expandedTrigger)) {
+            dynamicParentLabel = cleanElementText(expandedTrigger, 48) || undefined;
+            containerSelector = buildSmartSelector(expandedTrigger);
+            break;
+          }
+          if (!containerSelector && navScope !== document.body) {
+            containerSelector = buildSmartSelector(navScope);
+          }
+        }
+        break;
+      }
+    }
+
+    return { isDynamic, dynamicParentLabel, containerSelector };
+  }
+
+  function buildElementBreadcrumb(el, dynamicParentLabel) {
+    const chain = [];
+    let current = el;
+    while (current && current !== document.body && current !== document.documentElement && chain.length < 5) {
+      const tag = current.localName;
+      const isTarget = current === el;
+      const isLandmark = ['header', 'nav', 'main', 'footer', 'aside', 'section', 'article', 'form', 'dialog', 'ul', 'ol', 'table'].includes(tag);
+      const isInteractive = ['a', 'button', 'input', 'select', 'textarea', 'summary', 'h1', 'h2', 'h3', 'h4'].includes(tag);
+      const id = isStableId(current.id) ? `#${current.id}` : '';
+      const role = current.getAttribute('role');
+
+      if (isTarget || isLandmark || isInteractive || id || role) {
+        let part = tag + id;
+        if (isTarget) {
+          const txt = cleanElementText(current, 36);
+          if (txt) part += ` ("${txt}")`;
+        } else if (['li', 'div', 'section', 'nav'].includes(tag)) {
+          const aria = current.getAttribute('aria-label');
+          if (aria && aria.length <= 32) part += ` ("${aria}")`;
+        }
+        chain.unshift(part);
+      }
+      current = current.parentElement;
+    }
+    if (dynamicParentLabel && !chain.some((item) => item.toLowerCase().includes(dynamicParentLabel.toLowerCase()))) {
+      const insertIdx = Math.max(0, chain.length - 1);
+      chain.splice(insertIdx, 0, `menu ("${dynamicParentLabel}")`);
+    }
+    return chain.join(' > ');
+  }
+
+  function sanitizeHtmlSnippet(el) {
+    try {
+      const clone = el.cloneNode(true);
+      if (clone instanceof Element) {
+        clone.removeAttribute('data-proofly-diff-idx');
+        clone.removeAttribute('data-proofly-diff-active');
+        clone.removeAttribute('data-proofly-blocked');
+        clone.removeAttribute('contenteditable');
+        for (const svg of clone.querySelectorAll('svg')) {
+          svg.innerHTML = '...';
+        }
+        const raw = clone.outerHTML.replace(/\s+/g, ' ').trim();
+        return raw.length > 380 ? raw.slice(0, 377) + '...' : raw;
+      }
+    } catch {}
+    return '';
+  }
+
+  function formatElementLabel(el, text) {
+    const tag = el.localName;
+    const short = text ? (text.length > 34 ? text.slice(0, 34) + '…' : text) : '';
+    if (tag === 'a') return short ? `Link "${short}"` : 'Link <a>';
+    if (tag === 'button' || el.getAttribute('role') === 'button') return short ? `Button "${short}"` : 'Button';
+    if (tag === 'img') return short ? `Image "${short}"` : 'Image <img>';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return short ? `Input "${short}"` : `Input <${tag}>`;
+    if (/^h[1-6]$/.test(tag)) return short ? `Heading (${tag}) "${short}"` : `Heading <${tag}>`;
+    return short ? `<${tag}> "${short}"` : `<${tag}>`;
+  }
+
+  function extractElementContext(el) {
+    if (!(el instanceof Element)) return null;
+    const rect = el.getBoundingClientRect();
+    const text = cleanElementText(el, 240);
+    const label = formatElementLabel(el, text);
+    const selector = buildSmartSelector(el);
+    const { isDynamic, dynamicParentLabel, containerSelector } = detectDynamicContext(el);
+    const breadcrumb = buildElementBreadcrumb(el, dynamicParentLabel);
+    const htmlSnippet = sanitizeHtmlSnippet(el);
+
+    let rawHref = el.getAttribute('href') || undefined;
+    if (rawHref) {
+      try {
+        const u = new NativeURL(rawHref, location.href);
+        const sp = sessionPath(u);
+        rawHref = sp !== null ? sp + u.search + u.hash : rawHref;
+      } catch {}
+    }
+
+    const attributes = {};
+    if (isStableId(el.id)) attributes.id = el.id;
+    if (typeof el.className === 'string' && el.className.trim()) {
+      attributes.className = el.className.trim().slice(0, 160);
+    }
+    if (rawHref) attributes.href = rawHref.slice(0, 200);
+    if (el.getAttribute('src')) attributes.src = (el.getAttribute('src') || '').slice(0, 200);
+    if (el.getAttribute('alt')) attributes.alt = (el.getAttribute('alt') || '').slice(0, 120);
+    if (el.getAttribute('role')) attributes.role = (el.getAttribute('role') || '').slice(0, 60);
+    if (el.getAttribute('aria-label')) attributes.ariaLabel = (el.getAttribute('aria-label') || '').slice(0, 120);
+    const dataTestId = el.getAttribute('data-testid') || el.getAttribute('data-test') || el.getAttribute('data-cy');
+    if (dataTestId) attributes.dataTestId = dataTestId.slice(0, 80);
+
+    const computedStyles = {
+      dimensions: `${Math.round(rect.width)}×${Math.round(rect.height)}px`,
+    };
+    try {
+      const cs = window.getComputedStyle(el);
+      if (cs.fontSize) computedStyles.fontSize = cs.fontSize;
+      if (cs.fontWeight) computedStyles.fontWeight = cs.fontWeight;
+      if (cs.color) computedStyles.color = cs.color;
+      if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)') computedStyles.backgroundColor = cs.backgroundColor;
+      if (cs.padding && cs.padding !== '0px') computedStyles.padding = cs.padding;
+      if (cs.borderRadius && cs.borderRadius !== '0px') computedStyles.borderRadius = cs.borderRadius;
+    } catch {}
+
+    const { scrollX, scrollY, docWidth, docHeight } = getScrollOffsets();
+    const docX = scrollX + rect.left;
+    const docY = scrollY + rect.top;
+    const areaX = Math.max(0, Math.min(99, (docX / docWidth) * 100));
+    const areaY = Math.max(0, Math.min(99.5, (docY / docHeight) * 100));
+    const areaW = Math.max(1, Math.min(100 - areaX, (rect.width / docWidth) * 100));
+    const areaH = Math.max(0.4, Math.min(100 - areaY, (rect.height / docHeight) * 100));
+
+    return {
+      elementContext: {
+        selector,
+        ...(containerSelector ? { containerSelector } : {}),
+        tagName: el.localName,
+        label,
+        ...(text ? { text } : {}),
+        breadcrumb,
+        ...(htmlSnippet ? { htmlSnippet } : {}),
+        ...(Object.keys(attributes).length ? { attributes } : {}),
+        computedStyles,
+        ...(isDynamic ? { isDynamic: true } : {}),
+        ...(dynamicParentLabel ? { dynamicParentLabel } : {}),
+      },
+      anchor: {
+        x: Math.max(2, Math.min(96, areaX + areaW)),
+        y: Math.max(0.5, Math.min(99, areaY)),
+        documentHeight: docHeight,
+      },
+      area: {
+        x: areaX,
+        y: areaY,
+        w: areaW,
+        h: areaH,
+        kind: 'rectangle',
+        color: '#087BFF',
+      },
+    };
+  }
+
+  function ensureInspectorOverlay() {
+    let box = document.getElementById('__proofly_element_inspector__');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = '__proofly_element_inspector__';
+      box.setAttribute('data-proofly-ui', 'true');
+      box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;display:none;box-sizing:border-box;border-radius:6px;';
+      const badge = document.createElement('div');
+      badge.id = '__proofly_element_inspector_badge__';
+      badge.setAttribute('data-proofly-ui', 'true');
+      badge.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;display:none;align-items:center;gap:5px;padding:3px 7px;border-radius:5px;font:600 11px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;background:#087BFF;box-shadow:0 3px 10px rgba(8,123,255,0.28),0 1px 2px rgba(0,0,0,0.16);white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis;';
+      (document.body || document.documentElement).appendChild(box);
+      (document.body || document.documentElement).appendChild(badge);
+    }
+    return {
+      box,
+      badge: document.getElementById('__proofly_element_inspector_badge__'),
+    };
+  }
+
+  function ensureFocusedIssueOverlay() {
+    let box = document.getElementById('__proofly_focused_element__');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = '__proofly_focused_element__';
+      box.setAttribute('data-proofly-ui', 'true');
+      box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483644;display:none;box-sizing:border-box;border-radius:6px;';
+      const badge = document.createElement('div');
+      badge.id = '__proofly_focused_element_badge__';
+      badge.setAttribute('data-proofly-ui', 'true');
+      badge.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483645;display:none;align-items:center;gap:5px;padding:3px 7px;border-radius:5px;font:600 11px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;background:#087BFF;box-shadow:0 3px 10px rgba(0,0,0,0.2);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;';
+      (document.body || document.documentElement).appendChild(box);
+      (document.body || document.documentElement).appendChild(badge);
+    }
+    return {
+      box,
+      badge: document.getElementById('__proofly_focused_element_badge__'),
+    };
+  }
+
+  function renderInspectorOverlay() {
+    const { box, badge } = ensureInspectorOverlay();
+    const focusedEl = focusedIssueState.elementContext ? findElementFromContext(focusedIssueState.elementContext).el : null;
+    if (!elementSelectEnabled || !hoveredSelectableEl || !hoveredSelectableEl.isConnected || hoveredSelectableEl === focusedEl) {
+      box.style.display = 'none';
+      if (badge) badge.style.display = 'none';
+      return;
+    }
+    const rect = hoveredSelectableEl.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) {
+      box.style.display = 'none';
+      if (badge) badge.style.display = 'none';
+      return;
+    }
+
+    const isClosedTrigger = isClosedInteractiveTrigger(hoveredSelectableEl);
+    const isTrigger = isClosedTrigger || shiftInteractiveHeld;
+    box.style.display = 'block';
+    box.style.left = `${Math.round(rect.left - 2)}px`;
+    box.style.top = `${Math.round(rect.top - 2)}px`;
+    box.style.width = `${Math.round(rect.width + 4)}px`;
+    box.style.height = `${Math.round(rect.height + 4)}px`;
+    box.style.border = isTrigger ? '2px dashed #f59e0b' : '2px solid #087BFF';
+    box.style.backgroundColor = isTrigger ? 'rgba(245, 158, 11, 0.08)' : 'rgba(8, 123, 255, 0.08)';
+
+    if (badge) {
+      const txt = cleanElementText(hoveredSelectableEl, 24);
+      const { dynamicParentLabel } = detectDynamicContext(hoveredSelectableEl);
+      const tag = hoveredSelectableEl.localName;
+      const parentInfo = dynamicParentLabel ? ` · in ${dynamicParentLabel}` : '';
+      const actionHint = isClosedTrigger ? ' · Click to open menu' : '';
+      badge.textContent = `<${tag}>${txt ? ` "${txt}"` : ''}${parentInfo}${actionHint}`;
+      badge.style.background = isTrigger ? '#d97706' : '#087BFF';
+      badge.style.display = 'inline-flex';
+
+      const inTopNav = Boolean(hoveredSelectableEl.closest('header, nav')) && rect.top < 72;
+      let badgeTop = rect.top >= 28 ? rect.top - 25 : rect.bottom + 6;
+      let badgeLeft = Math.max(8, Math.min(window.innerWidth - 260, rect.left));
+      // Never place the badge directly below a top-nav item where dropdown menus open!
+      if (inTopNav && rect.top < 28) {
+        badgeTop = Math.max(4, rect.top);
+        badgeLeft = Math.min(window.innerWidth - 240, rect.right + 8);
+      }
+      badge.style.top = `${Math.round(badgeTop)}px`;
+      badge.style.left = `${Math.round(badgeLeft)}px`;
+    }
+  }
+
+  function findElementFromContext(ctx) {
+    if (!ctx || typeof ctx !== 'object') return { el: null, isFallbackContainer: false };
+    let candidate = null;
+    if (typeof ctx.selector === 'string' && ctx.selector) {
+      try { candidate = document.querySelector(ctx.selector); } catch {}
+    }
+    const isElementVisible = (node) => {
+      if (!(node instanceof Element) || !node.isConnected) return false;
+      const r = node.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      try {
+        const cs = window.getComputedStyle(node);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') === 0) return false;
+      } catch {}
+      return true;
+    };
+
+    if (isElementVisible(candidate)) {
+      return { el: candidate, isFallbackContainer: false };
+    }
+
+    // Fallback search by tagName + href or exact textContent (handles dynamic React re-renders)
+    if (typeof ctx.tagName === 'string' && ctx.tagName) {
+      try {
+        const nodes = document.querySelectorAll(ctx.tagName);
+        for (const node of nodes) {
+          if (!isElementVisible(node)) continue;
+          if (ctx.attributes?.href) {
+            const nodeHref = node.getAttribute('href') || '';
+            if (nodeHref && (nodeHref === ctx.attributes.href || nodeHref.endsWith(ctx.attributes.href))) {
+              if (!ctx.text || cleanElementText(node, 120).toLowerCase() === ctx.text.slice(0, 120).toLowerCase()) {
+                return { el: node, isFallbackContainer: false };
+              }
+            }
+          }
+          if (ctx.text && cleanElementText(node, 120).toLowerCase() === ctx.text.slice(0, 120).toLowerCase()) {
+            return { el: node, isFallbackContainer: false };
+          }
+        }
+      } catch {}
+    }
+
+    // Target is hidden or unmounted (e.g. inside a closed dropdown like "Accessories" -> "Gift cards")!
+    // Locate the nearest visible parent container or trigger button so the developer knows where to open it.
+    if (typeof ctx.containerSelector === 'string' && ctx.containerSelector) {
+      try {
+        const container = document.querySelector(ctx.containerSelector);
+        if (isElementVisible(container)) {
+          return { el: container, isFallbackContainer: true };
+        }
+      } catch {}
+    }
+    if (typeof ctx.dynamicParentLabel === 'string' && ctx.dynamicParentLabel) {
+      const targetLabel = ctx.dynamicParentLabel.toLowerCase();
+      const triggers = document.querySelectorAll('header a, header button, nav a, nav button, [aria-haspopup], [aria-expanded], summary');
+      for (const trig of triggers) {
+        if (isElementVisible(trig) && cleanElementText(trig, 60).toLowerCase() === targetLabel) {
+          return { el: trig, isFallbackContainer: true };
+        }
+      }
+    }
+    if (candidate && candidate.parentElement) {
+      for (let anc = candidate.parentElement; anc && anc !== document.body; anc = anc.parentElement) {
+        if (isElementVisible(anc)) {
+          return { el: anc, isFallbackContainer: true };
+        }
+      }
+    }
+
+    return { el: null, isFallbackContainer: false };
+  }
+
+  function renderFocusedIssueOverlay(shouldScroll = false) {
+    const { box, badge } = ensureFocusedIssueOverlay();
+    const ctx = focusedIssueState.elementContext;
+    if (!ctx) {
+      box.style.display = 'none';
+      if (badge) badge.style.display = 'none';
+      return;
+    }
+
+    const { el, isFallbackContainer } = findElementFromContext(ctx);
+    if (!el) {
+      box.style.display = 'none';
+      if (badge) badge.style.display = 'none';
+      return;
+    }
+
+    if (shouldScroll) {
+      const rect = el.getBoundingClientRect();
+      const { scrollY } = getScrollOffsets();
+      if (rect.top < 48 || rect.bottom > window.innerHeight - 64) {
+        const targetY = Math.max(0, scrollY + rect.top - window.innerHeight / 2 + rect.height / 2);
+        window.scrollTo({ top: targetY, behavior: 'smooth' });
+        if (document.documentElement) document.documentElement.scrollTop = targetY;
+        scheduleGeometry();
+      }
+    }
+
+    const rect = el.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.left = `${Math.round(rect.left - 3)}px`;
+    box.style.top = `${Math.round(rect.top - 3)}px`;
+    box.style.width = `${Math.round(rect.width + 6)}px`;
+    box.style.height = `${Math.round(rect.height + 6)}px`;
+    box.style.border = isFallbackContainer ? '2px dashed #d97706' : '2px solid #087BFF';
+    box.style.backgroundColor = isFallbackContainer ? 'rgba(245, 158, 11, 0.10)' : 'rgba(8, 123, 255, 0.08)';
+
+    if (badge) {
+      badge.style.display = 'inline-flex';
+      badge.style.background = isFallbackContainer ? '#d97706' : '#087BFF';
+      badge.textContent = isFallbackContainer
+        ? `🎯 Inside "${ctx.dynamicParentLabel || 'menu'}": ${ctx.label || `<${ctx.tagName}>`}`
+        : `🎯 ${ctx.label || `<${ctx.tagName}>`}`;
+      const badgeTop = rect.top >= 28 ? rect.top - 25 : Math.min(window.innerHeight - 26, rect.bottom + 6);
+      const badgeLeft = Math.max(8, Math.min(window.innerWidth - 300, rect.left));
+      badge.style.top = `${Math.round(badgeTop)}px`;
+      badge.style.left = `${Math.round(badgeLeft)}px`;
+    }
+  }
+
+  function scheduleElementOverlays() {
+    if (overlayRaf) return;
+    overlayRaf = requestAnimationFrame(() => {
+      overlayRaf = 0;
+      if (elementSelectEnabled) renderInspectorOverlay();
+      if (focusedIssueState.elementContext) renderFocusedIssueOverlay(false);
+    });
+  }
+
+  window.addEventListener('scroll', scheduleElementOverlays, { passive: true, capture: true });
+  window.addEventListener('resize', scheduleElementOverlays);
+
+  function setElementSelectMode(enabled) {
+    elementSelectEnabled = enabled;
+    if (!enabled) {
+      hoveredSelectableEl = null;
+      pendingSelectedPayload = null;
+      freezeDynamicMenu = false;
+      pinnedMenuTrigger = null;
+      if (document.documentElement) document.documentElement.style.removeProperty('cursor');
+    } else {
+      if (document.documentElement) document.documentElement.style.cursor = 'crosshair';
+    }
+    renderInspectorOverlay();
+  }
+
+  function setFocusedIssueElement(elementContext, scrollSeq) {
+    const shouldScroll = Boolean(elementContext) && scrollSeq !== focusedIssueState.scrollSeq;
+    focusedIssueState = { elementContext, scrollSeq };
+    if (!elementContext || !elementContext.isDynamic) {
+      freezeDynamicMenu = false;
+    }
+    renderFocusedIssueOverlay(shouldScroll);
+  }
+
+  function selectRelativeElement(direction) {
+    const baseEl = (selectedDomEl && selectedDomEl.isConnected)
+      ? selectedDomEl
+      : (focusedIssueState.elementContext ? findElementFromContext(focusedIssueState.elementContext).el : null);
+    if (!baseEl) return;
+
+    let nextEl = null;
+    if (direction === 'parent') {
+      let p = baseEl.parentElement;
+      while (p && p !== document.body && p !== document.documentElement) {
+        const r = p.getBoundingClientRect();
+        if (r.width >= 8 && r.height >= 8) {
+          nextEl = p;
+          break;
+        }
+        p = p.parentElement;
+      }
+      if (nextEl) {
+        childHistoryStack.push(baseEl);
+      }
+    } else if (direction === 'child') {
+      while (childHistoryStack.length > 0) {
+        const popped = childHistoryStack.pop();
+        if (popped && popped.isConnected && baseEl.contains(popped) && popped !== baseEl) {
+          nextEl = popped;
+          break;
+        }
+      }
+      if (!nextEl) {
+        for (const child of baseEl.children) {
+          if (isProoflyUiNode(child)) continue;
+          const r = child.getBoundingClientRect();
+          if (r.width >= 4 && r.height >= 4) {
+            nextEl = child;
+            break;
+          }
+        }
+      }
+    }
+
+    if (nextEl) {
+      const payload = extractElementContext(nextEl);
+      if (payload) {
+        selectedDomEl = nextEl;
+        hoveredSelectableEl = nextEl;
+        focusedIssueState = { elementContext: payload.elementContext, scrollSeq: focusedIssueState.scrollSeq };
+        renderInspectorOverlay();
+        renderFocusedIssueOverlay(false);
+        report('ELEMENT_SELECTED', payload.elementContext.label, payload);
+      }
+    }
+  }
+
+  // Keep dynamic dropdowns/menus (e.g. Radix NavigationMenu "Accessories" -> "Gift cards") open
+  // ONLY when the cursor leaves the iframe window (e.relatedTarget === null) to type in Proofly's CommentComposer!
+  for (const leaveEvt of ['pointerleave', 'mouseleave', 'pointerout', 'mouseout', 'focusout', 'blur']) {
+    document.addEventListener(leaveEvt, (e) => {
+      if (!freezeDynamicMenu) return;
+      if (e.relatedTarget !== null) return;
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }, true);
+  }
+
+  document.addEventListener('mousemove', (e) => {
+    if (!elementSelectEnabled) return;
+    shiftInteractiveHeld = Boolean(e.shiftKey || e.altKey);
+    const target = findSelectableElement(e.target);
+    if (target !== hoveredSelectableEl) {
+      hoveredSelectableEl = target;
+      renderInspectorOverlay();
+    } else {
+      scheduleElementOverlays();
+    }
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (!elementSelectEnabled) return;
+    if (e.key === 'Shift' || e.key === 'Alt') {
+      shiftInteractiveHeld = true;
+      renderInspectorOverlay();
+    }
+  }, true);
+
+  document.addEventListener('keyup', (e) => {
+    if (!elementSelectEnabled) return;
+    if (e.key === 'Shift' || e.key === 'Alt') {
+      shiftInteractiveHeld = false;
+      renderInspectorOverlay();
+    }
+  }, true);
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!elementSelectEnabled || e.button !== 0) return;
+    const target = findSelectableElement(e.target, true);
+    const menuTrigger = target ? getInteractiveMenuTrigger(target) : null;
+
+    if (e.shiftKey || e.altKey) {
+      pendingSelectedPayload = null;
+      freezeDynamicMenu = false;
+      return;
+    }
+
+    // If a menu trigger is still closed when clicked (click-only dropdown/accordion),
+    // let the 1st click open it; once open (or for hover menus already open), clicking selects it!
+    if (menuTrigger && isClosedInteractiveTrigger(menuTrigger) && pinnedMenuTrigger !== menuTrigger) {
+      pinnedMenuTrigger = menuTrigger;
+      pendingSelectedPayload = null;
+      const hasInnerRoleLink = e.target instanceof Element && Boolean(e.target.closest('[role="link"]'));
+      if (hasInnerRoleLink) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        try {
+          menuTrigger.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse' }));
+          menuTrigger.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+          menuTrigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        } catch {}
+      }
+      renderInspectorOverlay();
+      return;
+    }
+
+    if (target) {
+      pinnedMenuTrigger = null;
+      // Capture full element context & bounding box immediately on pointerdown BEFORE any dropdown/popover closes!
+      selectedDomEl = target;
+      childHistoryStack = [];
+      pendingSelectedPayload = extractElementContext(target);
+      freezeDynamicMenu = Boolean(pendingSelectedPayload?.elementContext?.isDynamic);
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  document.addEventListener('mousedown', (e) => {
+    if (!elementSelectEnabled || e.button !== 0 || e.shiftKey || e.altKey) return;
+    if (pendingSelectedPayload) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    if (!elementSelectEnabled) return;
+    const target = findSelectableElement(e.target, true);
+    if (e.shiftKey || e.altKey || !pendingSelectedPayload) {
+      // Interactive passthrough or menu open: prevent page navigation while letting dropdowns open!
+      const anchor = e.target instanceof Element ? e.target.closest('a, [role="link"]') : null;
+      if (anchor) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+      setTimeout(() => {
+        scheduleGeometry();
+        scheduleElementOverlays();
+      }, 60);
+      return;
+    }
+    const payload = pendingSelectedPayload;
+    pendingSelectedPayload = null;
+    if (payload) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (target) {
+        selectedDomEl = target;
+        childHistoryStack = [];
+      }
+      freezeDynamicMenu = Boolean(payload.elementContext?.isDynamic);
+      focusedIssueState = { elementContext: payload.elementContext, scrollSeq: focusedIssueState.scrollSeq };
+      renderFocusedIssueOverlay(false);
+      report('ELEMENT_SELECTED', payload.elementContext.label, payload);
+    }
+  }, true);
+
   let textSyncTimer;
-  const textObserver = new MutationObserver(() => {
+  const textObserver = new MutationObserver((mutations) => {
+    const hasExternalMutation = mutations.some((m) => !isProoflyUiNode(m.target));
+    if (!hasExternalMutation) return;
     clearTimeout(textSyncTimer);
-    textSyncTimer = setTimeout(applySharedTextEdits, 100);
+    textSyncTimer = setTimeout(() => {
+      applySharedTextEdits();
+      scheduleElementOverlays();
+    }, 60);
   });
-  textObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  textObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['data-state', 'aria-expanded', 'open', 'hidden'],
+  });
   let reportedLoaded = false;
   const markLoaded = () => {
     if (reportedLoaded) {

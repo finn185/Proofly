@@ -87,8 +87,10 @@ export async function preparePreviewSession(
   return { id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote };
 }
 
-const sessionPool = new Map<string, PreviewSession[]>();
+const SESSION_BRIDGE_REV = "v6";
+const activeSessionCache = new Map<string, PreviewSession>();
 const inFlightPrewarm = new Map<string, Promise<PreviewSession | null>>();
+const cacheKey = (projectId: string, websiteUrl: string) => `${projectId}:${websiteUrl}:${SESSION_BRIDGE_REV}`;
 
 function applyResumePath(session: PreviewSession, resumePath: string | null): PreviewSession {
   if (!resumePath) return session;
@@ -109,27 +111,36 @@ function applyResumePath(session: PreviewSession, resumePath: string | null): Pr
 export function releasePreviewSession(projectId: string, websiteUrl: string, session: PreviewSession | null) {
   if (!projectId || !websiteUrl || !session) return;
   if (session.expiresAt <= Date.now() + 60_000) return;
-  const key = `${projectId}:${websiteUrl}`;
-  const list = sessionPool.get(key) ?? [];
-  if (!list.some((s) => s.id === session.id) && list.length < 4) {
-    list.push(session);
-    sessionPool.set(key, list);
+  const key = cacheKey(projectId, websiteUrl);
+  const existing = activeSessionCache.get(key);
+  if (!existing || existing.expiresAt < session.expiresAt) {
+    activeSessionCache.set(key, session);
+  }
+}
+
+export function invalidatePreviewSession(projectId: string, websiteUrl: string, sessionId?: string) {
+  if (!projectId || !websiteUrl) return;
+  const key = cacheKey(projectId, websiteUrl);
+  const existing = activeSessionCache.get(key);
+  if (!sessionId || existing?.id === sessionId) {
+    activeSessionCache.delete(key);
   }
 }
 
 export function prewarmPreviewSession(projectId: string, websiteUrl: string): Promise<PreviewSession | null> {
   if (typeof window === "undefined" || !projectId || !websiteUrl) return Promise.resolve(null);
-  const key = `${projectId}:${websiteUrl}`;
-  const list = (sessionPool.get(key) ?? []).filter((s) => s.expiresAt > Date.now() + 60_000);
-  sessionPool.set(key, list);
-  if (list.length >= 2) {
-    return Promise.resolve(list[0]);
+  const key = cacheKey(projectId, websiteUrl);
+  const cached = activeSessionCache.get(key);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return Promise.resolve(cached);
   }
+  activeSessionCache.delete(key);
+
   const activePromise = inFlightPrewarm.get(key);
   if (activePromise) return activePromise;
 
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 20_000);
+  const timeout = window.setTimeout(() => controller.abort(), 25_000);
   const promise = (async (): Promise<PreviewSession | null> => {
     try {
       const ancestorOrigins = previewAncestors();
@@ -149,10 +160,7 @@ export function prewarmPreviewSession(projectId: string, websiteUrl: string): Pr
       if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) return null;
       if (created.status === "PREVIEW_AVAILABLE" && created.previewUrl && created.nonce) {
         const ready = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, null);
-        const current = sessionPool.get(key) ?? [];
-        if (!current.some((s) => s.id === ready.id)) {
-          sessionPool.set(key, [...current, ready]);
-        }
+        activeSessionCache.set(key, ready);
         return ready;
       }
       while (!controller.signal.aborted) {
@@ -161,10 +169,7 @@ export function prewarmPreviewSession(projectId: string, websiteUrl: string): Pr
         );
         if (data.status === "PREVIEW_AVAILABLE") {
           const ready = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, null);
-          const current = sessionPool.get(key) ?? [];
-          if (!current.some((s) => s.id === ready.id)) {
-            sessionPool.set(key, [...current, ready]);
-          }
+          activeSessionCache.set(key, ready);
           return ready;
         }
         if (data.status !== "PROBING") return null;
@@ -189,19 +194,13 @@ export function consumePrewarmedPreviewSession(
   resumePath: string | null = null
 ): PreviewSession | null {
   if (!projectId || !websiteUrl) return null;
-  const key = `${projectId}:${websiteUrl}`;
-  const list = (sessionPool.get(key) ?? []).filter((s) => s.expiresAt > Date.now() + 30_000);
-  if (list.length === 0) {
-    sessionPool.delete(key);
+  const key = cacheKey(projectId, websiteUrl);
+  const cached = activeSessionCache.get(key);
+  if (!cached || cached.expiresAt <= Date.now() + 30_000) {
+    activeSessionCache.delete(key);
     return null;
   }
-  const picked = list.shift()!;
-  sessionPool.set(key, list);
-  // Replenish pool in the background so Compare panes always have a ready session
-  if (list.length < 2) {
-    void prewarmPreviewSession(projectId, websiteUrl);
-  }
-  return applyResumePath(picked, resumePath);
+  return applyResumePath(cached, resumePath);
 }
 
 export async function consumeOrAwaitPrewarmedSession(
@@ -211,9 +210,7 @@ export async function consumeOrAwaitPrewarmedSession(
 ): Promise<PreviewSession | null> {
   const immediate = consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath);
   if (immediate) return immediate;
-  const key = `${projectId}:${websiteUrl}`;
-  const active = inFlightPrewarm.get(key);
-  if (!active) return null;
-  await active;
-  return consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath);
+  const ready = await prewarmPreviewSession(projectId, websiteUrl);
+  if (!ready) return null;
+  return applyResumePath(ready, resumePath);
 }
