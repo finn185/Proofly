@@ -95,9 +95,10 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     recovery.current = { startedAt: 0, attempts: 0 };
   }, [projectId, websiteUrl]);
   const isBrowsing = mode === "browse";
-  const isBrowsingRef = useRef(isBrowsing);
-  isBrowsingRef.current = isBrowsing;
-  const interactiveFrame = isBrowsing || activeTool === "select" || activeTool === "edit-text" || activeTool === "select-element";
+  const canBrowseLinks = isBrowsing || activeTool === null || activeTool === "select";
+  const canBrowseLinksRef = useRef(canBrowseLinks);
+  canBrowseLinksRef.current = canBrowseLinks;
+  const interactiveFrame = isBrowsing || activeTool === null || activeTool === "select" || activeTool === "edit-text" || activeTool === "select-element";
   useEffect(() => {
     if (!interactiveFrame && frame.current && document.activeElement === frame.current) {
       frame.current.blur();
@@ -110,12 +111,15 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   };
   useEffect(() => {
     if (
-      phase === "live" &&
-      currentPath.current !== null &&
-      !isEquivalentReviewPath(pagePath, currentPath.current)
+      session &&
+      !isEquivalentReviewPath(pagePath, currentPath.current ?? "/")
     ) {
+      currentPath.current = pagePath;
       setPhase("loading");
       send("NAVIGATE", { path: pagePath });
+      if (frame.current) {
+        frame.current.src = applyResumePath(session, pagePath).previewUrl;
+      }
     }
   }, [pagePath]);
   useEffect(() => {
@@ -127,11 +131,11 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   }, [phase]);
   useEffect(() => {
     if (phase === "live") {
-      send("SET_BROWSE_MODE", { enabled: isBrowsing });
+      send("SET_BROWSE_MODE", { enabled: canBrowseLinks });
       send("SET_TEXT_EDIT_MODE", { enabled: activeTool === "edit-text" });
       send("SET_ELEMENT_SELECT_MODE", { enabled: activeTool === "select-element" });
     }
-  }, [isBrowsing, activeTool, phase]);
+  }, [canBrowseLinks, activeTool, phase]);
   useEffect(() => {
     function onSelectRelative(e: Event) {
       if (phase !== "live") return;
@@ -419,7 +423,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     };
     function receive(event: MessageEvent) {
       const message = event.data;
-      if (stopped || event.source !== frame.current?.contentWindow || event.origin !== origin || !message || typeof message !== "object"
+      if (stopped || event.source !== frame.current?.contentWindow || (event.origin !== origin && event.origin !== previewOrigin && event.origin !== "null") || !message || typeof message !== "object"
           || message.protocol !== "proofly-preview-v1" || message.sessionId !== session!.id || message.nonce !== session!.nonce
           || !Number.isSafeInteger(message.seq) || message.seq < 1 || typeof message.detail !== "string" || message.detail.length > 300) return;
       // A full page navigation restarts the bridge's per-document counter.
@@ -430,7 +434,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         setPhase("live");
         pingFrame();
         send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
-        send("SET_BROWSE_MODE", { enabled: isBrowsingRef.current });
+        send("SET_BROWSE_MODE", { enabled: canBrowseLinksRef.current });
         send("SET_TEXT_EDIT_MODE", { enabled: activeToolRef.current === "edit-text" });
         send("SET_ELEMENT_SELECT_MODE", { enabled: activeToolRef.current === "select-element" });
         if (focusedElementRef.current) {
@@ -473,12 +477,13 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
           setGeometry(previous => Object.keys(previous).every(key => previous[key as keyof typeof previous] === g[key]) ? previous : g);
         }
       }
-      if (["LOADED", "NAVIGATED"].includes(message.type)) {
+      if (["NAVIGATING", "LOADED", "NAVIGATED"].includes(message.type)) {
         try {
           const rawPath = message.pagePath;
-          if (typeof rawPath !== "string" || !rawPath.startsWith("/") || rawPath.length > 8192) return;
-          const path = normalizeReviewPath(rawPath);
-          if (currentPath.current !== path) { currentPath.current = path; navigate.current(path); }
+          if (typeof rawPath === "string" && rawPath.startsWith("/") && rawPath.length <= 8192) {
+            const path = normalizeReviewPath(rawPath);
+            if (currentPath.current !== path) { currentPath.current = path; navigate.current(path); }
+          }
         } catch { /* Ignore malformed navigation metadata. */ }
       }
       if (message.type === "CANVAS_POINTER_DOWN") frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
@@ -558,7 +563,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         pending = false;
         setPhase("live");
         send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
-        send("SET_BROWSE_MODE", { enabled: isBrowsingRef.current });
+        send("SET_BROWSE_MODE", { enabled: canBrowseLinksRef.current });
         send("SET_TEXT_EDIT_MODE", { enabled: activeToolRef.current === "edit-text" });
         send("SET_ELEMENT_SELECT_MODE", { enabled: activeToolRef.current === "select-element" });
         if (focusedElementRef.current) {
@@ -674,23 +679,11 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
             style={{ height, pointerEvents: interactiveFrame ? "auto" : "none" }}
             sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
-              const loadStartedAt = Date.now();
               checkSession.current();
               frame.current?.contentWindow?.postMessage(
                 { protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type: "PING" },
                 session.remote ? "*" : new URL(session.previewUrl).origin
               );
-              if (unbridgedReloadTimer.current !== null) {
-                window.clearTimeout(unbridgedReloadTimer.current);
-              }
-              unbridgedReloadTimer.current = window.setTimeout(() => {
-                unbridgedReloadTimer.current = null;
-                if (lastFrameMessageAt.current < loadStartedAt && frame.current) {
-                  const restored = applyResumePath(session, currentPath.current);
-                  frame.current.src = restored.previewUrl;
-                  setPhase("live");
-                }
-              }, 1_500);
             }}
             onError={() => { setPhase("error"); setError("Could not connect to preview page."); }} />
           {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: interactiveFrame ? "none" : "auto" }}>

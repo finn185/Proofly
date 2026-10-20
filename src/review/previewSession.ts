@@ -129,7 +129,7 @@ export function isEquivalentReviewPath(
   return canonicalHomepagePath(normA) === canonicalHomepagePath(normB);
 }
 
-const SESSION_BRIDGE_REV = "v9";
+const SESSION_BRIDGE_REV = "v10";
 const activeSessionCache = new Map<string, PreviewSession>();
 const inFlightPrewarm = new Map<string, Promise<PreviewSession | null>>();
 const cacheKey = (projectId: string, websiteUrl: string) => `${projectId}:${websiteUrl}:${SESSION_BRIDGE_REV}`;

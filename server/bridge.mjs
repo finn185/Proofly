@@ -60,10 +60,58 @@ export function previewBridge(config) {
   let sequence = 0;
   let currentUrl = config.documentUrl;
   let navigating = false;
+  let browseEnabled = true;
+  let textEditEnabled = false;
+  let elementSelectEnabled = false;
+  let shiftInteractiveHeld = false;
+  const canNavigateNow = (event) => {
+    const shiftOrAlt = Boolean(event?.shiftKey || event?.altKey || shiftInteractiveHeld);
+    if (textEditEnabled) return false;
+    if (elementSelectEnabled) return shiftOrAlt;
+    return browseEnabled || shiftOrAlt;
+  };
+  const showNavProgress = () => {
+    try {
+      let bar = document.getElementById('__proofly_nav_bar__');
+      if (!bar && (document.body || document.documentElement)) {
+        bar = document.createElement('div');
+        bar.id = '__proofly_nav_bar__';
+        bar.setAttribute('data-proofly-ui', 'true');
+        bar.style.cssText = 'position:fixed;top:0;left:0;height:3px;width:72%;background:linear-gradient(90deg,#087BFF,#38bdf8);z-index:2147483647;pointer-events:none;transition:width 1.8s cubic-bezier(0.1,0.8,0.2,1),opacity 0.2s ease;box-shadow:0 0 8px rgba(8,123,255,0.6);';
+        (document.body || document.documentElement).appendChild(bar);
+      }
+      if (bar) {
+        bar.style.opacity = '1';
+        bar.style.width = '30%';
+        requestAnimationFrame(() => { if (bar) bar.style.width = '82%'; });
+      }
+    } catch {}
+  };
+  const hideNavProgress = () => {
+    try {
+      const bar = document.getElementById('__proofly_nav_bar__');
+      if (bar) {
+        bar.style.width = '100%';
+        bar.style.opacity = '0';
+      }
+    } catch {}
+  };
   const report = (type, detail = '', payload = {}) => {
-    if (type === 'NAVIGATING') navigating = true;
+    if (type === 'NAVIGATING') {
+      navigating = true;
+      showNavProgress();
+      if (detail) {
+        try {
+          const url = new NativeURL(detail, config.upstreamOrigin);
+          const sp = sessionPath(url);
+          const cleanPath = stripSessionPrefix(sp !== null ? sp : url.pathname);
+          payload.pagePath = cleanPath + url.search + (/^#(?:\/|!)/.test(url.hash) ? url.hash : '');
+        } catch {}
+      }
+    }
     if (type === 'NAVIGATED' || type === 'LOADED') {
       navigating = false;
+      hideNavProgress();
       const url = new NativeURL(detail);
       const cleanPath = stripSessionPrefix(url.pathname);
       payload.pagePath = cleanPath + url.search + (/^#(?:\/|!)/.test(url.hash) ? url.hash : '');
@@ -71,7 +119,7 @@ export function previewBridge(config) {
     parent.postMessage({
       protocol: 'proofly-preview-v1', sessionId: config.sessionId, nonce: config.nonce,
       seq: ++sequence, type, detail: String(detail).slice(0, 300), ...payload,
-    }, config.appOrigin);
+    }, '*');
   };
   const sessionPath = (url) => {
     const samePreviewOrigin = url.origin === previewUrl.origin || url.origin === location.origin;
@@ -134,13 +182,22 @@ export function previewBridge(config) {
       if (parsedUrl.searchParams.has('_rsc') || getHeader('rsc') === '1') {
         const isPrefetch = Boolean(
           getHeader('next-router-prefetch') ||
+          getHeader('next-router-segment-prefetch') ||
           getHeader('x-nextjs-prefetch') ||
-          getHeader('purpose') === 'prefetch'
+          getHeader('purpose') === 'prefetch' ||
+          getHeader('sec-purpose') === 'prefetch'
         );
-        if (!isPrefetch && browseEnabled && !textEditEnabled && !elementSelectEnabled) {
+        if (isPrefetch) {
+          parsedUrl.searchParams.delete('_rsc');
+          if (parsedUrl.pathname !== location.pathname) {
+            void originalFetch(parsedUrl.href, { method: 'GET', headers: { 'x-proofly-prefetch': '1' }, credentials: 'omit' }).catch(() => {});
+          }
+          return Promise.reject(new TypeError('Prefetch skipped in preview'));
+        }
+        if (canNavigateNow()) {
           parsedUrl.searchParams.delete('_rsc');
           if (parsedUrl.pathname !== location.pathname || parsedUrl.search !== location.search) {
-            report('NAVIGATING');
+            report('NAVIGATING', parsedUrl.href);
             location.href = parsedUrl.href;
           }
         }
@@ -192,6 +249,7 @@ export function previewBridge(config) {
   Element.prototype.getAttribute = function (name) {
     const raw = originalGetAttribute.call(this, name);
     if (typeof raw === 'string' && ['src', 'href'].includes(String(name).toLowerCase())) {
+      if (raw === previewBase) return '/';
       if (raw.startsWith(previewBase + '/') && !raw.startsWith(previewBase + resourcePrefix)) {
         return raw.slice(previewBase.length);
       }
@@ -252,17 +310,48 @@ export function previewBridge(config) {
   for (const method of ['pushState', 'replaceState']) {
     const original = history[method].bind(history);
     history[method] = (data, unused, url) => {
-      // Never allow SPA router clicks (e.g. Next.js <span role="link">) to navigate away unless in Browse mode
-      if ((!browseEnabled || elementSelectEnabled || textEditEnabled) && !shiftInteractiveHeld && url != null) {
+      const canNav = canNavigateNow();
+      if (url != null) {
         try {
-          const targetUrl = new NativeURL(String(url), location.href);
-          if (stripSessionPrefix(targetUrl.pathname) !== stripSessionPrefix(location.pathname)) {
+          const rewritten = rewrite(url);
+          const targetUrl = new NativeURL(rewritten, location.href);
+          const currentCleanPath = stripSessionPrefix(location.pathname);
+          const targetCleanPath = stripSessionPrefix(targetUrl.pathname);
+          const isSamePage = targetCleanPath === currentCleanPath && targetUrl.search === location.search;
+          if (!canNav && targetCleanPath !== currentCleanPath) {
             return;
           }
-        } catch {}
+          if (canNav && method === 'pushState' && !isSamePage) {
+            report('NAVIGATING', targetUrl.href);
+            location.href = targetUrl.href;
+            return;
+          }
+          let result;
+          try {
+            result = original(data, unused, rewritten);
+          } catch {
+            try { result = original(data, unused); } catch {}
+            if (canNav && !isSamePage) {
+              report('NAVIGATING', targetUrl.href);
+              location.href = targetUrl.href;
+              return result;
+            }
+          }
+          currentUrl = new NativeURL(targetCleanPath + targetUrl.search + targetUrl.hash, config.upstreamOrigin).href;
+          report('NAVIGATED', currentUrl);
+          return result;
+        } catch {
+          return;
+        }
       }
-      const result = original(data, unused, url == null ? url : rewrite(url));
-      currentUrl = upstreamUrl(); report('NAVIGATED', currentUrl); return result;
+      try {
+        const result = original(data, unused);
+        currentUrl = upstreamUrl();
+        report('NAVIGATED', currentUrl);
+        return result;
+      } catch {
+        return;
+      }
     };
   }
   window.addEventListener('popstate', () => report('NAVIGATED', upstreamUrl()));
@@ -310,8 +399,10 @@ export function previewBridge(config) {
   }, true);
   document.addEventListener('submit', (event) => { event.preventDefault(); event.stopImmediatePropagation(); report('BLOCKED', 'Forms, sign-in, and checkout are disabled in preview.'); }, true);
   document.addEventListener('click', (event) => {
-    const anchor = event.target instanceof Element ? event.target.closest('a') : null;
-    if (!browseEnabled || textEditEnabled || (elementSelectEnabled && !event.shiftKey && !event.altKey)) {
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const anchor = targetEl ? targetEl.closest('a') : null;
+    const roleLink = !anchor && targetEl ? targetEl.closest('[role="link"]') : null;
+    if (!canNavigateNow(event)) {
       if (anchor) {
         event.preventDefault();
         if (!textEditEnabled && !elementSelectEnabled) {
@@ -321,8 +412,50 @@ export function previewBridge(config) {
       }
       return;
     }
-    if (!anchor) return;
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+    if (!anchor) {
+      if (roleLink && event.button === 0 && !event.metaKey && !event.ctrlKey) {
+        const label = (roleLink.textContent || '').trim();
+        if (label) {
+          const trigBtn = roleLink.closest('button');
+          if (trigBtn) {
+            try {
+              trigBtn.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse' }));
+              trigBtn.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+            } catch {}
+          }
+          const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          setTimeout(() => {
+            if (navigating) return;
+            const candidates = [...document.querySelectorAll('header a[href], nav a[href], [role="navigation"] a[href]')];
+            const match = candidates.find((a) => {
+              const t = (a.textContent || '').trim().toLowerCase();
+              const h = (originalGetAttribute.call(a, 'href') || a.getAttribute('href') || '').toLowerCase();
+              return t === `view all ${label.toLowerCase()}` || h.endsWith(`/categories/${slug}`) || h.endsWith(`/${slug}`);
+            });
+            let raw = match ? (originalGetAttribute.call(match, 'href') ?? match.getAttribute('href') ?? '').trim() : '';
+            if (!raw && slug) {
+              const cleanCur = stripSessionPrefix(location.pathname);
+              const prefixMatch = /^(\/[a-z]{2}\/[a-z0-9-]+)(?:\/|$)/i.exec(cleanCur);
+              if (prefixMatch) {
+                raw = `${prefixMatch[1]}/categories/${slug}`;
+              }
+            }
+            if (raw) {
+              try {
+                const dest = new NativeURL(rewrite(raw), location.href);
+                const sp = sessionPath(dest);
+                if (sp !== null && !sp.startsWith(resourcePrefix) && (dest.pathname !== location.pathname || dest.search !== location.search)) {
+                  report('NAVIGATING', dest.href);
+                  location.href = dest.href;
+                }
+              } catch {}
+            }
+          }, 80);
+        }
+      }
+      return;
+    }
+    if (event.button !== 0 || event.metaKey || event.ctrlKey) {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
@@ -330,8 +463,13 @@ export function previewBridge(config) {
     }
     try {
       if (anchor.hasAttribute('data-proofly-blocked')) throw new Error('blocked');
-      const rawHref = (anchor.getAttribute('href') ?? '').trim();
+      const attrHref = (originalGetAttribute.call(anchor, 'href') ?? anchor.getAttribute('href') ?? '').trim();
+      const rawHref = attrHref || (anchor.href ? String(anchor.href).trim() : '');
       if (!rawHref || rawHref.startsWith('#')) return;
+      if (/^javascript:/i.test(rawHref)) {
+        event.preventDefault();
+        return;
+      }
       const url = new NativeURL(rewrite(rawHref), location.href);
       const path = sessionPath(url);
       if (path === null || path.startsWith(resourcePrefix)) throw new Error('blocked');
@@ -341,7 +479,7 @@ export function previewBridge(config) {
       event.stopPropagation();
       event.stopImmediatePropagation();
       if (url.pathname !== location.pathname || url.search !== location.search) {
-        report('NAVIGATING');
+        report('NAVIGATING', url.href);
         location.href = url.href;
       } else if (url.hash !== location.hash) {
         location.hash = url.hash;
@@ -353,8 +491,24 @@ export function previewBridge(config) {
       report('BLOCKED', 'This link points outside the previewed website.');
     }
   }, true);
+  const prefetchedHrefs = new Set();
+  document.addEventListener('pointerover', (event) => {
+    if (!canNavigateNow(event)) return;
+    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!anchor || anchor.hasAttribute('data-proofly-blocked')) return;
+    try {
+      const rawHref = (originalGetAttribute.call(anchor, 'href') ?? anchor.getAttribute('href') ?? '').trim();
+      if (!rawHref || rawHref.startsWith('#') || /^javascript:/i.test(rawHref)) return;
+      const url = new NativeURL(rewrite(rawHref), location.href);
+      const path = sessionPath(url);
+      if (path === null || path.startsWith(resourcePrefix) || url.pathname === location.pathname) return;
+      if (prefetchedHrefs.has(url.href)) return;
+      prefetchedHrefs.add(url.href);
+      void originalFetch(url.href, { method: 'GET', headers: { 'x-proofly-prefetch': '1' }, credentials: 'omit' }).catch(() => {});
+    } catch {}
+  }, { capture: true, passive: true });
   document.addEventListener('auxclick', (event) => {
-    if (!browseEnabled || textEditEnabled || elementSelectEnabled) {
+    if (!canNavigateNow(event)) {
       const anchor = event.target instanceof Element ? event.target.closest('a') : null;
       if (anchor) event.preventDefault();
     }
@@ -363,7 +517,7 @@ export function previewBridge(config) {
   try { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new TypeError('Service workers are unavailable in preview')); } catch { /* worker-src none also enforces this. */ }
   window.addEventListener('message', (event) => {
     const message = event.data;
-    if (event.source !== parent || event.origin !== config.appOrigin || message?.protocol !== 'proofly-preview-v1'
+    if (event.source !== parent || message?.protocol !== 'proofly-preview-v1'
       || message.sessionId !== config.sessionId || message.nonce !== config.nonce) return;
     if (message.type === 'PING') {
       report('ALIVE');
@@ -448,8 +602,6 @@ export function previewBridge(config) {
     }
   });
 
-  let browseEnabled = false;
-  let textEditEnabled = false;
   let activeEditingEl = null;
   let hoveredTextEl = null;
   let editingBaseline = null;
@@ -743,12 +895,10 @@ export function previewBridge(config) {
   // =========================================================================
   // Element Select & Dynamic UI Element Context Engine
   // =========================================================================
-  let elementSelectEnabled = false;
   let hoveredSelectableEl = null;
   let selectedDomEl = null;
   let childHistoryStack = [];
   let pendingSelectedPayload = null;
-  let shiftInteractiveHeld = false;
   let freezeDynamicMenu = false;
   let pinnedMenuTrigger = null;
   let focusedIssueState = { elementContext: null, scrollSeq: 0 };

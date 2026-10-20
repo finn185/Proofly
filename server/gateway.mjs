@@ -23,7 +23,7 @@ async function fetchUpstreamCached(websiteUrl, options) {
   if (cached?.result && cached.expiresAt > now) {
     return cached.result;
   }
-  if (cached?.promise) {
+  if (cached?.promise && cached.expiresAt > now) {
     return cached.promise;
   }
   const promise = fetchPublic(websiteUrl, options)
@@ -40,6 +40,39 @@ async function fetchUpstreamCached(websiteUrl, options) {
       throw err;
     });
   upstreamEntryCache.set(websiteUrl, { promise, expiresAt: now + 30_000 });
+  return promise;
+}
+
+async function fetchResourceCached(target, options) {
+  if ((options?.method ?? 'GET') !== 'GET') {
+    return fetchPublic(target, options);
+  }
+  const now = Date.now();
+  const cached = upstreamResourceCache.get(target);
+  if (cached?.result && cached.expiresAt > now) {
+    return cached.result;
+  }
+  if (cached?.promise && cached.expiresAt > now) {
+    return cached.promise;
+  }
+  const promise = fetchPublic(target, options)
+    .then((result) => {
+      if (result && result.status === 200 && result.body && result.body.byteLength < 2_500_000) {
+        if (upstreamResourceCache.size > 400) {
+          const oldestKey = upstreamResourceCache.keys().next().value;
+          if (oldestKey) upstreamResourceCache.delete(oldestKey);
+        }
+        upstreamResourceCache.set(target, { result, expiresAt: Date.now() + UPSTREAM_CACHE_TTL });
+      } else {
+        upstreamResourceCache.delete(target);
+      }
+      return result;
+    })
+    .catch((err) => {
+      upstreamResourceCache.delete(target);
+      throw err;
+    });
+  upstreamResourceCache.set(target, { promise, expiresAt: now + 30_000 });
   return promise;
 }
 
@@ -229,7 +262,20 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
 
   // Pre-warm common demo & test URLs in the background so first visit is 0ms
   setTimeout(() => {
-    void fetchUpstreamCached('https://storefront.saleor.io/', { allowRedirect: wwwRedirect }).catch(() => {});
+    const demoOrigin = 'https://storefront.saleor.io';
+    void fetchUpstreamCached(`${demoOrigin}/`, { allowRedirect: wwwRedirect }).catch(() => {});
+    for (const route of [
+      '/en/default/products',
+      '/en/default/categories/apparel',
+      '/en/default/categories/accessories',
+      '/en/default/categories/groceries',
+      '/en/default/categories/shirts',
+      '/en/default/categories/t-shirts',
+      '/en/default/products/blue-plimsolls',
+      '/en/default/products/dash-force',
+    ]) {
+      void fetchResourceCached(demoOrigin + route, { method: 'GET', allowRedirect: (next) => next.origin === demoOrigin }).catch(() => {});
+    }
     void fetchUpstreamCached('https://example.com/', { allowRedirect: wwwRedirect }).catch(() => {});
   }, 50).unref?.();
 
@@ -314,27 +360,19 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         'content-security-policy': `default-src 'none'; script-src ${source} 'unsafe-inline' 'unsafe-eval'; style-src ${source} 'unsafe-inline'; img-src ${source} https: data: blob:; font-src ${source} https: data:; media-src ${source} https: blob:; connect-src ${source}; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri ${source}; form-action 'none'; frame-ancestors ${session.frameAncestors.join(' ')}; sandbox allow-scripts${remote ? '' : ' allow-same-origin'}`,
         ...(remote ? { 'access-control-allow-origin': '*', 'cross-origin-resource-policy': 'cross-origin' } : {}),
       };
+      if (request.headers['x-proofly-prefetch'] === '1') {
+        void fetchResourceCached(target, { method: 'GET', allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) }).catch(() => {});
+        response.writeHead(204, securityHeaders);
+        response.end();
+        return;
+      }
       if (!resource && path + url.search === session.entry.split('#')[0] && session.initialHtml) {
         const initialHtml = session.initialHtml;
         response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
         response.end(request.method === 'HEAD' ? undefined : initialHtml);
         return;
       }
-      const now = Date.now();
-      let result;
-      const cachedRes = request.method === 'GET' ? upstreamResourceCache.get(target) : null;
-      if (cachedRes && cachedRes.expiresAt > now) {
-        result = cachedRes.result;
-      } else {
-        result = await fetchPublic(target, { method: request.method, allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) });
-        if (request.method === 'GET' && result.status === 200 && result.body && result.body.byteLength < 2_500_000) {
-          if (upstreamResourceCache.size > 250) {
-            const oldestKey = upstreamResourceCache.keys().next().value;
-            if (oldestKey) upstreamResourceCache.delete(oldestKey);
-          }
-          upstreamResourceCache.set(target, { result, expiresAt: now + UPSTREAM_CACHE_TTL });
-        }
-      }
+      const result = await fetchResourceCached(target, { method: request.method, allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) });
       if (result.url.href !== target) {
         response.writeHead(302, { ...securityHeaders, location: result.url.origin === session.origin
           ? session.previewOrigin + result.url.pathname + result.url.search

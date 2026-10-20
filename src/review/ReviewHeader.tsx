@@ -229,9 +229,15 @@ const ReviewHeader = memo(function ReviewHeader(props: ReviewHeaderProps) {
             onViewportChange={props.onViewportChange}
           />
           <div className="header-address-slot hidden md:block">
-            {props.clientReview ? <div className="header-address" title={props.websiteUrl}>
-              <Globe size={14} aria-hidden="true" /><span>{props.websiteUrl}</span>
-            </div> : <WebsiteAddress
+            {props.clientReview ? (
+              <div
+                className="header-address"
+                title={`${props.websiteUrl.replace(/\/$/, "")}${props.route && props.route !== "/" ? props.route : "/"}`}
+              >
+                <Globe size={14} aria-hidden="true" />
+                <span>{`${props.websiteUrl.replace(/\/$/, "")}${props.route && props.route !== "/" ? props.route : "/"}`}</span>
+              </div>
+            ) : <WebsiteAddress
               websiteUrl={props.websiteUrl}
               route={props.route}
               isCustomProject={props.isCustomProject}

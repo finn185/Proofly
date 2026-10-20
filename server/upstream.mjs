@@ -4,11 +4,17 @@ import { publicAddress, publicUrl, ProxyError } from './policy.mjs';
 
 const MAX_BYTES = 12 * 1024 * 1024;
 let active = 0;
+const keepAliveAgent = new https.Agent({
+  keepAlive: true,
+  maxSockets: 64,
+  maxFreeSockets: 16,
+  timeout: 30_000,
+});
 
 // DNS is validated for every hop, then the TLS connection is pinned to that IP.
 // No incoming cookie, authorization, Origin, Referer or arbitrary headers are forwarded.
 export async function fetchPublic(input, { method = 'GET', allowRedirect = () => false } = {}) {
-  if (++active > 64) { active--; throw new ProxyError('RATE_LIMITED', 'Gateway is busy. Please try again.', 429); }
+  if (++active > 128) { active--; throw new ProxyError('RATE_LIMITED', 'Gateway is busy. Please try again.', 429); }
   const signal = AbortSignal.timeout(20_000);
   try {
     let url = publicUrl(input);
@@ -18,7 +24,7 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
       try {
         response = await new Promise((resolve, reject) => {
           const reqOptions = {
-            method, signal, agent: false,
+            method, signal, agent: keepAliveAgent,
             servername: url.hostname,
             headers: {
               'user-agent': 'Mozilla/5.0 (compatible; ProoflyPreview/0.1)',
@@ -87,7 +93,7 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
           if (size > MAX_BYTES) { response.destroy(); stream.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Decompressed content exceeds the 12 MB limit.'); }
           chunks.push(chunk);
         }
-      } finally { response.destroy(); }
+      } finally { if (!response.complete) response.destroy(); }
       return { url, status, headers: response.headers, body: Buffer.concat(chunks) };
     }
     throw new ProxyError('REWRITE_UNSUPPORTED', 'Website redirected too many times.');
