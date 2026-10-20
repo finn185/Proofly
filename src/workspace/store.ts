@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import type { CommentAttachment, Issue, IssueStatus } from "@/review/types";
-import { PREVIEW_API, previewAncestors, readPreviewResponse } from "@/review/previewSession";
+import { PREVIEW_API, prewarmPreviewSession, previewAncestors, readPreviewResponse } from "@/review/previewSession";
 import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
 import { applyReviewOperations, issueOperations } from "@/review/collaboration";
+import {
+  DEMO_PROJECT_ID,
+  DEMO_SALEOR_PROJECT,
+  DEMO_SEED_DB_ISSUES,
+  DEMO_SEED_MEMBERS,
+} from "@/review/demoSeed";
 
 export const LIVE_STATES = ["PROBING", "READY", "TEMPORARY_ERROR", "UNSUPPORTED"] as const;
 export type LiveState = typeof LIVE_STATES[number];
@@ -54,6 +60,7 @@ export interface ProjectMember {
 const KEY = "proofly-projects-v2";
 const FEEDBACK = "proofly-feedback-v2";
 const MEMBERS_KEY = "proofly-members-v2";
+const DEMO_STATE_KEY = "proofly-default-demo-state-v1";
 const EVENT = "proofly-workspace-change";
 
 // List of legacy demo IDs to automatically clean up from local caches
@@ -68,9 +75,83 @@ const LEGACY_SEED_IDS = new Set([
   "proj_zenith",
 ]);
 
-const seed: Project[] = [];
-const seedIssues: Issue[] = [];
-const seedMembers: ProjectMember[] = [];
+function readDemoOverrides(): Partial<Project> & { deleted?: boolean } {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(DEMO_STATE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDemoOverrides(patch: Partial<Project> & { deleted?: boolean }) {
+  if (typeof window === "undefined") return;
+  try {
+    const current = readDemoOverrides();
+    localStorage.setItem(DEMO_STATE_KEY, JSON.stringify({ ...current, ...patch }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getEffectiveDemoProject(): Project | null {
+  const overrides = readDemoOverrides();
+  if (overrides.deleted) return null;
+  const { deleted: _, ...rest } = overrides;
+  return {
+    ...DEMO_SALEOR_PROJECT,
+    ...rest,
+  };
+}
+
+function ensureDemoInProjects(list: Project[]): Project[] {
+  const demo = getEffectiveDemoProject();
+  const filtered = list.filter((p) => p && !LEGACY_SEED_IDS.has(p.id));
+  if (!demo) {
+    return filtered.filter((p) => p.id !== DEMO_PROJECT_ID);
+  }
+  const existing = filtered.find((p) => p.id === DEMO_PROJECT_ID);
+  if (existing) {
+    return filtered.map((p) =>
+      p.id === DEMO_PROJECT_ID ? { ...demo, ...p, token: p.token ?? demo.token } : p
+    );
+  }
+  return [...filtered, demo];
+}
+
+function getSeedDemoIssues(): Issue[] {
+  return DEMO_SEED_DB_ISSUES.map(mapDbIssue);
+}
+
+function ensureDemoInIssues(list: Issue[]): Issue[] {
+  const demo = getEffectiveDemoProject();
+  const filtered = list.filter((i) => i && (!i.projectId || !LEGACY_SEED_IDS.has(i.projectId)));
+  if (!demo) {
+    return filtered.filter((i) => i.projectId !== DEMO_PROJECT_ID);
+  }
+  if (filtered.some((i) => i.projectId === DEMO_PROJECT_ID)) {
+    return filtered;
+  }
+  return [...filtered, ...getSeedDemoIssues()];
+}
+
+function ensureDemoInMembers(list: ProjectMember[]): ProjectMember[] {
+  const demo = getEffectiveDemoProject();
+  const filtered = list.filter((m) => m && (!m.projectId || !LEGACY_SEED_IDS.has(m.projectId)));
+  if (!demo) {
+    return filtered.filter((m) => m.projectId !== DEMO_PROJECT_ID);
+  }
+  if (filtered.some((m) => m.projectId === DEMO_PROJECT_ID)) {
+    return filtered;
+  }
+  return [...filtered, ...DEMO_SEED_MEMBERS];
+}
+
+const seed: Project[] = [DEMO_SALEOR_PROJECT];
+const seedMembers: ProjectMember[] = [...DEMO_SEED_MEMBERS];
 
 /** Clear all cached project data when switching accounts or signing out. */
 export function clearWorkspaceCache() {
@@ -79,6 +160,7 @@ export function clearWorkspaceCache() {
     localStorage.removeItem(KEY);
     localStorage.removeItem(FEEDBACK);
     localStorage.removeItem(MEMBERS_KEY);
+    localStorage.removeItem(DEMO_STATE_KEY);
     localStorage.removeItem("proofly-current-project-v1");
     localStorage.removeItem("proofly-annotations-v1");
     localStorage.removeItem("proofly-headlines-v1");
@@ -273,33 +355,34 @@ export function mapDbIssue(row: any): Issue {
 export function projects(): Project[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return seed;
+    if (!raw) return ensureDemoInProjects(seed);
     const data = JSON.parse(raw);
     if (Array.isArray(data)) {
-      return data
+      const cleaned = data
         .filter((p) => p && !LEGACY_SEED_IDS.has(p.id))
         .map((p) => ({
           ...p,
           checkMessage: cleanCheckMessageString(p.checkMessage),
         }));
+      return ensureDemoInProjects(cleaned);
     }
-    return seed;
+    return ensureDemoInProjects(seed);
   } catch {
-    return seed;
+    return ensureDemoInProjects(seed);
   }
 }
 
 export function feedback(): Issue[] {
   try {
     const raw = localStorage.getItem(FEEDBACK);
-    if (!raw) return seedIssues;
+    if (!raw) return ensureDemoInIssues([]);
     const data = JSON.parse(raw);
     if (Array.isArray(data)) {
-      return data.filter((i) => i && (!i.projectId || !LEGACY_SEED_IDS.has(i.projectId)));
+      return ensureDemoInIssues(data);
     }
-    return seedIssues;
+    return ensureDemoInIssues([]);
   } catch {
-    return seedIssues;
+    return ensureDemoInIssues([]);
   }
 }
 
@@ -308,12 +391,18 @@ export function issues(): Issue[] {
 }
 
 function save(items: Project[]) {
-  localStorage.setItem(KEY, JSON.stringify(items));
+  localStorage.setItem(KEY, JSON.stringify(ensureDemoInProjects(items)));
   window.dispatchEvent(new Event(EVENT));
 }
 
 /** Update project in Supabase first; only update local state once server confirms. */
 export async function updateProject(id: string, patch: Partial<Project>): Promise<void> {
+  if (id === DEMO_PROJECT_ID) {
+    writeDemoOverrides({ ...patch, updatedAt: Date.now() });
+    await syncProjectPatchToSupabase(id, patch).catch(() => {});
+    save(projects().map((p) => (p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p)));
+    return;
+  }
   await syncProjectPatchToSupabase(id, patch);
   save(projects().map((p) => (p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p)));
 }
@@ -325,6 +414,11 @@ export async function updateProjectAccess(
 ): Promise<void> {
   const current = projects().find((p) => p.id === id);
   if (!current) throw new Error("Project not found");
+  if (id === DEMO_PROJECT_ID) {
+    writeDemoOverrides({ ...patch, updatedAt: Date.now() });
+    save(projects().map((p) => (p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p)));
+    return;
+  }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
@@ -351,6 +445,12 @@ export async function toggleProjectPin(id: string): Promise<void> {
   const current = projects().find((p) => p.id === id);
   if (!current) return;
   const nextPinned = !current.pinned;
+  if (id === DEMO_PROJECT_ID) {
+    writeDemoOverrides({ pinned: nextPinned, updatedAt: Date.now() });
+    await syncProjectPatchToSupabase(id, { pinned: nextPinned }).catch(() => {});
+    save(projects().map((p) => (p.id === id ? { ...p, pinned: nextPinned } : p)));
+    return;
+  }
   await syncProjectPatchToSupabase(id, { pinned: nextPinned });
   save(projects().map((p) => (p.id === id ? { ...p, pinned: nextPinned } : p)));
 }
@@ -534,7 +634,7 @@ export async function fetchProjectsFromSupabase(): Promise<Project[]> {
       .order("created_at", { ascending: false });
 
     if (error || !data) return projects();
-    const mapped = data.map(mapDbProject);
+    const mapped = ensureDemoInProjects(data.map(mapDbProject));
     save(mapped);
     return mapped;
   } catch {
@@ -544,6 +644,14 @@ export async function fetchProjectsFromSupabase(): Promise<Project[]> {
 
 export async function fetchProjectById(id: string): Promise<Project | null> {
   const cleanId = id.trim();
+  if (cleanId === DEMO_PROJECT_ID || cleanId === "demo" || cleanId === "saleor") {
+    const demo = getEffectiveDemoProject() || DEMO_SALEOR_PROJECT;
+    const all = projects();
+    if (!all.some((x) => x.id === demo.id)) {
+      save([...all, demo]);
+    }
+    return demo;
+  }
 
   try {
     let { data, error } = await supabase
@@ -578,9 +686,18 @@ export async function fetchProjectById(id: string): Promise<Project | null> {
 
 /** Delete project from Supabase first; only update local state once confirmed. */
 export async function deleteProject(id: string): Promise<void> {
-  const { error } = await supabase.from("projects").delete().eq("id", id);
-  if (error) {
-    throw error;
+  if (id === DEMO_PROJECT_ID) {
+    writeDemoOverrides({ deleted: true });
+    try {
+      await supabase.from("projects").delete().eq("id", id);
+    } catch {
+      // ignore if demo project is not in DB
+    }
+  } else {
+    const { error } = await supabase.from("projects").delete().eq("id", id);
+    if (error) {
+      throw error;
+    }
   }
 
   localStorage.setItem(
@@ -605,7 +722,9 @@ export async function deleteProject(id: string): Promise<void> {
 }
 
 export function cacheProjectIssues(projectId: string, items: Issue[]) {
-  const updated = [...feedback().filter(i => i.projectId !== projectId), ...items];
+  const effectiveItems =
+    projectId === DEMO_PROJECT_ID && items.length === 0 ? getSeedDemoIssues() : items;
+  const updated = [...feedback().filter((i) => i.projectId !== projectId), ...effectiveItems];
   try {
     const serialized = JSON.stringify(updated);
     if (localStorage.getItem(FEEDBACK) === serialized) return;
@@ -623,7 +742,10 @@ export async function fetchIssuesForProject(projectId: string): Promise<Issue[]>
       .order("created_at", { ascending: true });
 
     if (error || !data) return projectIssues(feedback(), projectId);
-    const mapped = data.map(mapDbIssue);
+    const mapped =
+      projectId === DEMO_PROJECT_ID && data.length === 0
+        ? projectIssues(feedback(), projectId)
+        : data.map(mapDbIssue);
     cacheProjectIssues(projectId, mapped);
     return mapped;
   } catch {
@@ -775,7 +897,12 @@ export async function addIssueComment(
     attachments: comment.attachments || [],
     createdAt: "Just now",
   };
-  await syncCommentToSupabase(issueId, newComment);
+  const targetIssue = feedback().find((i) => i.id === issueId);
+  if (targetIssue?.projectId === DEMO_PROJECT_ID) {
+    await syncCommentToSupabase(issueId, newComment).catch(() => {});
+  } else {
+    await syncCommentToSupabase(issueId, newComment);
+  }
   localStorage.setItem(
     FEEDBACK,
     JSON.stringify(
@@ -824,19 +951,19 @@ export async function batchDeleteIssues(ids: string[]): Promise<void> {
 export function members(): ProjectMember[] {
   try {
     const raw = localStorage.getItem(MEMBERS_KEY);
-    if (!raw) return seedMembers;
+    if (!raw) return ensureDemoInMembers(seedMembers);
     const data = JSON.parse(raw);
     if (Array.isArray(data)) {
-      return data.filter((m) => m && (!m.projectId || !LEGACY_SEED_IDS.has(m.projectId)));
+      return ensureDemoInMembers(data);
     }
-    return seedMembers;
+    return ensureDemoInMembers(seedMembers);
   } catch {
-    return seedMembers;
+    return ensureDemoInMembers(seedMembers);
   }
 }
 
 export function saveMembers(items: ProjectMember[]) {
-  localStorage.setItem(MEMBERS_KEY, JSON.stringify(items));
+  localStorage.setItem(MEMBERS_KEY, JSON.stringify(ensureDemoInMembers(items)));
   window.dispatchEvent(new Event(EVENT));
 }
 
@@ -862,7 +989,10 @@ export async function fetchProjectMembersFromSupabase(projectId: string): Promis
 
     if (error || !data) return projectMembers(projectId);
 
-    const mapped = data.map(mapDbProjectMember);
+    const mapped =
+      projectId === DEMO_PROJECT_ID && data.length === 0
+        ? DEMO_SEED_MEMBERS
+        : data.map(mapDbProjectMember);
 
     const other = members().filter((m) => m.projectId !== projectId);
     saveMembers([...other, ...mapped]);
@@ -875,6 +1005,24 @@ export async function fetchProjectMembersFromSupabase(projectId: string): Promis
 export async function addProjectMember(
   member: Omit<ProjectMember, "id" | "joinedAt">
 ): Promise<ProjectMember> {
+  if (member.projectId === DEMO_PROJECT_ID) {
+    const localMember: ProjectMember = {
+      id: `demo-member-${crypto.randomUUID()}`,
+      projectId: member.projectId,
+      userId: member.userId || null,
+      name: member.name.trim(),
+      email: member.email.toLowerCase().trim(),
+      role: member.role,
+      status: member.status || "invited",
+      avatarColor: member.avatarColor || "#087BFF",
+      joinedAt: "Just now",
+    };
+    const other = members().filter(
+      (m) => !(m.projectId === localMember.projectId && m.email.toLowerCase() === localMember.email.toLowerCase())
+    );
+    saveMembers([...other, localMember]);
+    return localMember;
+  }
   // Check if profile exists for this email
   const { data: profile } = await supabase
     .from("profiles")
@@ -922,7 +1070,7 @@ export async function addProjectMember(
 
 export async function removeProjectMember(memberId: string): Promise<void> {
   const target = members().find((m) => m.id === memberId);
-  if (target) {
+  if (target && target.projectId !== DEMO_PROJECT_ID) {
     const { error } = await supabase
       .from("project_members")
       .delete()
@@ -938,7 +1086,7 @@ export async function updateProjectMemberRole(
   role: ProjectMember["role"]
 ): Promise<void> {
   const target = members().find((m) => m.id === memberId);
-  if (target) {
+  if (target && target.projectId !== DEMO_PROJECT_ID) {
     const { error } = await supabase
       .from("project_members")
       .update({ role })
@@ -959,6 +1107,7 @@ export function getProjectRole(
 ): "owner" | "admin" | "reviewer" | "client" | "approver" | "guest" {
   if (!project) return "guest";
   if (!userId) return "guest";
+  if (project.id === DEMO_PROJECT_ID) return "owner";
   if (project.ownerId && project.ownerId === userId) return "owner";
   if (workspaceRole === "owner") return "owner";
   if (workspaceRole === "admin") return "admin";
@@ -1004,9 +1153,24 @@ function subscribeWorkspaceRealtime() {
       if (projectResult.error || issueResult.error || memberResult.error) throw projectResult.error || issueResult.error || memberResult.error;
       return () => {
         try {
-          localStorage.setItem(KEY, JSON.stringify((projectResult.data || []).map(mapDbProject)));
-          localStorage.setItem(FEEDBACK, JSON.stringify((issueResult.data || []).map(mapDbIssue)));
-          localStorage.setItem(MEMBERS_KEY, JSON.stringify((memberResult.data || []).map(mapDbProjectMember)));
+          const nextProjects = ensureDemoInProjects((projectResult.data || []).map(mapDbProject));
+          const dbIssues = (issueResult.data || []).map(mapDbIssue);
+          const localDemoIssues = feedback().filter((i) => i.projectId === DEMO_PROJECT_ID);
+          const mergedIssues = ensureDemoInIssues(
+            dbIssues.some((i) => i.projectId === DEMO_PROJECT_ID)
+              ? dbIssues
+              : [...dbIssues.filter((i) => i.projectId !== DEMO_PROJECT_ID), ...localDemoIssues]
+          );
+          const dbMembers = (memberResult.data || []).map(mapDbProjectMember);
+          const localDemoMembers = members().filter((m) => m.projectId === DEMO_PROJECT_ID);
+          const mergedMembers = ensureDemoInMembers(
+            dbMembers.some((m) => m.projectId === DEMO_PROJECT_ID)
+              ? dbMembers
+              : [...dbMembers.filter((m) => m.projectId !== DEMO_PROJECT_ID), ...localDemoMembers]
+          );
+          localStorage.setItem(KEY, JSON.stringify(nextProjects));
+          localStorage.setItem(FEEDBACK, JSON.stringify(mergedIssues));
+          localStorage.setItem(MEMBERS_KEY, JSON.stringify(mergedMembers));
           window.dispatchEvent(new Event(EVENT));
         } catch { /* Keep the previous cache when browser storage is unavailable. */ }
       };
@@ -1035,6 +1199,7 @@ export function useWorkspace() {
 
   useEffect(() => {
     const unsubscribe = subscribeWorkspaceRealtime();
+    void prewarmPreviewSession(DEMO_PROJECT_ID, DEMO_SALEOR_PROJECT.websiteUrl);
 
     const refresh = () =>
       setValue({

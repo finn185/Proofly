@@ -1,6 +1,7 @@
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { mapDbProject, type Project } from "@/workspace/store";
+import { DEMO_SALEOR_PROJECT } from "./demoSeed";
 
 export type ReviewBlockReason = "invalid_link" | "not_found" | "revoked" | "archived" | "auth_required" | "forbidden" | "session_expired" | "offline" | "timeout" | "rate_limited" | "unavailable" | "invalid_project";
 export type ReviewAccess = { status: "allowed"; project: Project } | { status: ReviewBlockReason };
@@ -30,25 +31,12 @@ function allowProject(row: Record<string, unknown>, token: string): ReviewAccess
   return { status: "allowed", project: mapDbProject(row) };
 }
 
-export const DEMO_REVIEW_PROJECT: Project = {
-  id: "63dc4c4d-501e-45c0-82c7-119cffd4fef7",
-  name: "Studio Shoes E-commerce (Live Demo)",
-  slug: "studio-shoes-demo",
-  websiteUrl: "https://studio-shoes.com",
-  isCustom: false,
-  token: "demo",
-  archived: false,
-  isPrivate: false,
-  status: "READY",
-  createdAt: 1710000000000,
-  updatedAt: 1710000000000,
-  previewImageUrl: "/assets/proofly/proofly-product-feedback-showcase.png",
-};
+export const DEMO_REVIEW_PROJECT: Project = DEMO_SALEOR_PROJECT;
 
 /** Resolve against the server every time; workspace/local storage is never an access grant. */
 export async function resolveReviewAccess(token: string, user: User | null, signal: AbortSignal): Promise<ReviewAccess> {
   if (!isReviewToken(token)) return { status: "invalid_link" };
-  if (token === "demo") return { status: "allowed", project: DEMO_REVIEW_PROJECT };
+  if (token === "demo" || token === "saleor") return { status: "allowed", project: DEMO_REVIEW_PROJECT };
   if (!navigator.onLine) return { status: "offline" };
 
   const rpc = await supabase.rpc("resolve_review_link", { review_token: token }).abortSignal(signal);

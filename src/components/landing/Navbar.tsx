@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { Menu, X, ArrowRight } from "lucide-react";
 import ProoflyLogo from "@/components/ProoflyLogo";
 import { useAuth } from "@/lib/AuthContext";
+import { prewarmPreviewSession } from "@/review/previewSession";
+import { DEMO_PROJECT_ID, DEMO_SALEOR_PROJECT } from "@/review/demoSeed";
 
 export default function Navbar() {
   const { user } = useAuth();
@@ -14,7 +16,13 @@ export default function Navbar() {
       setScrolled(window.scrollY > 20);
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
+    const prewarmTimer = window.setTimeout(() => {
+      void prewarmPreviewSession(DEMO_PROJECT_ID, DEMO_SALEOR_PROJECT.websiteUrl);
+    }, 300);
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      window.clearTimeout(prewarmTimer);
+    };
   }, []);
 
   const navLinks = [
@@ -70,7 +78,7 @@ export default function Navbar() {
           </nav>
 
           {/* Desktop Right CTAs */}
-          <div className="hidden lg:flex items-center gap-3">
+          <div className="hidden lg:flex items-center gap-2.5">
             {user ? (
               <Link
                 to="/projects"
@@ -160,13 +168,6 @@ export default function Navbar() {
                 </Link>
               </>
             )}
-            <Link
-              to="/r/demo"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center text-xs font-semibold text-[#0866F5] py-2 hover:underline"
-            >
-              Explore live demo
-            </Link>
           </div>
         </div>
       )}

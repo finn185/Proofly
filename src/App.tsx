@@ -1,5 +1,5 @@
 import { ActivityPage } from "@/workspace/ActivityFeed";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import LandingPage from "@/pages/LandingPage";
 import AuthPage from "@/pages/AuthPage";
 import {
@@ -99,6 +99,7 @@ export default function App() {
           />
 
           {/* Client Review Portal (Public with token, enriched with user session if logged in) */}
+          <Route path="/demo" element={<Navigate to="/r/demo" replace />} />
           <Route path="/r/:token" element={<SharedReviewPage />} />
           <Route path="/r" element={<SharedReviewPage />} />
           <Route path="/r/*" element={<SharedReviewPage />} />

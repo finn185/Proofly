@@ -11,6 +11,7 @@ import { IssueQuickActions } from "./IssueActions";
 import { FigmaVectorArrow } from "./AnnotationLayer";
 import { useDocumentHeight, useLegacyDocumentHeight, projectPoint, projectArea, type DocumentPoint } from "./documentCoordinates";
 import { useReviewSurfaceScale } from "./ReviewSurface";
+import { publishActiveLiveDrag, type LiveDragState } from "./collaboration";
 
 type ItemDragMode = "pin" | "area" | Corner;
 
@@ -245,6 +246,65 @@ export const CommentLayer = memo(function CommentLayer({
     if (selectionFrame.current !== null) cancelAnimationFrame(selectionFrame.current);
   }, []);
 
+  // Ensure DOM styles stay strictly synchronized with `issues` whenever not actively dragging
+  useLayoutEffect(() => {
+    if (activeDrag !== null) return;
+    for (const issue of issues) {
+      if (issue.anchor) {
+        const pinNode = document.getElementById(`figma-pin-${issue.id}`);
+        if (pinNode) {
+          pinNode.style.left = `${issue.anchor.x}%`;
+          pinNode.style.top = `${issue.anchor.y}%`;
+        }
+      }
+      if (issue.area && issue.area.kind !== "arrow" && issue.area.kind !== "pen") {
+        const areaNode = document.getElementById(`figma-area-${issue.id}`);
+        if (areaNode) {
+          areaNode.style.left = `${issue.area.x}%`;
+          areaNode.style.top = `${issue.area.y}%`;
+          areaNode.style.width = `${issue.area.w}%`;
+          areaNode.style.height = `${issue.area.h}%`;
+        }
+      }
+    }
+  }, [issues, activeDrag]);
+
+  // Apply live remote drag updates in real time
+  useEffect(() => {
+    function onRemoteDrag(event: Event) {
+      if (draggedIssueId.current) return;
+      const drag = (event as CustomEvent<LiveDragState | null>).detail;
+      if (!drag) {
+        setActiveDrag(null);
+        return;
+      }
+      const pinNode = document.getElementById(`figma-pin-${drag.id}`);
+      if (pinNode) {
+        pinNode.style.left = `${drag.anchorX}%`;
+        pinNode.style.top = `${drag.anchorY}%`;
+      }
+      if (drag.area && drag.area.kind !== "arrow" && drag.area.kind !== "pen") {
+        const areaNode = document.getElementById(`figma-area-${drag.id}`);
+        if (areaNode) {
+          areaNode.style.left = `${drag.area.x}%`;
+          areaNode.style.top = `${drag.area.y}%`;
+          areaNode.style.width = `${drag.area.w}%`;
+          areaNode.style.height = `${drag.area.h}%`;
+        }
+      } else if (drag.area && (drag.area.kind === "arrow" || drag.area.kind === "pen")) {
+        setActiveDrag({
+          id: drag.id,
+          type: (drag.type as ItemDragMode) || "area",
+          anchorX: drag.anchorX,
+          anchorY: drag.anchorY,
+          area: drag.area,
+        });
+      }
+    }
+    window.addEventListener("proofly-live-drag", onRemoteDrag);
+    return () => window.removeEventListener("proofly-live-drag", onRemoteDrag);
+  }, []);
+
   useEffect(() => {
     function abortItemDrag() {
       cancelSelection();
@@ -316,6 +376,7 @@ export const CommentLayer = memo(function CommentLayer({
     const areaNode = !isVector && initialArea ? document.getElementById(`figma-area-${issue.id}`) : null;
 
     let hasMoved = false;
+    let lastLiveBroadcastAt = 0;
 
     // Set initial drag state once on pointerdown
     setActiveDrag({
@@ -392,6 +453,18 @@ export const CommentLayer = memo(function CommentLayer({
               area: coords.area,
             });
           }
+
+          const now = performance.now();
+          if (now - lastLiveBroadcastAt >= 45) {
+            lastLiveBroadcastAt = now;
+            publishActiveLiveDrag({
+              id: coords.id,
+              type,
+              anchorX: coords.anchorX,
+              anchorY: coords.anchorY,
+              area: coords.area,
+            });
+          }
         });
       }
     }
@@ -410,6 +483,9 @@ export const CommentLayer = memo(function CommentLayer({
       if (dragRaf.current !== null) {
         cancelAnimationFrame(dragRaf.current);
         dragRaf.current = null;
+      }
+      if (hasMoved) {
+        publishActiveLiveDrag(null);
       }
       draggedIssueId.current = null;
       itemDragCleanup.current = null;

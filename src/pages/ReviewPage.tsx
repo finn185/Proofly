@@ -12,7 +12,7 @@ import {
 } from "@/workspace/store";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
-import { annotationOperations, applyOptimisticReactionToIssues, applyReviewOperations, applyReviewReaction, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
+import { annotationOperations, applyOptimisticReactionToIssues, applyReviewOperations, applyReviewReaction, getCollabSessionId, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
 import { useReviewCollaboration } from "@/review/useReviewCollaboration";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X, Globe, Lock, AlertTriangle, Loader2 } from "lucide-react";
@@ -46,6 +46,7 @@ import VersionsPanel from "@/review/VersionsPanel";
 import VersionHistoryView from "@/review/VersionHistoryView";
 import ApprovalRequest from "@/review/ApprovalRequest";
 import { useVersions } from "@/review/useVersions";
+import { DEMO_PROJECT_ID, DEMO_SALEOR_PROJECT, DEMO_SEED_MEMBERS } from "@/review/demoSeed";
 import type {
   AppMode,
   Annotation,
@@ -73,10 +74,11 @@ interface ProjectData {
 }
 
 const DEFAULT_PROJECT: ProjectData = {
-  id: "",
-  name: "My Project",
-  websiteUrl: "",
-  isCustom: true,
+  id: DEMO_SALEOR_PROJECT.id,
+  name: DEMO_SALEOR_PROJECT.name,
+  websiteUrl: DEMO_SALEOR_PROJECT.websiteUrl,
+  isCustom: false,
+  token: DEMO_SALEOR_PROJECT.token,
 };
 
 export default function ReviewPage({ initialProject, clientReview = false }: { initialProject?: ProjectData; clientReview?: boolean } = {}) {
@@ -107,7 +109,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     });
   }, []);
   const [mode, setMode] = useState<AppMode>("inspect");
-  const [activePanel, setActivePanel] = useState<PanelTab | null>(null);
+  const isDemoProject = project.id === DEMO_PROJECT_ID || reviewToken === "demo" || reviewToken === "saleor";
+  const [activePanel, setActivePanel] = useState<PanelTab | null>(() =>
+    initialProject?.id === DEMO_PROJECT_ID ? "feedback" : null
+  );
   const [activeTool, setActiveTool] = useState<ToolId | null>("select");
   const [activeMarkup, setActiveMarkup] = useState<MarkupToolId>("rectangle");
   const [activeColor, setActiveColor] = useState<string>("#087BFF");
@@ -162,11 +167,25 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         setProject(initialProject);
         setAccessStatus("allowed");
         const membersList = await fetchProjectMembersFromSupabase(initialProject.id);
-        if (active) setProjectMembers(membersList);
+        if (active) {
+          setProjectMembers(
+            membersList.length > 0
+              ? membersList
+              : initialProject.id === DEMO_PROJECT_ID
+                ? DEMO_SEED_MEMBERS
+                : []
+          );
+        }
         return;
       }
 
       const targetId = routeProjectId || routeId || queryProjectId;
+      if (targetId === DEMO_PROJECT_ID || targetId === "demo") {
+        setProject(DEFAULT_PROJECT);
+        setProjectMembers(DEMO_SEED_MEMBERS);
+        setAccessStatus("allowed");
+        return;
+      }
 
       if (targetId) {
         setAccessStatus("loading");
@@ -201,7 +220,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         const projs = await fetchProjectsFromSupabase();
         if (!active) return;
         if (!projs || projs.length === 0) {
-          setAccessStatus("empty");
+          setProject(DEFAULT_PROJECT);
+          setProjectMembers(DEMO_SEED_MEMBERS);
+          setAccessStatus("allowed");
           return;
         }
 
@@ -287,8 +308,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         isGuest: false,
       };
     });
+    const myGuestId = `guest-${getCollabSessionId()}`;
     const activeOthers: Participant[] = [...online.values()].map(person => {
-      const isMe = Boolean(user?.id && person.id === user.id) || (!user && person.id.startsWith("guest-"));
+      const isMe = Boolean(user?.id && person.id === user.id) || (!user && person.id === myGuestId);
       const isGuest = person.id.startsWith("guest-") || person.role === "guest";
       return {
         ...person,
@@ -1040,7 +1062,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     }
     let parsedUrl: URL;
     try { parsedUrl = new URL(normalized); if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password || parsedUrl.port) throw new Error("protocol"); } catch { notify("Please enter a valid public HTTPS website URL without credentials or custom ports.", true); return; }
-    const isCustom = !["studio-shoes.com", "www.studio-shoes.com"].includes(parsedUrl.hostname);
+    const isCustom = !["storefront.saleor.io", "studio-shoes.com", "www.studio-shoes.com"].includes(parsedUrl.hostname);
     if (initialProject) {
       try {
         updateProject(project.id, { websiteUrl: parsedUrl.href, isCustom, status: "PROBING", checkMessage: "", checkedAt: undefined });
@@ -1061,8 +1083,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
     setProject({
       id: isCustom ? `proj_${Date.now()}` : DEFAULT_PROJECT.id,
-      name: isCustom ? derivedName : "Studio Shoes",
-      websiteUrl: normalized,
+      name: isCustom ? derivedName : DEFAULT_PROJECT.name,
+      websiteUrl: isCustom ? normalized : DEFAULT_PROJECT.websiteUrl,
       isCustom,
     });
     setSelectedIssueId(null); setCanvasIssueId(null); setCanvasSelection(null); setActivePanel(null); setCompare(null); setRoute("/");
@@ -1433,6 +1455,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       <div className="proofly-review fixed inset-0 flex h-full w-full flex-col bg-zinc-50 overflow-hidden">
         <ReviewHeader
           clientReview={clientReview}
+          isDemo={isDemoProject}
           projectName={project.name}
           websiteUrl={project.websiteUrl}
           onOpenNewProject={openNewProject}
@@ -1466,6 +1489,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                 versions={versions}
                 currentVersionId={selectedVersionId}
                 issues={issuesForProject}
+                annotations={annotations}
                 textEdits={textEdits}
                 projectId={project.id}
                 websiteUrl={project.websiteUrl}
@@ -1513,7 +1537,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
 
           {/* Vertical Tabs Dock & Sliding Panel */}
-          <div className="review-dock pointer-events-none absolute inset-y-0 right-3 flex items-center gap-2 py-3 z-30">
+          <div hidden={Boolean(compare)} className="review-dock pointer-events-none absolute inset-y-0 right-3 flex items-center gap-2 py-3 z-30">
             {/* Keep Feedback mounted so hiding the dock preserves reply drafts and filters. */}
               <div hidden={!activePanel} className="review-panel-slot pointer-events-auto" role="region" aria-labelledby={activePanel ? `review-tab-${activePanel}` : undefined} id={activePanel ? `review-panel-${activePanel}` : undefined}>
                 <div className="feedback-panel-host" hidden={activePanel !== "feedback"}>
@@ -1578,19 +1602,21 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             <EdgeTabs active={activePanel} onSelect={handleSelectPanel} counts={panelCounts} collapsed={railCollapsed} onToggle={() => { setRailCollapsed((value) => !value); setActivePanel(null); }} />
           </div>
 
-          <ReviewFooter versions={versions} selectedVersionId={selectedVersionId}
-            onSelectVersion={handleSelectVersion} onCompareSelect={setCompare} compareSelection={compare}
-            activeTool={mode === "browse" ? null : activeTool} activeMarkup={activeMarkup}
-            activeColor={activeColor} onSelectColor={setActiveColor}
-            onSelectTool={handleSelectTool}
-            onSelectMarkup={(tool) => {
-              setActiveMarkup(tool);
-              if (tool === "highlight") setActiveColor("#eab308");
-              handleSelectTool("markup");
-            }}
-            onOpenShortcuts={() => setIsShortcutsOpen(true)}
-            disabled={!canComment}
-          />
+          {!compare && (
+            <ReviewFooter versions={versions} selectedVersionId={selectedVersionId}
+              onSelectVersion={handleSelectVersion} onCompareSelect={setCompare} compareSelection={compare}
+              activeTool={mode === "browse" ? null : activeTool} activeMarkup={activeMarkup}
+              activeColor={activeColor} onSelectColor={setActiveColor}
+              onSelectTool={handleSelectTool}
+              onSelectMarkup={(tool) => {
+                setActiveMarkup(tool);
+                if (tool === "highlight") setActiveColor("#eab308");
+                handleSelectTool("markup");
+              }}
+              onOpenShortcuts={() => setIsShortcutsOpen(true)}
+              disabled={!canComment}
+            />
+          )}
           <ReviewNotice notices={notices.map((notice) => ({ ...notice, undo: notice.undo && canUndo }))} onUndo={handleUndo} onDismiss={dismissNotice} />
           {relocatingIssueId && <div className="comment-hint" role="status"><span>Click the page to place the new feedback pin.</span><button type="button" onClick={() => { setRelocatingIssueId(null); setActiveTool("select"); }}>Cancel</button></div>}
           {!relocatingIssueId && canComment && activeTool === "comment" && !commentDraft && <div className="comment-hint" role="status">

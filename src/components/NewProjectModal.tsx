@@ -74,15 +74,15 @@ export default function NewProjectModal({
     try {
       const parsed = new URL(websiteUrl(value));
       setBusy(true);
-      const demo = ["studio-shoes.com", "www.studio-shoes.com"].includes(
+      const demo = ["storefront.saleor.io", "studio-shoes.com", "www.studio-shoes.com"].includes(
         parsed.hostname,
       );
       onCreateProject({
         name:
-          name.trim() || (demo ? "Studio Shoes" : suggestedName(parsed.href)),
-        websiteUrl: demo ? "https://studio-shoes.com" : parsed.href,
+          name.trim() || (demo ? "Saleor Storefront" : suggestedName(parsed.href)),
+        websiteUrl: demo ? "https://storefront.saleor.io/" : parsed.href,
         isCustom: !demo,
-        slug: slugify(slug || name || suggestedName(parsed.href)),
+        slug: slugify(slug || name || (demo ? "saleor-storefront" : suggestedName(parsed.href))),
       });
       if (closeAfterCreate) onClose();
     } catch (err) {
@@ -183,6 +183,21 @@ export default function NewProjectModal({
                   {error}
                 </p>
               )}
+              <small className="project-field-hint" style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "6px" }}>
+                <span>No URL ready?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUrl("https://storefront.saleor.io/");
+                    setName("Saleor Storefront");
+                    if (!slugEdited) setSlug("saleor-storefront");
+                    setError("");
+                  }}
+                  style={{ color: "#0866F5", fontWeight: 600, background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline" }}
+                >
+                  Use Saleor Storefront sample
+                </button>
+              </small>
             </div>
             <div className="project-field">
               <label htmlFor="project-name">Project Name</label>

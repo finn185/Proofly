@@ -63,7 +63,7 @@ export function ProjectControls({
               onSelect={onResetToDemo}
               className={cn(!isCustomProject && "bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer")}
             >
-              👠 Studio Shoes (Default Demo)
+              🛍️ Saleor Storefront (Interactive Demo)
             </DropdownMenuItem>
             {isCustomProject && (
               <DropdownMenuItem className="bg-[#EAF4FF] text-[#0055F4] font-semibold cursor-pointer">
@@ -106,11 +106,11 @@ export function VersionControl({
   const isHistory = !selectedVersion.isCurrent || selectedVersion.state !== "in-review";
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 min-w-0 max-w-full">
       <DropdownMenu>
         <DropdownMenuTrigger
           className={cn(
-            "shrink-0 flex items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium transition-colors cursor-pointer outline-none",
+            "min-w-0 max-w-full flex items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium transition-colors cursor-pointer outline-none",
             compact ? "h-[36px]" : "py-1 shadow-2xs border",
             isHistory
               ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
@@ -119,8 +119,8 @@ export function VersionControl({
                 : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50",
           )}
         >
-          {isHistory ? <History className="size-3.5 text-amber-600" /> : <Eye className="size-3.5 text-zinc-500" />}
-          <span className="font-semibold text-zinc-900">
+          {isHistory ? <History className="size-3.5 text-amber-600 shrink-0" /> : <Eye className="size-3.5 text-zinc-500 shrink-0" />}
+          <span className={cn("font-semibold text-zinc-900 truncate min-w-0", compact ? "max-w-[110px] sm:max-w-[140px] lg:max-w-[165px]" : "")}>
             V{selectedVersion.ordinal} — {selectedVersion.title.split("—")[0].trim()}
           </span>
           <span className={cn("text-zinc-500 font-normal max-w-[150px] truncate", compact ? "hidden" : "hidden sm:inline")}>
@@ -128,13 +128,13 @@ export function VersionControl({
           </span>
           <span
             className={cn(
-              "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+              "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold",
               isHistory ? "bg-amber-200/70 text-amber-900" : "bg-emerald-100 text-emerald-700",
             )}
           >
             {isHistory ? "History" : "Current"}
           </span>
-          <ChevronDown className="size-3 text-zinc-400" />
+          <ChevronDown className="size-3 text-zinc-400 shrink-0" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="w-80 mb-1">
           <DropdownMenuLabel>Review Versions</DropdownMenuLabel>
@@ -451,9 +451,6 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
                     getInitials(p.name)
                   )}
                 </span>
-                {p.online && (
-                  <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-                )}
               </span>
             );
           })}
@@ -521,7 +518,6 @@ export function PeopleControl({ participants, collaborationStatus = "connecting"
                           getInitials(p.name)
                         )}
                       </div>
-                      <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
                     </div>
 
                     <div className="min-w-0 flex-1">

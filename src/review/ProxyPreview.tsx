@@ -4,7 +4,7 @@ import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
 import type { AppMode, TextEdit, TextEditDraft, ToolId } from "./types";
-import { PREVIEW_API as API, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
+import { PREVIEW_API as API, consumePrewarmedPreviewSession, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -25,12 +25,18 @@ interface Props {
   highlightSelectors?: string[];
   activeHighlightSelector?: string | null;
   highlightScrollSeq?: number;
+  onScrollPositionChange?: (scrollY: number, maxScroll: number) => void;
+  syncScrollTarget?: { ratio: number; scrollY?: number; seq: number } | null;
+  compactPadding?: boolean;
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0 }: Props) {
+const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0, onScrollPositionChange, syncScrollTarget = null, compactPadding = false }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
+  const scrollCallbackRef = useRef(onScrollPositionChange);
+  scrollCallbackRef.current = onScrollPositionChange;
+  const lastSyncSeqRef = useRef(0);
   const [attempt, setAttempt] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
   const [phase, setPhase] = useState<Phase>("connecting");
@@ -137,6 +143,9 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         const maxX = Math.max(0, prev.width - prev.viewportWidth);
         const nextY = Math.max(0, Math.min(maxY, prev.y + dy));
         const nextX = Math.max(0, Math.min(maxX, prev.x + dx));
+        if (nextY !== prev.y) {
+          scrollCallbackRef.current?.(nextY, maxY);
+        }
         return nextY === prev.y && nextX === prev.x ? prev : { ...prev, x: nextX, y: nextY };
       });
       send("SCROLL", { x: dx, y: dy });
@@ -144,6 +153,21 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
   }, [session, phase, height, isBrowsing]);
+
+  // Apply external synchronized scroll position from sibling Compare pane or Locate action
+  useEffect(() => {
+    if (!syncScrollTarget || syncScrollTarget.seq === lastSyncSeqRef.current) return;
+    lastSyncSeqRef.current = syncScrollTarget.seq;
+    const maxY = Math.max(0, geometry.height - height);
+    const targetY =
+      maxY > 0
+        ? Math.round(Math.max(0, Math.min(1, syncScrollTarget.ratio)) * maxY)
+        : Math.max(0, syncScrollTarget.scrollY ?? 0);
+    setGeometry((prev) => (prev.y === targetY ? prev : { ...prev, y: targetY }));
+    if (session && phase === "live") {
+      send("SCROLL_TO", { y: targetY });
+    }
+  }, [syncScrollTarget, geometry.height, height, session, phase]);
 
   // Support keyboard navigation in inspect/comment modes (Arrow keys, PageUp/Down, Space, Home/End)
   useEffect(() => {
@@ -196,6 +220,15 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     currentPath.current = null;
     async function connect() {
       try {
+        if (attempt === 0) {
+          const prewarmed = consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath.current);
+          if (prewarmed && !disposed) {
+            id = prewarmed.id;
+            setSession(prewarmed);
+            setPhase("loading");
+            return;
+          }
+        }
         const ancestorOrigins = previewAncestors();
         const created = await readResponse(await fetch(API, {
           method: "POST", headers: { "content-type": "application/json" },
@@ -399,6 +432,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       const scrollDelta = (dy / availableTrack) * maxScroll;
       const targetY = Math.max(0, Math.min(maxScroll, scrollbarDragStart.current.startScrollY + scrollDelta));
       setGeometry((prev) => (prev.y === targetY ? prev : { ...prev, y: targetY }));
+      scrollCallbackRef.current?.(targetY, maxScroll);
       send("SCROLL_TO", { y: targetY });
     };
 
@@ -423,6 +457,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     const clickY = e.clientY - trackRect.top;
     const targetY = Math.max(0, Math.min(maxScroll, (clickY / trackRect.height) * maxScroll));
     setGeometry((prev) => (prev.y === targetY ? prev : { ...prev, y: targetY }));
+    scrollCallbackRef.current?.(targetY, maxScroll);
     send("SCROLL_TO", { y: targetY });
   };
 
@@ -433,7 +468,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       <textarea aria-label="Unsaved text edit" readOnly value={failedTextEdit.text} className="mt-2 w-full rounded border border-red-200 bg-white p-2" />
       <button type="button" className="underline" onClick={() => setFailedTextEdit(null)}>Dismiss draft</button>
     </div>}
-    <div ref={container} className="relative flex flex-1 items-center justify-center overflow-hidden p-3">
+    <div ref={container} className={`relative flex flex-1 items-center justify-center overflow-hidden ${compactPadding ? "p-1.5" : "p-3"}`}>
       {phase === "error" ? <div className="max-w-lg rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm" role="alert">
         <AlertCircle className="mx-auto mb-3 size-7 text-amber-600" /><h2 className="font-semibold text-zinc-900">Unable to load preview</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-600">{error}</p>

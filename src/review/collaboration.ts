@@ -1,5 +1,6 @@
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
-import type { Annotation, Comment, Issue, TextEdit } from "./types";
+import type { Annotation, Comment, Issue, IssueArea, Participant, TextEdit } from "./types";
 
 type Row = Record<string, unknown>;
 export function guestReviewerIdentity() {
@@ -17,6 +18,7 @@ export type ReviewOperation = {
   id: string;
   before: Row | null;
   after: Row | null;
+  fullAfter?: Row | null;
 };
 
 type ReactionOp = {
@@ -33,14 +35,36 @@ type ReactionOp = {
   };
 };
 
-type StoredBatch = {
+export type StoredBatch = {
   batchId: string;
   ts: string;
   ops: Array<ReviewOperation | ReactionOp>;
 };
 
+export type LiveDragState = {
+  id: string;
+  type: string;
+  anchorX: number;
+  anchorY: number;
+  area?: IssueArea;
+  versionId?: string;
+  pagePath?: string;
+};
+
+export type CollabSnapshot = {
+  issues: any[];
+  markups: any[];
+  textEdits: any[];
+  versions: any[];
+  pages: string[];
+  captures: any[];
+  events: any[];
+  members: any[];
+};
+
 const OP_SUMMARY = "__review_op_v1__";
 const LOCAL_OPS_PREFIX = "proofly-review-ops-v1:";
+const CLIENT_SESSION_ID = crypto.randomUUID();
 
 let activeScope: { projectId: string; versionId: string } = {
   projectId: "",
@@ -49,9 +73,407 @@ let activeScope: { projectId: string; versionId: string } = {
 
 const fallbackScopes = new Set<string>();
 const baseVersionIdByProject = new Map<string, string>();
+const memoryBatchesByProject = new Map<string, Map<string, StoredBatch>>();
+const memoryVersionOpsByProject = new Map<string, Map<string, any>>();
+const collabSnapshotByProject = new Map<string, CollabSnapshot>();
+let activeSupabaseChannel: RealtimeChannel | null = null;
+
+type CollabHandlers = {
+  onBatch?: (batch: StoredBatch) => void;
+  onVersionOp?: (op: any) => void;
+  onSnapshot?: (snapshot: CollabSnapshot) => void;
+  onLiveDrag?: (drag: LiveDragState | null) => void;
+  onPresence?: (participants: Participant[]) => void;
+};
+
+const projectSubscribers = new Map<string, Set<CollabHandlers>>();
+const projectStreams = new Map<string, EventSource>();
+
+let localBroadcast: BroadcastChannel | null = null;
+try {
+  if (typeof BroadcastChannel !== "undefined") {
+    localBroadcast = new BroadcastChannel("proofly-collab-v1");
+    localBroadcast.onmessage = (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object" || msg.senderId === CLIENT_SESSION_ID || !msg.projectId) return;
+      const projectId = String(msg.projectId);
+      if (msg.type === "review_op" && msg.batch) {
+        if (recordIncomingBatch(projectId, msg.batch)) {
+          notifySubscribers(projectId, h => h.onBatch?.(msg.batch));
+        }
+      } else if (msg.type === "version_op" && msg.op) {
+        if (recordIncomingVersionOp(projectId, msg.op)) {
+          notifySubscribers(projectId, h => h.onVersionOp?.(msg.op));
+        }
+      } else if (msg.type === "live_drag") {
+        emitIncomingLiveDrag(projectId, msg.drag ?? null);
+      }
+    };
+  }
+} catch {
+  // BroadcastChannel unavailable
+}
+
+function notifySubscribers(projectId: string, fn: (handlers: CollabHandlers) => void) {
+  const subs = projectSubscribers.get(projectId);
+  if (!subs) return;
+  for (const h of subs) {
+    try { fn(h); } catch {}
+  }
+}
+
+export function getCollabSessionId() {
+  return CLIENT_SESSION_ID;
+}
 
 export function setCollaborationScope(projectId: string, versionId: string) {
   activeScope = { projectId, versionId };
+}
+
+export function setCollaborationChannel(channel: RealtimeChannel | null) {
+  activeSupabaseChannel = channel;
+}
+
+function getProjectBatchMap(projectId: string): Map<string, StoredBatch> {
+  let map = memoryBatchesByProject.get(projectId);
+  if (!map) {
+    map = new Map<string, StoredBatch>();
+    for (const b of readLocalBatches(projectId)) {
+      if (b && b.batchId) map.set(b.batchId, b);
+    }
+    memoryBatchesByProject.set(projectId, map);
+  }
+  return map;
+}
+
+export function getProjectVersionOpMap(projectId: string): Map<string, any> {
+  let map = memoryVersionOpsByProject.get(projectId);
+  if (!map) {
+    map = new Map<string, any>();
+    memoryVersionOpsByProject.set(projectId, map);
+  }
+  return map;
+}
+
+export function getCachedCollabSnapshot(projectId: string): CollabSnapshot | undefined {
+  return collabSnapshotByProject.get(projectId);
+}
+
+export function recordIncomingBatch(projectId: string, batch: StoredBatch): boolean {
+  if (!projectId || !batch || typeof batch.batchId !== "string" || !Array.isArray(batch.ops)) return false;
+  const map = getProjectBatchMap(projectId);
+  if (map.has(batch.batchId)) return false;
+  map.set(batch.batchId, batch);
+  appendLocalBatch(projectId, batch);
+  return true;
+}
+
+export function recordIncomingVersionOp(projectId: string, op: any): boolean {
+  if (!projectId || !op || typeof op.opId !== "string") return false;
+  const map = getProjectVersionOpMap(projectId);
+  if (map.has(op.opId)) return false;
+  map.set(op.opId, op);
+  try {
+    const key = `proofly-version-ops-v1:${projectId}`;
+    const raw = localStorage.getItem(key);
+    const list = raw ? JSON.parse(raw) : [];
+    const filtered = Array.isArray(list) ? list.filter((item: any) => item.opId !== op.opId) : [];
+    filtered.push(op);
+    localStorage.setItem(key, JSON.stringify(filtered.slice(-200)));
+  } catch {}
+  return true;
+}
+
+function updateCachedSnapshot(projectId: string, incoming: Partial<CollabSnapshot>): { snap: CollabSnapshot; changed: boolean } {
+  const current: CollabSnapshot = collabSnapshotByProject.get(projectId) || {
+    issues: [],
+    markups: [],
+    textEdits: [],
+    versions: [],
+    pages: [],
+    captures: [],
+    events: [],
+    members: [],
+  };
+  let changed = false;
+  for (const key of ["issues", "markups", "textEdits", "versions", "pages", "captures", "events", "members"] as const) {
+    const arr = incoming[key];
+    if (Array.isArray(arr) && arr.length > 0 && !sameValue(current[key], arr)) {
+      (current as any)[key] = arr;
+      changed = true;
+    }
+  }
+  collabSnapshotByProject.set(projectId, current);
+  return { snap: current, changed };
+}
+
+function ensureProjectStream(projectId: string) {
+  if (!projectId || projectStreams.has(projectId) || typeof EventSource === "undefined") return;
+  try {
+    const es = new EventSource(`/api/collab/${encodeURIComponent(projectId)}/stream?sessionId=${encodeURIComponent(CLIENT_SESSION_ID)}`);
+    projectStreams.set(projectId, es);
+
+    es.addEventListener("init", (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data);
+        let addedBatch = false;
+        if (Array.isArray(data?.batches)) {
+          for (const b of data.batches) {
+            if (recordIncomingBatch(projectId, b)) addedBatch = true;
+          }
+        }
+        let addedVersionOp = false;
+        if (Array.isArray(data?.versionOps)) {
+          for (const op of data.versionOps) {
+            if (recordIncomingVersionOp(projectId, op)) addedVersionOp = true;
+          }
+        }
+        if (data?.snapshot) {
+          const { snap, changed } = updateCachedSnapshot(projectId, data.snapshot);
+          if (changed) notifySubscribers(projectId, h => h.onSnapshot?.(snap));
+        }
+        if (addedBatch) {
+          const latest = data.batches[data.batches.length - 1];
+          if (latest) notifySubscribers(projectId, h => h.onBatch?.(latest));
+        }
+        if (addedVersionOp) {
+          const latestOp = data.versionOps[data.versionOps.length - 1];
+          if (latestOp) notifySubscribers(projectId, h => h.onVersionOp?.(latestOp));
+        }
+        if (Array.isArray(data?.participants)) {
+          notifySubscribers(projectId, h => h.onPresence?.(data.participants));
+        }
+      } catch {}
+    });
+
+    es.addEventListener("review_op", (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data?.senderId === CLIENT_SESSION_ID || !data?.batch) return;
+        if (recordIncomingBatch(projectId, data.batch)) {
+          notifySubscribers(projectId, h => h.onBatch?.(data.batch));
+        }
+      } catch {}
+    });
+
+    es.addEventListener("version_op", (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data?.senderId === CLIENT_SESSION_ID || !data?.op) return;
+        if (recordIncomingVersionOp(projectId, data.op)) {
+          notifySubscribers(projectId, h => h.onVersionOp?.(data.op));
+        }
+      } catch {}
+    });
+
+    es.addEventListener("live_drag", (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data?.senderId === CLIENT_SESSION_ID) return;
+        emitIncomingLiveDrag(projectId, data.drag ?? null);
+      } catch {}
+    });
+
+    es.addEventListener("presence", (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (Array.isArray(data?.participants)) {
+          notifySubscribers(projectId, h => h.onPresence?.(data.participants));
+        }
+      } catch {}
+    });
+
+    es.addEventListener("snapshot", (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data?.senderId === CLIENT_SESSION_ID) return;
+        if (Array.isArray(data?.batches)) {
+          for (const b of data.batches) recordIncomingBatch(projectId, b);
+        }
+        if (Array.isArray(data?.versionOps)) {
+          for (const op of data.versionOps) recordIncomingVersionOp(projectId, op);
+        }
+        if (data?.snapshot) {
+          const { snap, changed } = updateCachedSnapshot(projectId, data.snapshot);
+          if (changed) notifySubscribers(projectId, h => h.onSnapshot?.(snap));
+        }
+      } catch {}
+    });
+  } catch {
+    // EventSource failed
+  }
+}
+
+export function subscribeCollabEvents(projectId: string, handlers: CollabHandlers): () => void {
+  if (!projectId) return () => {};
+  let subs = projectSubscribers.get(projectId);
+  if (!subs) {
+    subs = new Set();
+    projectSubscribers.set(projectId, subs);
+  }
+  subs.add(handlers);
+  ensureProjectStream(projectId);
+
+  return () => {
+    const current = projectSubscribers.get(projectId);
+    if (!current) return;
+    current.delete(handlers);
+    if (current.size === 0) {
+      projectSubscribers.delete(projectId);
+      const es = projectStreams.get(projectId);
+      if (es) {
+        try { es.close(); } catch {}
+        projectStreams.delete(projectId);
+      }
+    }
+  };
+}
+
+export async function fetchCollabRoomState(projectId: string): Promise<{
+  batches: StoredBatch[];
+  versionOps: any[];
+  snapshot: CollabSnapshot;
+  participants: Participant[];
+} | null> {
+  if (!projectId) return null;
+  try {
+    const res = await fetch(`/api/collab/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (Array.isArray(data?.batches)) {
+      for (const b of data.batches) recordIncomingBatch(projectId, b);
+    }
+    if (Array.isArray(data?.versionOps)) {
+      for (const op of data.versionOps) recordIncomingVersionOp(projectId, op);
+    }
+    const { snap } = updateCachedSnapshot(projectId, data?.snapshot || {});
+    return {
+      batches: Array.isArray(data?.batches) ? data.batches : [],
+      versionOps: Array.isArray(data?.versionOps) ? data.versionOps : [],
+      snapshot: snap,
+      participants: Array.isArray(data?.participants) ? data.participants : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function publishCollabSnapshot(projectId: string, snapshot: Partial<CollabSnapshot>) {
+  if (!projectId) return;
+  const { changed } = updateCachedSnapshot(projectId, snapshot);
+  if (!changed) return;
+  const batches = [...getProjectBatchMap(projectId).values()];
+  const versionOps = [...getProjectVersionOpMap(projectId).values()];
+  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "snapshot",
+      senderId: CLIENT_SESSION_ID,
+      ...snapshot,
+      batches,
+      versionOps,
+    }),
+  }).catch(() => {});
+}
+
+export function publishPresence(projectId: string, participant: Participant) {
+  if (!projectId) return;
+  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "presence",
+      senderId: CLIENT_SESSION_ID,
+      participant,
+    }),
+  }).catch(() => {});
+}
+
+export function emitIncomingLiveDrag(projectId: string, drag: LiveDragState | null) {
+  notifySubscribers(projectId, h => h.onLiveDrag?.(drag));
+  if (typeof window !== "undefined" && (!activeScope.projectId || projectId === activeScope.projectId)) {
+    window.dispatchEvent(new CustomEvent("proofly-live-drag", { detail: drag }));
+  }
+}
+
+export function publishLiveDrag(projectId: string, drag: LiveDragState | null) {
+  if (!projectId) return;
+  try {
+    localBroadcast?.postMessage({ type: "live_drag", projectId, senderId: CLIENT_SESSION_ID, drag });
+  } catch {}
+  try {
+    void activeSupabaseChannel?.send({
+      type: "broadcast",
+      event: "live_drag",
+      payload: { senderId: CLIENT_SESSION_ID, projectId, drag },
+    });
+  } catch {}
+  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "live_drag",
+      senderId: CLIENT_SESSION_ID,
+      drag,
+    }),
+  }).catch(() => {});
+}
+
+export function publishActiveLiveDrag(drag: LiveDragState | null) {
+  if (!activeScope.projectId) return;
+  publishLiveDrag(activeScope.projectId, drag);
+}
+
+export function publishVersionOp(projectId: string, op: any) {
+  if (!projectId || !op) return;
+  recordIncomingVersionOp(projectId, op);
+  try {
+    localBroadcast?.postMessage({ type: "version_op", projectId, senderId: CLIENT_SESSION_ID, op });
+  } catch {}
+  try {
+    void activeSupabaseChannel?.send({
+      type: "broadcast",
+      event: "version_op",
+      payload: { senderId: CLIENT_SESSION_ID, projectId, op },
+    });
+  } catch {}
+  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "version_op",
+      senderId: CLIENT_SESSION_ID,
+      op,
+    }),
+  }).catch(() => {});
+}
+
+function publishReviewBatch(projectId: string, batch: StoredBatch) {
+  if (!projectId) return;
+  const map = getProjectBatchMap(projectId);
+  map.set(batch.batchId, batch);
+  appendLocalBatch(projectId, batch);
+
+  try {
+    localBroadcast?.postMessage({ type: "review_op", projectId, senderId: CLIENT_SESSION_ID, batch });
+  } catch {}
+  try {
+    void activeSupabaseChannel?.send({
+      type: "broadcast",
+      event: "review_op",
+      payload: { senderId: CLIENT_SESSION_ID, projectId, batch },
+    });
+  } catch {}
+  void fetch(`/api/collab/${encodeURIComponent(projectId)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "review_op",
+      senderId: CLIENT_SESSION_ID,
+      batch,
+    }),
+  }).catch(() => {});
 }
 
 function readLocalBatches(projectId: string): StoredBatch[] {
@@ -82,7 +504,7 @@ function inferScopeFromOperations(operations: Array<ReviewOperation | ReactionOp
   let versionId = activeScope.versionId;
   for (const op of operations) {
     if (op.table === "reaction") continue;
-    const row = op.after || op.before;
+    const row = op.fullAfter || op.after || op.before;
     if (!row) continue;
     if (!projectId && typeof row.project_id === "string") projectId = row.project_id;
     if (!versionId && typeof row.version_id === "string") versionId = row.version_id;
@@ -96,16 +518,8 @@ function inferScopeFromOperations(operations: Array<ReviewOperation | ReactionOp
   return { projectId, versionId };
 }
 
-async function persistFallbackBatch(operations: Array<ReviewOperation | ReactionOp>): Promise<void> {
-  const { projectId, versionId } = inferScopeFromOperations(operations);
+async function persistFallbackBatchToSupabase(projectId: string, versionId: string, batch: StoredBatch): Promise<void> {
   if (!projectId) return;
-  const batch: StoredBatch = {
-    batchId: crypto.randomUUID(),
-    ts: new Date().toISOString(),
-    ops: operations,
-  };
-  appendLocalBatch(projectId, batch);
-
   const payload = JSON.stringify(batch);
   const cachedBaseVersionId = baseVersionIdByProject.get(projectId);
   const initialVersionId = cachedBaseVersionId || (/^[0-9a-f-]{36}$/i.test(versionId) ? versionId : null);
@@ -181,11 +595,12 @@ export function commentRow(comment: Comment, issueId: string): Row {
 }
 
 function diffRow(table: ReviewOperation["table"], id: string, before: Row | null, after: Row | null): ReviewOperation[] {
-  if (!before || !after) return [{ table, id, before, after }];
+  if (!before || !after) return [{ table, id, before, after, fullAfter: after }];
   const keys = Object.keys(after).filter(key => !sameValue(before[key], after[key]));
   return keys.length ? [{ table, id,
     before: Object.fromEntries(keys.map(key => [key, before[key] ?? null])),
     after: Object.fromEntries(keys.map(key => [key, after[key] ?? null])),
+    fullAfter: after,
   }] : [];
 }
 
@@ -220,18 +635,31 @@ export function annotationOperations(projectId: string, before: Annotation[], af
 }
 
 export function reverseOperations(operations: ReviewOperation[]): ReviewOperation[] {
-  return [...operations].reverse().map(op => ({ ...op, before: op.after, after: op.before }));
+  return [...operations].reverse().map(op => ({ ...op, before: op.after, after: op.before, fullAfter: op.before }));
 }
 
 export async function applyReviewOperations(operations: ReviewOperation[]): Promise<ReviewOperation[]> {
   if (!operations.length) return [];
   const { projectId, versionId } = inferScopeFromOperations(operations);
   const scopeKey = projectId && versionId ? `${projectId}:${versionId}` : "";
+  const batch: StoredBatch = {
+    batchId: crypto.randomUUID(),
+    ts: new Date().toISOString(),
+    ops: operations,
+  };
+
+  // Immediately broadcast across Gateway SSE, BroadcastChannel, and Supabase Realtime (<5ms)
+  if (projectId) {
+    publishReviewBatch(projectId, batch);
+  }
+
   if (scopeKey && fallbackScopes.has(scopeKey)) {
-    await persistFallbackBatch(operations);
+    await persistFallbackBatchToSupabase(projectId, versionId, batch);
     return operations;
   }
-  const { data, error } = await supabase.rpc("apply_review_operations", { operations }).abortSignal(AbortSignal.timeout(20_000));
+
+  const rpcOperations = operations.map(({ table, id, before, after }) => ({ table, id, before, after }));
+  const { data, error } = await supabase.rpc("apply_review_operations", { operations: rpcOperations }).abortSignal(AbortSignal.timeout(20_000));
   if (error) {
     const msg = error.message || "";
     if (
@@ -243,7 +671,7 @@ export async function applyReviewOperations(operations: ReviewOperation[]): Prom
       error.code === "23503"
     ) {
       if (scopeKey) fallbackScopes.add(scopeKey);
-      await persistFallbackBatch(operations);
+      await persistFallbackBatchToSupabase(projectId, versionId, batch);
       return operations;
     }
     if (error.code === "23505") throw new Error("This item was changed by another reviewer. Your edit was not saved. Review the latest version and try again.");
@@ -261,16 +689,27 @@ export async function applyReviewReaction(params: {
   added: boolean;
   actor: string;
 }): Promise<void> {
-  const scopeKey = activeScope.projectId && activeScope.versionId ? `${activeScope.projectId}:${activeScope.versionId}` : "";
-  if (scopeKey && fallbackScopes.has(scopeKey)) {
-    await persistFallbackBatch([
+  const { projectId, versionId } = activeScope;
+  const scopeKey = projectId && versionId ? `${projectId}:${versionId}` : "";
+  const batch: StoredBatch = {
+    batchId: crypto.randomUUID(),
+    ts: new Date().toISOString(),
+    ops: [
       {
         table: "reaction",
         id: crypto.randomUUID(),
         before: null,
         after: params,
       },
-    ]);
+    ],
+  };
+
+  if (projectId) {
+    publishReviewBatch(projectId, batch);
+  }
+
+  if (scopeKey && fallbackScopes.has(scopeKey)) {
+    await persistFallbackBatchToSupabase(projectId, versionId, batch);
     return;
   }
   const { error } = await supabase.rpc("set_review_reaction", {
@@ -282,14 +721,7 @@ export async function applyReviewReaction(params: {
     actor: params.actor,
   });
   if (error) {
-    await persistFallbackBatch([
-      {
-        table: "reaction",
-        id: crypto.randomUUID(),
-        before: null,
-        after: params,
-      },
-    ]);
+    await persistFallbackBatchToSupabase(projectId, versionId, batch);
   }
 }
 
@@ -362,8 +794,14 @@ export function mergeFallbackOperations(
   dbTextEdits: any[],
   activityRows: Array<{ id?: string; detail?: string | null; created_at?: string }>
 ): { issues: any[]; markups: Annotation[]; textEdits: TextEdit[] } {
+  const cachedSnap = collabSnapshotByProject.get(projectId);
+  const effectiveIssues = dbIssues.length > 0 ? dbIssues : (cachedSnap?.issues || []);
+  const effectiveMarkups = dbMarkups.length > 0 ? dbMarkups : (cachedSnap?.markups || []);
+  const effectiveTextEdits = dbTextEdits.length > 0 ? dbTextEdits : (cachedSnap?.textEdits || []);
+
   const issueMap = new Map<string, any>();
-  for (const row of dbIssues) {
+  for (const row of effectiveIssues) {
+    if (!row?.id) continue;
     issueMap.set(row.id, {
       ...row,
       comments: Array.isArray(row.comments) ? row.comments.map((c: any) => ({ ...c })) : [],
@@ -371,13 +809,13 @@ export function mergeFallbackOperations(
   }
 
   const markupMap = new Map<string, Annotation>();
-  for (const row of dbMarkups) {
+  for (const row of effectiveMarkups) {
     const payload = (row?.payload || row) as Annotation;
     if (payload?.id) markupMap.set(payload.id, payload);
   }
 
   const textEditMap = new Map<string, TextEdit>();
-  for (const row of dbTextEdits) {
+  for (const row of effectiveTextEdits) {
     if (row?.id) textEditMap.set(row.id, { ...row } as TextEdit);
   }
 
@@ -399,6 +837,12 @@ export function mergeFallbackOperations(
     }
   }
 
+  for (const [batchId, memBatch] of getProjectBatchMap(projectId).entries()) {
+    if (!batchesById.has(batchId)) {
+      batchesById.set(batchId, memBatch);
+    }
+  }
+
   for (const localBatch of readLocalBatches(projectId)) {
     if (!batchesById.has(localBatch.batchId)) {
       batchesById.set(localBatch.batchId, localBatch);
@@ -415,11 +859,14 @@ export function mergeFallbackOperations(
           issueMap.delete(op.id);
         } else {
           const existing = issueMap.get(op.id);
+          const full = (op as ReviewOperation).fullAfter || {};
+          if (!existing && !full.project_id && !op.after.project_id) continue;
           issueMap.set(op.id, {
             id: op.id,
             created_at: existing?.created_at || ts,
             updated_at: ts,
             comments: existing?.comments || [],
+            ...full,
             ...(existing || {}),
             ...op.after,
           });
@@ -432,7 +879,8 @@ export function mergeFallbackOperations(
             }
           }
         } else {
-          const targetIssueId = (op.after.issue_id as string) || (op.before?.issue_id as string);
+          const full = (op as ReviewOperation).fullAfter || {};
+          const targetIssueId = (op.after.issue_id as string) || (full.issue_id as string) || (op.before?.issue_id as string);
           let parentIssue = targetIssueId ? issueMap.get(targetIssueId) : undefined;
           if (!parentIssue) {
             for (const issue of issueMap.values()) {
@@ -447,6 +895,7 @@ export function mergeFallbackOperations(
             const idx = parentIssue.comments.findIndex((c: any) => c.id === op.id);
             if (idx >= 0) {
               parentIssue.comments[idx] = {
+                ...full,
                 ...parentIssue.comments[idx],
                 ...op.after,
                 edited_at: ts,
@@ -455,18 +904,21 @@ export function mergeFallbackOperations(
               parentIssue.comments.push({
                 id: op.id,
                 created_at: ts,
+                ...full,
                 ...op.after,
               });
             }
           }
         }
       } else if (op.table === "review_markups") {
+        const full = (op as ReviewOperation).fullAfter || {};
         if (op.after === null) {
           markupMap.delete(op.id);
-        } else if (op.after.payload) {
-          markupMap.set(op.id, op.after.payload as Annotation);
+        } else if (op.after.payload || full.payload) {
+          markupMap.set(op.id, (op.after.payload || full.payload) as Annotation);
         }
       } else if (op.table === "review_text_edits") {
+        const full = (op as ReviewOperation).fullAfter || {};
         if (op.after === null) {
           textEditMap.delete(op.id);
         } else {
@@ -475,6 +927,7 @@ export function mergeFallbackOperations(
             id: op.id,
             created_at: existing?.created_at || ts,
             updated_at: ts,
+            ...full,
             ...(existing || {}),
             ...op.after,
           } as unknown as TextEdit);

@@ -3,7 +3,17 @@ import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
 import { reviewSession, setReviewSession } from "@/lib/reviewSessions";
-import { sameValue } from "./collaboration";
+import {
+  fetchCollabRoomState,
+  getCachedCollabSnapshot,
+  getProjectVersionOpMap,
+  publishCollabSnapshot,
+  publishVersionOp,
+  recordIncomingVersionOp,
+  sameValue,
+  subscribeCollabEvents,
+} from "./collaboration";
+import { DEMO_PROJECT_ID, DEMO_SEED_VERSIONS } from "./demoSeed";
 import type { ReviewVersion } from "./types";
 
 export interface VersionPage {
@@ -49,6 +59,7 @@ function appendLocalVersionOp(projectId: string, op: VersionOpRecord) {
 
 async function persistVersionOp(projectId: string, baseDbVersionId: string | undefined, op: VersionOpRecord) {
   appendLocalVersionOp(projectId, op);
+  publishVersionOp(projectId, op);
   const payload = JSON.stringify(op);
   let targetDbVersionId = baseDbVersionId;
   if (!targetDbVersionId) {
@@ -127,12 +138,12 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
         }).abortSignal(signal);
       }
 
-      if (grant.error) throw grant.error;
+      if (grant.error && projectId !== DEMO_PROJECT_ID) throw grant.error;
       if (signal.aborted) throw new Error("Review session was cancelled.");
       if (grant.data?.sessionToken) setReviewSession(projectId, grant.data.sessionToken);
       grantedVersion.current = grant.data?.versionId || null;
 
-      const [rows, pageRows, captureRows, owner, health, eventRows, versionOpRows, projRow, sessionRes] = await Promise.all([
+      const [rows, pageRows, captureRows, owner, health, eventRows, versionOpRows, projRow, sessionRes, roomState] = await Promise.all([
         supabase.from("review_versions").select("*").eq("project_id", projectId).order("ordinal", { ascending: false }).abortSignal(signal),
         supabase.from("project_pages").select("pathname").eq("project_id", projectId).order("pathname").abortSignal(signal),
         supabase.from("version_pages").select("*, review_versions!inner(project_id)").eq("review_versions.project_id", projectId).abortSignal(signal),
@@ -142,36 +153,53 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
         supabase.from("activity_events").select("id,detail,created_at").eq("project_id", projectId).eq("summary", VERSION_OP_SUMMARY).order("created_at", { ascending: true }).abortSignal(signal),
         supabase.from("projects").select("owner_id, website_url").eq("id", projectId).abortSignal(signal).maybeSingle(),
         supabase.auth.getSession(),
+        fetchCollabRoomState(projectId),
       ]);
-      for (const result of [rows, pageRows, captureRows, owner, health, eventRows]) if (result.error) throw result.error;
+      if (projectId !== DEMO_PROJECT_ID) {
+        for (const result of [rows, pageRows, captureRows, owner, health, eventRows]) if (result.error) throw result.error;
+      }
 
-      const dbRows = rows.data || [];
+      const collabSnap = roomState?.snapshot || getCachedCollabSnapshot(projectId);
+      const rawDbRows = rows.data || [];
+      if (rawDbRows.length > 0) {
+        publishCollabSnapshot(projectId, {
+          versions: rawDbRows,
+          pages: (pageRows.data || []).map(row => row.pathname),
+          captures: captureRows.data || [],
+          events: eventRows.data || [],
+        });
+      }
+      const dbRows: any[] = rawDbRows.length > 0 ? rawDbRows : (collabSnap?.versions || []);
       const hasAnyCurrent = dbRows.some(r => r.is_current);
-      const next: ReviewVersion[] = dbRows.map(row => {
-        const contextEntry = (health.data || []).find((entry: { id: string }) => entry.id === row.id);
-        const autoPromoteV1 = row.ordinal === 1 && row.state === "draft" && !row.published_at && !hasAnyCurrent;
-        return {
-          id: row.id,
-          ordinal: row.ordinal,
-          title: row.ordinal === 1 && row.title === "Initial review" ? "Version 1" : row.title,
-          notes: row.notes || "",
-          state: autoPromoteV1 ? "in-review" : row.state,
-          createdBy: contextEntry?.creator || "Project owner",
-          createdAt: new Date(row.created_at).toLocaleString(),
-          isCurrent: autoPromoteV1 ? true : row.is_current,
-          revision: row.revision,
-          baselineStatus: "READY",
-          baselineError: undefined,
-          baselineDigest: row.baseline_digest,
-          capturedAt: row.captured_at || row.created_at,
-          websiteUrl: row.website_url || projRow.data?.website_url || "",
-          pageScope: row.page_scope?.length ? row.page_scope : ["/"],
-          connectionChanged: false,
-          approval: contextEntry?.approval,
-          requiredIssueIds: contextEntry?.requiredIssueIds,
-          observation: contextEntry?.observation,
-        };
-      });
+      const next: ReviewVersion[] = dbRows.length > 0
+        ? dbRows.map(row => {
+            const contextEntry = (health.data || []).find((entry: { id: string }) => entry.id === row.id);
+            const autoPromoteV1 = row.ordinal === 1 && row.state === "draft" && !row.published_at && !hasAnyCurrent;
+            return {
+              id: row.id,
+              ordinal: row.ordinal,
+              title: row.ordinal === 1 && row.title === "Initial review" ? "Version 1" : row.title,
+              notes: row.notes || "",
+              state: autoPromoteV1 ? "in-review" : row.state,
+              createdBy: contextEntry?.creator || "Project owner",
+              createdAt: new Date(row.created_at).toLocaleString(),
+              isCurrent: autoPromoteV1 ? true : row.is_current,
+              revision: row.revision,
+              baselineStatus: "READY",
+              baselineError: undefined,
+              baselineDigest: row.baseline_digest,
+              capturedAt: row.captured_at || row.created_at,
+              websiteUrl: row.website_url || projRow.data?.website_url || "",
+              pageScope: row.page_scope?.length ? row.page_scope : ["/"],
+              connectionChanged: false,
+              approval: contextEntry?.approval,
+              requiredIssueIds: contextEntry?.requiredIssueIds,
+              observation: contextEntry?.observation,
+            };
+          })
+        : projectId === DEMO_PROJECT_ID
+          ? DEMO_SEED_VERSIONS.map(v => ({ ...v, pageScope: [...v.pageScope] }))
+          : [];
 
       const opsById = new Map<string, VersionOpRecord>();
       for (const row of versionOpRows.data || []) {
@@ -189,6 +217,18 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
       for (const localOp of readLocalVersionOps(projectId)) {
         if (!opsById.has(localOp.opId)) {
           opsById.set(localOp.opId, localOp);
+        }
+      }
+      for (const [opId, memOp] of getProjectVersionOpMap(projectId).entries()) {
+        if (!opsById.has(opId) && memOp && memOp.action && memOp.versionId) {
+          opsById.set(opId, memOp as VersionOpRecord);
+        }
+      }
+      if (Array.isArray(roomState?.versionOps)) {
+        for (const remoteOp of roomState.versionOps) {
+          if (remoteOp && remoteOp.opId && remoteOp.action && remoteOp.versionId && !opsById.has(remoteOp.opId)) {
+            opsById.set(remoteOp.opId, remoteOp as VersionOpRecord);
+          }
         }
       }
 
@@ -254,13 +294,20 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
 
       next.sort((a, b) => b.ordinal - a.ordinal);
       const rawPages = (pageRows.data || []).map(row => row.pathname);
-      const mergedPages = rawPages.length ? rawPages : ["/"];
+      const mergedPages = rawPages.length
+        ? rawPages
+        : collabSnap?.pages?.length
+          ? collabSnap.pages
+          : projectId === DEMO_PROJECT_ID
+            ? ["/", "/en/default", "/en/default/products"]
+            : ["/"];
       const isSignedIn = Boolean(sessionRes.data?.session?.user);
-      const canManageProject = Boolean(owner.data) || (isSignedIn && !projRow.data?.owner_id);
+      const canManageProject = projectId === DEMO_PROJECT_ID || Boolean(owner.data) || (isSignedIn && !projRow.data?.owner_id);
 
       return () => {
-        const nextCaptures = captureRows.data || [];
-        const nextEvents = [...syntheticEvents, ...(eventRows.data || [])];
+        const nextCaptures = (captureRows.data && captureRows.data.length > 0) ? captureRows.data : (collabSnap?.captures || []);
+        const baseEvents = (eventRows.data && eventRows.data.length > 0) ? eventRows.data : (collabSnap?.events || []);
+        const nextEvents = [...syntheticEvents, ...baseEvents];
         setLoadedProject(projectId);
         setVersions(prev => sameValue(prev, next) ? prev : next);
         setPages(prev => sameValue(prev, mergedPages) ? prev : mergedPages);
@@ -279,16 +326,36 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
       };
     }, failure => { setError(versionError(failure)); setLoading(false); });
     refreshRef.current = loop.refresh;
-    const connection = openRealtimeChannel(`proofly:versions:${projectId}`, { config: {} }, channel => {
+    const unsubscribeCollab = subscribeCollabEvents(projectId, {
+      onVersionOp: () => void loop.refresh(),
+      onSnapshot: (snap) => {
+        if (!initialized.current && snap?.versions?.length) {
+          void loop.refresh();
+        }
+      },
+    });
+    const connection = openRealtimeChannel(`proofly:versions:${projectId}`, { config: { broadcast: { self: false } } }, channel => {
+      channel.on("broadcast", { event: "version_op" }, (msg) => {
+        const op = msg?.payload?.op || msg?.op;
+        if (op && recordIncomingVersionOp(projectId, op)) {
+          void loop.refresh();
+        }
+      });
       channel.on("postgres_changes", { event: "*", schema: "public", table: "review_versions", filter: `project_id=eq.${projectId}` }, () => void loop.refresh());
       channel.on("postgres_changes", { event: "*", schema: "public", table: "activity_events", filter: `project_id=eq.${projectId}` }, (payload) => {
         if (payload?.new && (payload.new as any).summary && (payload.new as any).summary !== VERSION_OP_SUMMARY) return;
         void loop.refresh();
       });
-      channel.subscribe(() => void loop.refresh());
+      let subscribedOnce = false;
+      channel.subscribe(state => {
+        if (state === "SUBSCRIBED") {
+          if (subscribedOnce) void loop.refresh();
+          subscribedOnce = true;
+        }
+      });
     });
     void loop.refresh();
-    return () => { loop.dispose(); connection.dispose(); refreshRef.current = async () => {}; };
+    return () => { unsubscribeCollab(); loop.dispose(); connection.dispose(); refreshRef.current = async () => {}; };
   }, [projectId, reviewToken, historyGrant]);
 
   // Back/forward navigation respects explicit links without silently switching
@@ -299,7 +366,9 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
       setInvalidLink(!versions.some(v => v.id === requestedVersion));
     }
   }, [requestedVersion, versions]);
-  useEffect(() => { void refresh(); }, [requestedVersion, refresh]);
+  useEffect(() => {
+    if (initialized.current) void refresh();
+  }, [requestedVersion, refresh]);
   const select = useCallback((id: string) => { setSelectedId(id); setInvalidLink(false); }, []);
   async function mutation<T>(run: () => PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
     if (pendingMutation.current) throw new Error("Wait for the current version change to finish.");

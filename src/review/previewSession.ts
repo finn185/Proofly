@@ -75,3 +75,84 @@ export async function preparePreviewSession(data: PreviewSession, id: string, an
   }
   return { id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote };
 }
+
+const prewarmCache = new Map<string, { session?: PreviewSession; promise?: Promise<PreviewSession | null> }>();
+
+export function prewarmPreviewSession(projectId: string, websiteUrl: string): Promise<PreviewSession | null> {
+  if (typeof window === "undefined" || !projectId || !websiteUrl) return Promise.resolve(null);
+  const key = `${projectId}:${websiteUrl}`;
+  const existing = prewarmCache.get(key);
+  if (existing?.session && existing.session.expiresAt > Date.now() + 60_000) {
+    return Promise.resolve(existing.session);
+  }
+  if (existing?.promise) return existing.promise;
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20_000);
+  const promise = (async (): Promise<PreviewSession | null> => {
+    try {
+      const ancestorOrigins = previewAncestors();
+      const created = await readPreviewResponse(
+        await fetch(PREVIEW_API, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            projectId,
+            websiteUrl,
+            appOrigin: window.location.origin,
+            ancestorOrigins,
+          }),
+          signal: controller.signal,
+        })
+      );
+      if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) return null;
+      while (!controller.signal.aborted) {
+        const data = await readPreviewResponse(
+          await fetch(`${PREVIEW_API}/${created.id}`, { signal: controller.signal, cache: "no-store" })
+        );
+        if (data.status === "PREVIEW_AVAILABLE") {
+          const ready = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, null);
+          prewarmCache.set(key, { session: ready });
+          return ready;
+        }
+        if (data.status !== "PROBING") return null;
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
+      }
+      return null;
+    } catch {
+      prewarmCache.delete(key);
+      return null;
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  })();
+
+  prewarmCache.set(key, { promise });
+  return promise;
+}
+
+export function consumePrewarmedPreviewSession(
+  projectId: string,
+  websiteUrl: string,
+  resumePath: string | null = null
+): PreviewSession | null {
+  const key = `${projectId}:${websiteUrl}`;
+  const entry = prewarmCache.get(key);
+  if (!entry?.session) return null;
+  prewarmCache.delete(key);
+  if (entry.session.expiresAt <= Date.now() + 30_000) return null;
+  if (!resumePath) return entry.session;
+  try {
+    const preview = new URL(entry.session.previewUrl);
+    const route = new URL(resumePath, "https://preview.invalid");
+    if (route.origin === "https://preview.invalid" && !route.pathname.startsWith("/__proofly__/")) {
+      preview.pathname = (entry.session.remote ? `/__proofly__/s/${entry.session.id}` : "") + route.pathname;
+      preview.search = route.search;
+      preview.hash = route.hash;
+    }
+    return { ...entry.session, previewUrl: preview.href };
+  } catch {
+    return entry.session;
+  }
+}
+

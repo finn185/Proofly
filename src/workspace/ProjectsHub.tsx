@@ -35,6 +35,7 @@ import {
   Shell,
 } from "./WorkspaceUI";
 import { IssuesFullTable, TaskDetailDrawer } from "./FeedbackViews";
+import { DEMO_PROJECT_ID } from "@/review/demoSeed";
 import ProjectThumbnail from "./ProjectThumbnail";
 
 export function WorkspaceDashboard({
@@ -69,7 +70,7 @@ export function WorkspaceDashboard({
   const active = data.projects.filter((project) => !project.archived);
   const activeIds = new Set(active.map((project) => project.id));
   const issues = data.issues.filter((issue) =>
-    activeIds.has(issue.projectId || "proj_demo"),
+    activeIds.has(issue.projectId || DEMO_PROJECT_ID),
   );
   const open = issues.filter((issue) => issue.status !== "done");
   const attention = active.filter(
@@ -98,7 +99,7 @@ export function WorkspaceDashboard({
           .includes(search.toLowerCase()) &&
         ((priority === "all" && status === "all" && range === "all") ||
           filteredIssues.some(
-            (issue) => (issue.projectId || "proj_demo") === project.id,
+            (issue) => (issue.projectId || DEMO_PROJECT_ID) === project.id,
           )),
     )
     .sort((a, b) =>
@@ -110,7 +111,7 @@ export function WorkspaceDashboard({
     );
   const selected = data.issues.find((issue) => issue.id === selectedId);
   const selectedProject = data.projects.find(
-    (project) => project.id === (selected?.projectId || "proj_demo"),
+    (project) => project.id === (selected?.projectId || DEMO_PROJECT_ID),
   );
   const pages = Math.max(1, Math.ceil(projects.length / 6));
   const safePage = Math.min(page, pages);
@@ -373,7 +374,17 @@ export function WorkspaceDashboard({
             <div className="ws-empty-clean">
               <Folder size={28} />
               <h3>No projects found</h3>
-              <p>Try another search or create a new project.</p>
+              <p>Create your first project or explore the live Saleor Storefront demo.</p>
+              <div style={{ display: "flex", gap: "10px", justifyContent: "center", marginTop: "14px", flexWrap: "wrap" }}>
+                <Link to="/projects/new" className="ws-btn-primary">
+                  <Plus size={16} />
+                  Create Project
+                </Link>
+                <Link to="/r/demo" className="ws-sub-btn">
+                  Explore Saleor Demo
+                  <ExternalLink size={14} />
+                </Link>
+              </div>
             </div>
           )}
           {pages > 1 && (

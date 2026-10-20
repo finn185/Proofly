@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { publicUrl, ProxyError, safeError } from './policy.mjs';
@@ -7,6 +8,87 @@ import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.m
 
 const SESSION_TTL = 20 * 60_000;
 const API = '/api/preview-sessions';
+const COLLAB_API = '/api/collab';
+const COLLAB_STORE_FILE = path.resolve(process.cwd(), 'node_modules/.cache/proofly-collab-store.json');
+
+const collabRooms = new Map();
+let collabSaveTimer = null;
+
+function loadCollabStore() {
+  try {
+    if (!fs.existsSync(COLLAB_STORE_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(COLLAB_STORE_FILE, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [projectId, data] of Object.entries(parsed)) {
+      if (!data || typeof data !== 'object') continue;
+      const room = getCollabRoom(projectId);
+      if (Array.isArray(data.batches)) {
+        for (const b of data.batches) {
+          if (b && b.batchId) room.batches.set(b.batchId, b);
+        }
+      }
+      if (Array.isArray(data.versionOps)) {
+        for (const op of data.versionOps) {
+          if (op && op.opId) room.versionOps.set(op.opId, op);
+        }
+      }
+      if (data.snapshot && typeof data.snapshot === 'object') {
+        room.snapshot = { ...room.snapshot, ...data.snapshot };
+      }
+    }
+  } catch {
+    // ignore corrupt cache file
+  }
+}
+
+function scheduleSaveCollabStore() {
+  if (collabSaveTimer) return;
+  collabSaveTimer = setTimeout(() => {
+    collabSaveTimer = null;
+    try {
+      const dir = path.dirname(COLLAB_STORE_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const out = {};
+      for (const [projectId, room] of collabRooms.entries()) {
+        out[projectId] = {
+          batches: [...room.batches.values()].slice(-600),
+          versionOps: [...room.versionOps.values()].slice(-200),
+          snapshot: room.snapshot,
+        };
+      }
+      fs.writeFileSync(COLLAB_STORE_FILE, JSON.stringify(out), 'utf8');
+    } catch {
+      // ignore disk write errors in read-only sandboxes
+    }
+  }, 150);
+  collabSaveTimer.unref?.();
+}
+
+function getCollabRoom(projectId) {
+  let room = collabRooms.get(projectId);
+  if (!room) {
+    room = {
+      batches: new Map(),
+      versionOps: new Map(),
+      snapshot: {
+        issues: [],
+        markups: [],
+        textEdits: [],
+        versions: [],
+        pages: [],
+        captures: [],
+        events: [],
+        members: [],
+      },
+      participants: new Map(),
+      clients: new Set(),
+    };
+    collabRooms.set(projectId, room);
+  }
+  return room;
+}
+
+loadCollabStore();
 const json = (response, status, body) => {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   response.end(JSON.stringify(body));
@@ -436,10 +518,208 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
     }
   }
 
+  async function handleCollabApi(request, response) {
+    const rawHost = request.headers.host ?? '127.0.0.1';
+    const url = new URL(request.url ?? '/', `http://${rawHost}`);
+    const origin = request.headers.origin || '*';
+    const corsHeaders = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'Content-Type, Accept, Authorization',
+      'cache-control': 'no-store',
+    };
+
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, corsHeaders);
+      response.end();
+      return;
+    }
+
+    const match = /^\/api\/collab\/([a-zA-Z0-9_-]{1,100})(?:\/(stream))?$/.exec(url.pathname);
+    if (!match) {
+      response.writeHead(404, { ...corsHeaders, 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: 'NOT_FOUND' }));
+      return;
+    }
+
+    const projectId = match[1];
+    const isStream = match[2] === 'stream';
+    const room = getCollabRoom(projectId);
+
+    const activeParticipants = () => {
+      const now = Date.now();
+      const byId = new Map();
+      for (const [sid, entry] of room.participants.entries()) {
+        if (now - entry.updatedAt > 90_000) {
+          room.participants.delete(sid);
+          continue;
+        }
+        if (entry.participant?.id) {
+          byId.set(entry.participant.id, { ...entry.participant, online: true });
+        }
+      }
+      return [...byId.values()];
+    };
+
+    const broadcastToRoom = (event, payload, excludeSessionId = null) => {
+      const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+      for (const client of room.clients) {
+        if (excludeSessionId && client.sessionId === excludeSessionId) continue;
+        try {
+          client.response.write(frame);
+        } catch {
+          room.clients.delete(client);
+        }
+      }
+    };
+
+    if (isStream && request.method === 'GET') {
+      const sessionId = url.searchParams.get('sessionId') || randomBytes(8).toString('hex');
+      response.writeHead(200, {
+        ...corsHeaders,
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'connection': 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      response.flushHeaders?.();
+
+      const client = { sessionId, response };
+      room.clients.add(client);
+
+      const initPayload = {
+        batches: [...room.batches.values()],
+        versionOps: [...room.versionOps.values()],
+        snapshot: room.snapshot,
+        participants: activeParticipants(),
+      };
+      response.write(`event: init\ndata: ${JSON.stringify(initPayload)}\n\n`);
+
+      const keepAlive = setInterval(() => {
+        try {
+          response.write(': keepalive\n\n');
+        } catch {
+          clearInterval(keepAlive);
+          room.clients.delete(client);
+        }
+      }, 15_000);
+      keepAlive.unref?.();
+
+      request.on('close', () => {
+        clearInterval(keepAlive);
+        room.clients.delete(client);
+        if (room.participants.delete(sessionId)) {
+          broadcastToRoom('presence', { participants: activeParticipants() });
+        }
+      });
+      return;
+    }
+
+    if (request.method === 'GET') {
+      response.writeHead(200, { ...corsHeaders, 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({
+        batches: [...room.batches.values()],
+        versionOps: [...room.versionOps.values()],
+        snapshot: room.snapshot,
+        participants: activeParticipants(),
+      }));
+      return;
+    }
+
+    if (request.method === 'POST') {
+      let raw = '';
+      for await (const chunk of request) {
+        raw += chunk;
+        if (raw.length > 2_000_000) {
+          response.writeHead(413, { ...corsHeaders, 'content-type': 'application/json; charset=utf-8' });
+          response.end(JSON.stringify({ error: 'PAYLOAD_TOO_LARGE' }));
+          return;
+        }
+      }
+      let body;
+      try { body = JSON.parse(raw); } catch {
+        response.writeHead(400, { ...corsHeaders, 'content-type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ error: 'INVALID_JSON' }));
+        return;
+      }
+
+      const senderId = typeof body?.senderId === 'string' ? body.senderId : null;
+      const type = body?.type;
+
+      if (type === 'review_op' && body.batch && typeof body.batch.batchId === 'string') {
+        room.batches.set(body.batch.batchId, body.batch);
+        if (room.batches.size > 800) {
+          const firstKey = room.batches.keys().next().value;
+          if (firstKey) room.batches.delete(firstKey);
+        }
+        scheduleSaveCollabStore();
+        broadcastToRoom('review_op', { senderId, batch: body.batch }, senderId);
+      } else if (type === 'version_op' && body.op && typeof body.op.opId === 'string') {
+        room.versionOps.set(body.op.opId, body.op);
+        scheduleSaveCollabStore();
+        broadcastToRoom('version_op', { senderId, op: body.op }, senderId);
+      } else if (type === 'live_drag') {
+        broadcastToRoom('live_drag', { senderId, drag: body.drag ?? null }, senderId);
+      } else if (type === 'presence' && body.participant && senderId) {
+        room.participants.set(senderId, { participant: body.participant, updatedAt: Date.now() });
+        broadcastToRoom('presence', { participants: activeParticipants() });
+      } else if (type === 'snapshot') {
+        let changed = false;
+        for (const key of ['issues', 'markups', 'textEdits', 'versions', 'pages', 'captures', 'events', 'members']) {
+          if (Array.isArray(body[key]) && body[key].length > 0) {
+            if (JSON.stringify(room.snapshot[key]) !== JSON.stringify(body[key])) {
+              room.snapshot[key] = body[key];
+              changed = true;
+            }
+          }
+        }
+        if (Array.isArray(body.batches)) {
+          for (const b of body.batches) {
+            if (b && b.batchId && !room.batches.has(b.batchId)) {
+              room.batches.set(b.batchId, b);
+              changed = true;
+            }
+          }
+        }
+        if (Array.isArray(body.versionOps)) {
+          for (const op of body.versionOps) {
+            if (op && op.opId && !room.versionOps.has(op.opId)) {
+              room.versionOps.set(op.opId, op);
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          scheduleSaveCollabStore();
+          broadcastToRoom('snapshot', {
+            senderId,
+            batches: [...room.batches.values()],
+            versionOps: [...room.versionOps.values()],
+            snapshot: room.snapshot,
+          }, senderId);
+        }
+      }
+
+      response.writeHead(200, { ...corsHeaders, 'content-type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    response.writeHead(405, { ...corsHeaders, 'content-type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify({ error: 'METHOD_NOT_ALLOWED' }));
+  }
+
   return {
     middleware(request, response, next) {
       if (request.url?.startsWith('/__proofly__/s/')) {
         void servePreview(request, response).catch((error) => previewFailure(request, response, error));
+        return;
+      }
+      if (request.url?.startsWith(COLLAB_API)) {
+        void handleCollabApi(request, response).catch((error) => {
+          const failure = safeError(error);
+          if (!response.headersSent) json(response, failure.status, { error: failure.code, message: failure.message });
+        });
         return;
       }
       if (!request.url?.startsWith(API)) return next();
