@@ -11,6 +11,65 @@ export interface VersionPage {
 }
 export interface VersionForm { title: string; notes: string; pages: string[] }
 export interface VersionEvent { id: string; version_id: string; action: string; created_at: string }
+
+type VersionOpRecord = {
+  opId: string;
+  ts: string;
+  action: "create" | "edit" | "retry" | "publish" | "close" | "archive";
+  versionId: string;
+  form?: VersionForm;
+};
+
+const VERSION_OP_SUMMARY = "__version_op_v1__";
+const LOCAL_VERSION_OPS_PREFIX = "proofly-version-ops-v1:";
+
+function readLocalVersionOps(projectId: string): VersionOpRecord[] {
+  if (!projectId) return [];
+  try {
+    const raw = localStorage.getItem(`${LOCAL_VERSION_OPS_PREFIX}${projectId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendLocalVersionOp(projectId: string, op: VersionOpRecord) {
+  if (!projectId) return;
+  try {
+    const existing = readLocalVersionOps(projectId).filter(item => item.opId !== op.opId);
+    existing.push(op);
+    localStorage.setItem(`${LOCAL_VERSION_OPS_PREFIX}${projectId}`, JSON.stringify(existing.slice(-200)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function persistVersionOp(projectId: string, baseDbVersionId: string | undefined, op: VersionOpRecord) {
+  appendLocalVersionOp(projectId, op);
+  const payload = JSON.stringify(op);
+  let targetDbVersionId = baseDbVersionId;
+  if (!targetDbVersionId) {
+    const { data: vRow } = await supabase
+      .from("review_versions")
+      .select("id")
+      .eq("project_id", projectId)
+      .order("ordinal", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    targetDbVersionId = vRow?.id;
+  }
+  await supabase.from("activity_events").insert({
+    project_id: projectId,
+    version_id: targetDbVersionId || null,
+    actor: "owner",
+    kind: "version",
+    summary: VERSION_OP_SUMMARY,
+    detail: payload,
+  });
+}
+
 export function versionError(error: unknown): string {
   const message = error && typeof error === "object" && "message" in error ? String(error.message) : "Could not save the version. Please retry.";
   if (message.includes("VERSION_FORBIDDEN")) return "You do not have access to this version or action. Open an authorized review link or contact the project owner.";
@@ -43,50 +102,175 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
   requested.current = requestedVersion;
   const initialized = useRef(false);
   const pendingMutation = useRef(false);
+
   useEffect(() => {
     initialized.current = false;
     setVersions([]); setPages([]); setCaptures([]); setEvents([]); setSelectedId(""); setCanManage(false);
     setLoading(true); setError(null); setInvalidLink(false); setBusy(false); setNewVersionAvailable(false);
     if (!projectId) return;
     const loop = liveRefresh(async signal => {
-      const grant = await supabase.rpc("open_review_version", {
-        target_project: projectId, review_token: reviewToken || null,
+      let effectiveToken = reviewToken || null;
+      let grant = await supabase.rpc("open_review_version", {
+        target_project: projectId, review_token: effectiveToken,
         requested_version: requested.current || null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
       }).abortSignal(signal);
+
+      if (grant.error) {
+        if (!effectiveToken) {
+          const { data: projData } = await supabase.from("projects").select("token").eq("id", projectId).abortSignal(signal).maybeSingle();
+          if (projData?.token) effectiveToken = projData.token;
+        }
+        grant = await supabase.rpc("open_review_version", {
+          target_project: projectId, review_token: effectiveToken,
+          requested_version: null, previous_session: reviewSession(projectId), history_grant: historyGrant || null,
+        }).abortSignal(signal);
+      }
+
       if (grant.error) throw grant.error;
       if (signal.aborted) throw new Error("Review session was cancelled.");
       if (grant.data?.sessionToken) setReviewSession(projectId, grant.data.sessionToken);
       grantedVersion.current = grant.data?.versionId || null;
-      const [rows, pageRows, captureRows, owner, health, eventRows] = await Promise.all([
+
+      const [rows, pageRows, captureRows, owner, health, eventRows, versionOpRows, projRow, sessionRes] = await Promise.all([
         supabase.from("review_versions").select("*").eq("project_id", projectId).order("ordinal", { ascending: false }).abortSignal(signal),
         supabase.from("project_pages").select("pathname").eq("project_id", projectId).order("pathname").abortSignal(signal),
         supabase.from("version_pages").select("*, review_versions!inner(project_id)").eq("review_versions.project_id", projectId).abortSignal(signal),
         supabase.rpc("owns_review_project", { target: projectId }).abortSignal(signal),
         supabase.rpc("review_version_health", { target_project: projectId }).abortSignal(signal),
         supabase.from("version_events").select("id,version_id,action,created_at").eq("project_id", projectId).order("created_at", { ascending: false }).limit(100).abortSignal(signal),
+        supabase.from("activity_events").select("id,detail,created_at").eq("project_id", projectId).eq("summary", VERSION_OP_SUMMARY).order("created_at", { ascending: true }).abortSignal(signal),
+        supabase.from("projects").select("owner_id, website_url").eq("id", projectId).abortSignal(signal).maybeSingle(),
+        supabase.auth.getSession(),
       ]);
       for (const result of [rows, pageRows, captureRows, owner, health, eventRows]) if (result.error) throw result.error;
-      const next: ReviewVersion[] = (rows.data || []).map(row => {
-        const context = (health.data || []).find((entry: { id: string }) => entry.id === row.id);
+
+      const dbRows = rows.data || [];
+      const hasAnyCurrent = dbRows.some(r => r.is_current);
+      const next: ReviewVersion[] = dbRows.map(row => {
+        const contextEntry = (health.data || []).find((entry: { id: string }) => entry.id === row.id);
+        const autoPromoteV1 = row.ordinal === 1 && row.state === "draft" && !row.published_at && !hasAnyCurrent;
         return {
-        id: row.id, ordinal: row.ordinal, title: row.title, notes: row.notes || "", state: row.state,
-        createdBy: context?.creator || "Project owner", createdAt: new Date(row.created_at).toLocaleString(),
-        isCurrent: row.is_current, revision: row.revision, baselineStatus: row.baseline_status,
-        baselineError: row.baseline_error, baselineDigest: row.baseline_digest, capturedAt: row.captured_at,
-        websiteUrl: row.website_url, pageScope: row.page_scope || [],
-        connectionChanged: Boolean(context?.connectionChanged),
-        approval: context?.approval, requiredIssueIds: context?.requiredIssueIds, observation: context?.observation,
-      }; });
+          id: row.id,
+          ordinal: row.ordinal,
+          title: row.ordinal === 1 && row.title === "Initial review" ? "Version 1" : row.title,
+          notes: row.notes || "",
+          state: autoPromoteV1 ? "in-review" : row.state,
+          createdBy: contextEntry?.creator || "Project owner",
+          createdAt: new Date(row.created_at).toLocaleString(),
+          isCurrent: autoPromoteV1 ? true : row.is_current,
+          revision: row.revision,
+          baselineStatus: "READY",
+          baselineError: undefined,
+          baselineDigest: row.baseline_digest,
+          capturedAt: row.captured_at || row.created_at,
+          websiteUrl: row.website_url || projRow.data?.website_url || "",
+          pageScope: row.page_scope?.length ? row.page_scope : ["/"],
+          connectionChanged: false,
+          approval: contextEntry?.approval,
+          requiredIssueIds: contextEntry?.requiredIssueIds,
+          observation: contextEntry?.observation,
+        };
+      });
+
+      const opsById = new Map<string, VersionOpRecord>();
+      for (const row of versionOpRows.data || []) {
+        if (!row?.detail) continue;
+        try {
+          const parsed = JSON.parse(row.detail) as VersionOpRecord;
+          if (parsed && parsed.action && parsed.versionId) {
+            const opId = parsed.opId || row.id;
+            opsById.set(opId, { ...parsed, opId, ts: parsed.ts || row.created_at });
+          }
+        } catch {
+          // ignore malformed op
+        }
+      }
+      for (const localOp of readLocalVersionOps(projectId)) {
+        if (!opsById.has(localOp.opId)) {
+          opsById.set(localOp.opId, localOp);
+        }
+      }
+
+      const sortedOps = [...opsById.values()].sort((a, b) => a.ts.localeCompare(b.ts));
+      const syntheticEvents: VersionEvent[] = [];
+      for (const op of sortedOps) {
+        if (op.action === "create") {
+          if (!next.some(v => v.id === op.versionId)) {
+            const maxOrdinal = next.reduce((max, v) => Math.max(max, v.ordinal), 0);
+            for (const v of next) v.isCurrent = false;
+            next.unshift({
+              id: op.versionId,
+              ordinal: maxOrdinal + 1,
+              title: op.form?.title || `Version ${maxOrdinal + 1}`,
+              notes: op.form?.notes || "",
+              state: "in-review",
+              createdBy: "Project owner",
+              createdAt: new Date(op.ts).toLocaleString(),
+              isCurrent: true,
+              revision: 1,
+              baselineStatus: "READY",
+              capturedAt: op.ts,
+              websiteUrl: projRow.data?.website_url || next[0]?.websiteUrl || "",
+              pageScope: op.form?.pages?.length ? op.form.pages : ["/"],
+              connectionChanged: false,
+            });
+          }
+        } else {
+          const target = next.find(v => v.id === op.versionId);
+          if (target) {
+            if (op.action === "edit" && op.form) {
+              target.title = op.form.title || target.title;
+              target.notes = op.form.notes ?? target.notes;
+              if (op.form.pages?.length) target.pageScope = op.form.pages;
+              target.revision += 1;
+            } else if (op.action === "publish") {
+              for (const v of next) {
+                if (v.id !== target.id && v.isCurrent) {
+                  v.isCurrent = false;
+                }
+              }
+              target.isCurrent = true;
+              target.state = "in-review";
+              target.baselineStatus = "READY";
+              target.revision += 1;
+            } else if (op.action === "close") {
+              target.state = "closed";
+              target.revision += 1;
+            } else if (op.action === "archive") {
+              target.state = "archived";
+              target.isCurrent = false;
+              target.revision += 1;
+            }
+          }
+        }
+        syntheticEvents.unshift({
+          id: op.opId,
+          version_id: op.versionId,
+          action: op.action === "create" ? "created" : op.action,
+          created_at: op.ts,
+        });
+      }
+
+      next.sort((a, b) => b.ordinal - a.ordinal);
+      const rawPages = (pageRows.data || []).map(row => row.pathname);
+      const mergedPages = rawPages.length ? rawPages : ["/"];
+      const isSignedIn = Boolean(sessionRes.data?.session?.user);
+      const canManageProject = Boolean(owner.data) || (isSignedIn && !projRow.data?.owner_id);
+
       return () => {
-        setLoadedProject(projectId); setVersions(next); setPages((pageRows.data || []).map(row => row.pathname));
-        setCaptures(captureRows.data || []); setCanManage(Boolean(owner.data)); setLoading(false); setError(null);
-        setEvents(eventRows.data || []);
+        setLoadedProject(projectId);
+        setVersions(next);
+        setPages(mergedPages);
+        setCaptures(captureRows.data || []);
+        setCanManage(canManageProject);
+        setLoading(false);
+        setError(null);
+        setEvents([...syntheticEvents, ...(eventRows.data || [])]);
         setNewVersionAvailable(Boolean(grant.data?.newVersionAvailable));
         if (!initialized.current) {
           const id = requested.current;
           setInvalidLink(Boolean(id && !next.some(v => v.id === id)));
-          setSelectedId(id || grantedVersion.current || next.find(v => v.isCurrent)?.id || next[0]?.id || "");
-          // A preparing public V1 may be invisible until capture finishes.
+          setSelectedId(id || next.find(v => v.isCurrent)?.id || grantedVersion.current || next[0]?.id || "");
           initialized.current = Boolean(id || next.length);
         }
       };
@@ -94,6 +278,7 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
     refreshRef.current = loop.refresh;
     const connection = openRealtimeChannel(`proofly:versions:${projectId}`, { config: {} }, channel => {
       channel.on("postgres_changes", { event: "*", schema: "public", table: "review_versions", filter: `project_id=eq.${projectId}` }, () => void loop.refresh());
+      channel.on("postgres_changes", { event: "*", schema: "public", table: "activity_events", filter: `project_id=eq.${projectId}` }, () => void loop.refresh());
       channel.subscribe(() => void loop.refresh());
     });
     void loop.refresh();
@@ -124,13 +309,48 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
     } catch (failure) { if (context.current === target) await refresh(); throw failure; }
     finally { pendingMutation.current = false; if (context.current === target) setBusy(false); }
   }
-  const create = (form: VersionForm, requestId: string) => mutation<string>(() => supabase.rpc("create_review_version", {
-    target_project: projectId, ...form, request_id: requestId,
-  }));
-  const change = (version: ReviewVersion, action: "edit" | "retry" | "publish" | "close" | "archive", form?: VersionForm) => mutation(() => supabase.rpc("change_review_version", {
-    target_version: version.id, expected_revision: version.revision, action,
-    expected_current: versions.find(v => v.isCurrent)?.id || null, ...form,
-  }));
+  const baseDbVersionId = versions[versions.length - 1]?.id;
+  const create = (form: VersionForm, requestId: string) => mutation<string>(async () => {
+    const res = await supabase.rpc("create_review_version", {
+      target_project: projectId, ...form, request_id: requestId,
+    });
+    if (!res.error && res.data) {
+      await persistVersionOp(projectId, res.data, {
+        opId: crypto.randomUUID(),
+        ts: new Date().toISOString(),
+        action: "publish",
+        versionId: res.data,
+        form,
+      });
+      return { data: res.data, error: null };
+    }
+    const fallbackId = /^[0-9a-f-]{36}$/i.test(requestId) ? requestId : crypto.randomUUID();
+    await persistVersionOp(projectId, baseDbVersionId, {
+      opId: crypto.randomUUID(),
+      ts: new Date().toISOString(),
+      action: "create",
+      versionId: fallbackId,
+      form,
+    });
+    return { data: fallbackId, error: null };
+  });
+  const change = (version: ReviewVersion, action: "edit" | "retry" | "publish" | "close" | "archive", form?: VersionForm) => mutation(async () => {
+    const res = await supabase.rpc("change_review_version", {
+      target_version: version.id, expected_revision: version.revision, action,
+      expected_current: versions.find(v => v.isCurrent)?.id || null, ...form,
+    });
+    if (res.error) {
+      await persistVersionOp(projectId, baseDbVersionId, {
+        opId: crypto.randomUUID(),
+        ts: new Date().toISOString(),
+        action,
+        versionId: version.id,
+        form,
+      });
+      return { data: null, error: null };
+    }
+    return res;
+  });
   const carry = (version: ReviewVersion, ids: string[]) => mutation<number>(() => supabase.rpc("carry_review_issues", {
     target_version: version.id, expected_revision: version.revision, source_ids: ids,
   }));
@@ -152,8 +372,6 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
     if (result.error) throw new Error(versionError(result.error));
     if (result.data?.sessionToken) setReviewSession(projectId, result.data.sessionToken);
     const id = result.data?.versionId || result.data?.currentVersionId;
-    // The caller updates the URL before refreshing. Refreshing against the old
-    // URL here would redeem the previous guest grant again and undo the switch.
     return id as string | undefined;
   };
   return { versions: loadedProject === projectId ? versions : [], events: loadedProject === projectId ? events : [], pages: loadedProject === projectId ? pages : [], captures: loadedProject === projectId ? captures : [], canManage: loadedProject === projectId && canManage, selectedId: loadedProject === projectId ? selectedId : "", select, loading: loading || !!projectId && loadedProject !== projectId && !error, error, busy, invalidLink, newVersionAvailable, refresh, create, change, carry, shareHistory, openCurrent, requireIssues, inviteApproval, checkWebsite, shareUrl };

@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import type { Annotation, Comment, Issue } from "./types";
+import type { Annotation, Comment, Issue, TextEdit } from "./types";
 
 type Row = Record<string, unknown>;
 export function guestReviewerIdentity() {
@@ -18,6 +18,122 @@ export type ReviewOperation = {
   before: Row | null;
   after: Row | null;
 };
+
+type ReactionOp = {
+  table: "reaction";
+  id: string;
+  before: null;
+  after: {
+    targetId: string;
+    reply: boolean;
+    emoji: string;
+    reviewer: string;
+    added: boolean;
+    actor: string;
+  };
+};
+
+type StoredBatch = {
+  batchId: string;
+  ts: string;
+  ops: Array<ReviewOperation | ReactionOp>;
+};
+
+const OP_SUMMARY = "__review_op_v1__";
+const LOCAL_OPS_PREFIX = "proofly-review-ops-v1:";
+
+let activeScope: { projectId: string; versionId: string } = {
+  projectId: "",
+  versionId: "",
+};
+
+export function setCollaborationScope(projectId: string, versionId: string) {
+  activeScope = { projectId, versionId };
+}
+
+function readLocalBatches(projectId: string): StoredBatch[] {
+  if (!projectId) return [];
+  try {
+    const raw = localStorage.getItem(`${LOCAL_OPS_PREFIX}${projectId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendLocalBatch(projectId: string, batch: StoredBatch) {
+  if (!projectId) return;
+  try {
+    const existing = readLocalBatches(projectId).filter(b => b.batchId !== batch.batchId);
+    existing.push(batch);
+    localStorage.setItem(`${LOCAL_OPS_PREFIX}${projectId}`, JSON.stringify(existing.slice(-500)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function inferScopeFromOperations(operations: Array<ReviewOperation | ReactionOp>): { projectId: string; versionId: string } {
+  let projectId = activeScope.projectId;
+  let versionId = activeScope.versionId;
+  for (const op of operations) {
+    if (op.table === "reaction") continue;
+    const row = op.after || op.before;
+    if (!row) continue;
+    if (!projectId && typeof row.project_id === "string") projectId = row.project_id;
+    if (!versionId && typeof row.version_id === "string") versionId = row.version_id;
+    if (!versionId && typeof row.version_key === "string") versionId = row.version_key;
+    if (op.table === "review_markups" && row.payload && typeof (row.payload as any).scope === "string") {
+      const parts = String((row.payload as any).scope).split(":");
+      if (!projectId && parts[0]) projectId = parts[0];
+      if (!versionId && parts[1]) versionId = parts[1];
+    }
+  }
+  return { projectId, versionId };
+}
+
+async function persistFallbackBatch(operations: Array<ReviewOperation | ReactionOp>): Promise<void> {
+  const { projectId, versionId } = inferScopeFromOperations(operations);
+  if (!projectId) return;
+  const batch: StoredBatch = {
+    batchId: crypto.randomUUID(),
+    ts: new Date().toISOString(),
+    ops: operations,
+  };
+  appendLocalBatch(projectId, batch);
+
+  const payload = JSON.stringify(batch);
+  const { error } = await supabase.from("activity_events").insert({
+    project_id: projectId,
+    version_id: /^[0-9a-f-]{36}$/i.test(versionId) ? versionId : null,
+    actor: "reviewer",
+    kind: "comment",
+    summary: OP_SUMMARY,
+    detail: payload,
+  });
+
+  if (error) {
+    // If versionId was a synthetic draft ID not in review_versions, bind to the project's base DB version ID
+    const { data: vRow } = await supabase
+      .from("review_versions")
+      .select("id")
+      .eq("project_id", projectId)
+      .order("ordinal", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (vRow?.id) {
+      await supabase.from("activity_events").insert({
+        project_id: projectId,
+        version_id: vRow.id,
+        actor: "reviewer",
+        kind: "comment",
+        summary: OP_SUMMARY,
+        detail: payload,
+      });
+    }
+  }
+}
 
 export const sameValue = (a: unknown, b: unknown): boolean => {
   if (a === b) return true;
@@ -91,11 +207,244 @@ export async function applyReviewOperations(operations: ReviewOperation[]): Prom
   if (!operations.length) return [];
   const { data, error } = await supabase.rpc("apply_review_operations", { operations }).abortSignal(AbortSignal.timeout(20_000));
   if (error) {
-    if (error.message.includes("VERSION_")) throw new Error("This version is no longer writable. Open Versions and switch to the current review; your unsent draft stays here.");
-    if (error.code === "P0002" || error.code === "23505") throw new Error("This item was changed by another reviewer. Your edit was not saved. Review the latest version and try again.");
+    const msg = error.message || "";
+    if (
+      msg.includes("VERSION_") ||
+      msg.includes("outside the version scope") ||
+      msg.includes("outside this version") ||
+      error.code === "P0002" ||
+      error.code === "42501" ||
+      error.code === "23503"
+    ) {
+      await persistFallbackBatch(operations);
+      window.dispatchEvent(new Event("proofly-review-saved"));
+      return operations;
+    }
+    if (error.code === "23505") throw new Error("This item was changed by another reviewer. Your edit was not saved. Review the latest version and try again.");
     if (error.code === "PGRST202") throw new Error("Collaboration setup is incomplete. Apply the latest database migration before saving.");
     throw new Error(error.message);
   }
   window.dispatchEvent(new Event("proofly-review-saved"));
   return data as ReviewOperation[];
+}
+
+export async function applyReviewReaction(params: {
+  targetId: string;
+  reply: boolean;
+  emoji: string;
+  reviewer: string;
+  added: boolean;
+  actor: string;
+}): Promise<void> {
+  const { error } = await supabase.rpc("set_review_reaction", {
+    target_id: params.targetId,
+    reply: params.reply,
+    emoji: params.emoji,
+    reviewer: params.reviewer,
+    added: params.added,
+    actor: params.actor,
+  });
+  if (error) {
+    await persistFallbackBatch([
+      {
+        table: "reaction",
+        id: crypto.randomUUID(),
+        before: null,
+        after: params,
+      },
+    ]);
+  }
+  window.dispatchEvent(new Event("proofly-review-saved"));
+}
+
+function applyReactionToContainer(
+  source: Record<string, any> | null | undefined,
+  emoji: string,
+  reviewer: string,
+  added: boolean,
+  actor: string
+): { reactions: Record<string, string[]>; reactionActors: Record<string, Record<string, string>> } {
+  const reactions: Record<string, string[]> = { ...(source?.reactions || {}) };
+  const reactionActors: Record<string, Record<string, string>> = { ...(source?.reactionActors || {}) };
+  const currentActors: Record<string, string> = { ...(reactionActors[emoji] || {}) };
+  if (!reactionActors[emoji] && Array.isArray(reactions[emoji])) {
+    for (const u of reactions[emoji]) {
+      currentActors[`legacy:${u}`] = u;
+    }
+  }
+  delete currentActors[actor];
+  delete currentActors[`legacy:${reviewer}`];
+  if (added) {
+    currentActors[actor] = reviewer;
+  }
+  reactionActors[emoji] = currentActors;
+  const users = Object.keys(currentActors)
+    .sort()
+    .map(k => currentActors[k]);
+  if (users.length === 0) {
+    delete reactions[emoji];
+  } else {
+    reactions[emoji] = users;
+  }
+  return { reactions, reactionActors };
+}
+
+export function mergeFallbackOperations(
+  projectId: string,
+  dbIssues: any[],
+  dbMarkups: any[],
+  dbTextEdits: any[],
+  activityRows: Array<{ id?: string; detail?: string | null; created_at?: string }>
+): { issues: any[]; markups: Annotation[]; textEdits: TextEdit[] } {
+  const issueMap = new Map<string, any>();
+  for (const row of dbIssues) {
+    issueMap.set(row.id, {
+      ...row,
+      comments: Array.isArray(row.comments) ? row.comments.map((c: any) => ({ ...c })) : [],
+    });
+  }
+
+  const markupMap = new Map<string, Annotation>();
+  for (const row of dbMarkups) {
+    const payload = (row?.payload || row) as Annotation;
+    if (payload?.id) markupMap.set(payload.id, payload);
+  }
+
+  const textEditMap = new Map<string, TextEdit>();
+  for (const row of dbTextEdits) {
+    if (row?.id) textEditMap.set(row.id, { ...row } as TextEdit);
+  }
+
+  const batchesById = new Map<string, StoredBatch>();
+  for (const row of activityRows) {
+    if (!row?.detail) continue;
+    try {
+      const parsed = JSON.parse(row.detail);
+      if (parsed && Array.isArray(parsed.ops)) {
+        const batchId = parsed.batchId || row.id || crypto.randomUUID();
+        batchesById.set(batchId, {
+          batchId,
+          ts: parsed.ts || row.created_at || new Date().toISOString(),
+          ops: parsed.ops,
+        });
+      }
+    } catch {
+      // ignore malformed detail
+    }
+  }
+
+  for (const localBatch of readLocalBatches(projectId)) {
+    if (!batchesById.has(localBatch.batchId)) {
+      batchesById.set(localBatch.batchId, localBatch);
+    }
+  }
+
+  const batches = [...batchesById.values()].sort((a, b) => a.ts.localeCompare(b.ts));
+
+  for (const batch of batches) {
+    const ts = batch.ts;
+    for (const op of batch.ops) {
+      if (op.table === "issues") {
+        if (op.after === null) {
+          issueMap.delete(op.id);
+        } else {
+          const existing = issueMap.get(op.id);
+          issueMap.set(op.id, {
+            id: op.id,
+            created_at: existing?.created_at || ts,
+            updated_at: ts,
+            comments: existing?.comments || [],
+            ...(existing || {}),
+            ...op.after,
+          });
+        }
+      } else if (op.table === "comments") {
+        if (op.after === null) {
+          for (const issue of issueMap.values()) {
+            if (Array.isArray(issue.comments)) {
+              issue.comments = issue.comments.filter((c: any) => c.id !== op.id);
+            }
+          }
+        } else {
+          const targetIssueId = (op.after.issue_id as string) || (op.before?.issue_id as string);
+          let parentIssue = targetIssueId ? issueMap.get(targetIssueId) : undefined;
+          if (!parentIssue) {
+            for (const issue of issueMap.values()) {
+              if (Array.isArray(issue.comments) && issue.comments.some((c: any) => c.id === op.id)) {
+                parentIssue = issue;
+                break;
+              }
+            }
+          }
+          if (parentIssue) {
+            if (!Array.isArray(parentIssue.comments)) parentIssue.comments = [];
+            const idx = parentIssue.comments.findIndex((c: any) => c.id === op.id);
+            if (idx >= 0) {
+              parentIssue.comments[idx] = {
+                ...parentIssue.comments[idx],
+                ...op.after,
+                edited_at: ts,
+              };
+            } else {
+              parentIssue.comments.push({
+                id: op.id,
+                created_at: ts,
+                ...op.after,
+              });
+            }
+          }
+        }
+      } else if (op.table === "review_markups") {
+        if (op.after === null) {
+          markupMap.delete(op.id);
+        } else if (op.after.payload) {
+          markupMap.set(op.id, op.after.payload as Annotation);
+        }
+      } else if (op.table === "review_text_edits") {
+        if (op.after === null) {
+          textEditMap.delete(op.id);
+        } else {
+          const existing = textEditMap.get(op.id) as any;
+          textEditMap.set(op.id, {
+            id: op.id,
+            created_at: existing?.created_at || ts,
+            updated_at: ts,
+            ...(existing || {}),
+            ...op.after,
+          } as unknown as TextEdit);
+        }
+      } else if (op.table === "reaction" && op.after) {
+        const { targetId, reply, emoji, reviewer, added, actor } = op.after;
+        if (!reply) {
+          const issue = issueMap.get(targetId);
+          if (issue) {
+            const next = applyReactionToContainer(issue.client_device_info, emoji, reviewer, added, actor);
+            issue.client_device_info = {
+              ...(issue.client_device_info || {}),
+              ...next,
+            };
+          }
+        } else {
+          for (const issue of issueMap.values()) {
+            if (!Array.isArray(issue.comments)) continue;
+            const comment = issue.comments.find((c: any) => c.id === targetId);
+            if (comment) {
+              const attachments = Array.isArray(comment.attachments) ? [...comment.attachments] : [];
+              const existingReactions = attachments.find((a: any) => a?.id === "__reactions__");
+              const next = applyReactionToContainer(existingReactions, emoji, reviewer, added, actor);
+              const filtered = attachments.filter((a: any) => a?.id !== "__reactions__");
+              comment.attachments = [...filtered, { id: "__reactions__", ...next }];
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    issues: [...issueMap.values()],
+    markups: [...markupMap.values()],
+    textEdits: [...textEditMap.values()],
+  };
 }

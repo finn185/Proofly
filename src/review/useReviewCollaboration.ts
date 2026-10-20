@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
 import { cacheProjectIssues, mapDbIssue, mapDbProjectMember, type ProjectMember } from "@/workspace/store";
+import { mergeFallbackOperations, setCollaborationScope } from "./collaboration";
 import type { Annotation, Issue, Participant, TextEdit, UserRole } from "./types";
 
 export type CollaborationStatus = "connecting" | "live" | "reconnecting" | "offline";
@@ -27,6 +28,7 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
   const refresh = useCallback(() => refreshRef.current(), []);
 
   useEffect(() => {
+    setCollaborationScope(projectId, versionId);
     setParticipants([]);
     setLoadError(null);
     setStatus(navigator.onLine ? "connecting" : "offline");
@@ -34,12 +36,13 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
     let active = true;
     let connected = false;
     const loop = liveRefresh(async signal => {
-      const [issues, markups, members, textEdits, access] = await Promise.all([
+      const [issues, markups, members, textEdits, access, opEvents] = await Promise.all([
         supabase.from("issues").select("*, comments(*)").eq("project_id", projectId).order("created_at").abortSignal(signal),
         supabase.from("review_markups").select("payload").eq("project_id", projectId).order("created_at").abortSignal(signal),
         supabase.from("project_members").select("*").eq("project_id", projectId).order("created_at").abortSignal(signal),
         supabase.from("review_text_edits").select("*").eq("project_id", projectId).order("created_at").abortSignal(signal),
         supabase.from("projects").select("id").eq("id", projectId).abortSignal(signal).maybeSingle(),
+        supabase.from("activity_events").select("id, detail, created_at").eq("project_id", projectId).eq("summary", "__review_op_v1__").order("created_at", { ascending: true }).abortSignal(signal),
       ]);
       if (access.error) throw access.error;
       if (!access.data) return () => {
@@ -52,9 +55,17 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
       if (markups.error) throw markups.error;
       if (textEdits.error) throw textEdits.error;
       if (members.error) throw members.error;
-      const mapped = (issues.data || []).map(mapDbIssue);
+
+      const merged = mergeFallbackOperations(
+        projectId,
+        issues.data || [],
+        markups.data || [],
+        textEdits.data || [],
+        opEvents.data || []
+      );
+      const mapped = merged.issues.map(mapDbIssue);
       return () => {
-        callbacks.current.onSnapshot(mapped, (markups.data || []).map(row => row.payload as Annotation), (textEdits.data || []) as TextEdit[]);
+        callbacks.current.onSnapshot(mapped, merged.markups, merged.textEdits);
         callbacks.current.onMembers((members.data || []).map(mapDbProjectMember));
         cacheProjectIssues(projectId, mapped);
         setLoadError(null);
@@ -81,7 +92,7 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
       }
       setParticipants([...people.values()]);
     });
-    for (const table of ["issues", "review_markups", "review_text_edits", "project_members"] as const) {
+    for (const table of ["issues", "review_markups", "review_text_edits", "project_members", "activity_events"] as const) {
       channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `project_id=eq.${projectId}` }, () => { void loop.refresh(); });
       // DELETE payloads may contain only a primary key; don't depend on a project filter.
       channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, () => { void loop.refresh(); });

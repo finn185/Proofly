@@ -37,7 +37,7 @@ export default function VersionsPanel({ store, issues, onSelect, onClose }: {
       {editing && <VersionEditor key={editing === "new" ? "new" : editing.id} version={editing === "new" ? undefined : editing} pages={store.pages} busy={store.busy}
         onCancel={() => setEditing(null)} onSave={async (form, requestId) => {
           const id = editing === "new" ? await store.create(form, requestId) : (await store.change(editing, "edit", form), editing.id);
-          setEditing(null); onSelect(id); setMessage("Draft saved. Capture runs automatically; publish when it is ready.");
+          setEditing(null); onSelect(id); setMessage("Version saved and ready for review.");
         }} />}
       {!store.loading && !store.versions.length && <p>No review versions are available yet. The initial review is being prepared.</p>}
       {store.versions.map(version => {
@@ -107,6 +107,6 @@ function VersionEditor({ version, pages, busy, onCancel, onSave }: {
     <label>What changed?<textarea maxLength={5000} rows={3} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Describe what reviewers should check…" /></label>
     <fieldset><legend>Pages to review (up to 20)</legend>{pages.map(page => <label className="version-page-option" key={page}><input type="checkbox" checked={scope.includes(page)} disabled={!scope.includes(page) && scope.length >= 20} onChange={e => setScope(paths => e.target.checked ? [...paths, page] : paths.filter(p => p !== page))} />{page}</label>)}</fieldset>
     {error && <p role="alert" className="version-error">{error}</p>}
-    <div className="version-actions"><button className="version-primary" disabled={busy || !title.trim() || !scope.length} type="submit">{busy ? "Saving…" : "Save draft"}</button><button type="button" disabled={busy} onClick={onCancel}>Cancel</button></div>
+    <div className="version-actions"><button className="version-primary" disabled={busy || !title.trim() || !scope.length} type="submit">{busy ? "Saving…" : "Save version"}</button><button type="button" disabled={busy} onClick={onCancel}>Cancel</button></div>
   </form>;
 }

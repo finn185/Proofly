@@ -474,7 +474,7 @@ export async function createProject(input: {
     previousTokens: [],
   });
 
-  const { data: createdRow, error: pErr } = await supabase
+  const { error: pErr } = await supabase
     .from("projects")
     .insert({
       id,
@@ -489,12 +489,20 @@ export async function createProject(input: {
       pinned: false,
       archived: false,
       check_message: envelope,
-    })
+    });
+
+  if (pErr) {
+    throw pErr;
+  }
+
+  const { data: createdRow, error: fetchErr } = await supabase
+    .from("projects")
     .select("*")
+    .eq("id", id)
     .single();
 
-  if (pErr || !createdRow) {
-    throw pErr || new Error("Failed to create project in database");
+  if (fetchErr || !createdRow) {
+    throw fetchErr || new Error("Failed to create project in database");
   }
 
   // The database creates V1, its entry page and capture outbox atomically with the project.

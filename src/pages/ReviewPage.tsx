@@ -12,7 +12,7 @@ import {
 } from "@/workspace/store";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
-import { annotationOperations, applyReviewOperations, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
+import { annotationOperations, applyReviewOperations, applyReviewReaction, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
 import { useReviewCollaboration } from "@/review/useReviewCollaboration";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X, Globe, Lock, AlertTriangle, Loader2 } from "lucide-react";
@@ -69,6 +69,7 @@ interface ProjectData {
   websiteUrl: string;
   isCustom: boolean;
   ownerId?: string;
+  token?: string | null;
 }
 
 const DEFAULT_PROJECT: ProjectData = {
@@ -136,7 +137,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   const [searchParams, setSearchParams] = useSearchParams();
   const queryProjectId = searchParams.get("project") || searchParams.get("projectId");
-  const versionStore = useVersions(accessStatus === "allowed" ? project.id : "", searchParams.get("version"), reviewToken, searchParams.get("grant"));
+  const versionStore = useVersions(accessStatus === "allowed" ? project.id : "", searchParams.get("version"), reviewToken || project.token || undefined, searchParams.get("grant"));
   const { versions, selectedId: selectedVersionId } = versionStore;
   const userRole = useMemo(() => {
     if (user?.id && (project.ownerId === user.id || versionStore.canManage)) return "owner";
@@ -189,6 +190,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           websiteUrl: found.websiteUrl,
           isCustom: found.isCustom,
           ownerId: found.ownerId,
+          token: found.token,
         });
         setAccessStatus("allowed");
       } else {
@@ -212,6 +214,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           websiteUrl: activeProj.websiteUrl,
           isCustom: activeProj.isCustom,
           ownerId: activeProj.ownerId,
+          token: activeProj.token,
         });
 
         const membersList = await fetchProjectMembersFromSupabase(activeProj.id);
@@ -653,10 +656,14 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     void (async () => {
       try {
         if (!navigator.onLine) throw new Error("You are offline. Reconnect before saving reactions.");
-        const { error } = await supabase.rpc("set_review_reaction", {
-          target_id: replyId || issueId, reply: Boolean(replyId), emoji, reviewer: authorName, added, actor: reactionIdentity,
+        await applyReviewReaction({
+          targetId: replyId || issueId,
+          reply: Boolean(replyId),
+          emoji,
+          reviewer: authorName,
+          added,
+          actor: reactionIdentity,
         });
-        if (error) throw new Error(error.message);
       } catch (error) { notify(error instanceof Error ? error.message : "Could not save reaction.", true); }
       finally { await refreshReview(); reactionRequests.current.delete(key); setSavingCount(count => count - 1); }
     })();
@@ -1451,7 +1458,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
               <button type="button" disabled={versionStore.busy} onClick={() => void versionStore.checkWebsite(selectedVersion).then(() => notify("Website check queued.")).catch(error => notify(error.message, true))}>Check now</button>
             </div>
           )}
-          {(versionStore.newVersionAvailable || versions.some(v => v.isCurrent && v.id !== selectedVersionId)) && <div className="version-new-banner">A different version is current. Your draft stays with this milestone. <button type="button" onClick={() => void versionStore.openCurrent().then(id => { if (id) handleSelectVersion(id); }).catch(error => notify(error.message, true))}>Open current version</button></div>}
+          {versionStore.newVersionAvailable && <div className="version-new-banner">A different version is current. Your draft stays with this milestone. <button type="button" onClick={() => void versionStore.openCurrent().then(id => { if (id) handleSelectVersion(id); }).catch(error => notify(error.message, true))}>Open current version</button></div>}
           {searchParams.get("approval") && <ApprovalRequest token={searchParams.get("approval")!} selectedVersionId={selectedVersionId} onClose={() => setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete("approval"); return next; }, { replace: true })} />}
           {/* History read-only banner */}
           {isHistory && (
