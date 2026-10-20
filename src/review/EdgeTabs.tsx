@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { MessageSquare, Clock, Files, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PanelTab } from "@/review/types";
@@ -9,7 +10,7 @@ const TABS = [
   { id: "pages", label: "Pages", caption: "Pages", shortcut: "Shift + P", icon: Files },
 ] as const;
 
-export default function EdgeTabs({
+const EdgeTabs = memo(function EdgeTabs({
   active,
   onSelect,
   counts,
@@ -61,4 +62,6 @@ export default function EdgeTabs({
       </Tooltip>
     </nav>
   );
-}
+});
+
+export default EdgeTabs;

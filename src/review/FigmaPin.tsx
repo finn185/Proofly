@@ -80,11 +80,20 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
 
   useEffect(() => {
     if (!previewOpen) return;
-    window.addEventListener("scroll", updatePlacement, true);
-    window.addEventListener("resize", updatePlacement);
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        updatePlacement();
+      });
+    };
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
     return () => {
-      window.removeEventListener("scroll", updatePlacement, true);
-      window.removeEventListener("resize", updatePlacement);
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
     };
   }, [previewOpen, updatePlacement]);
 

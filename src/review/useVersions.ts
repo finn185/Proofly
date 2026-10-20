@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
 import { reviewSession, setReviewSession } from "@/lib/reviewSessions";
+import { sameValue } from "./collaboration";
 import type { ReviewVersion } from "./types";
 
 export interface VersionPage {
@@ -258,14 +259,16 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
       const canManageProject = Boolean(owner.data) || (isSignedIn && !projRow.data?.owner_id);
 
       return () => {
+        const nextCaptures = captureRows.data || [];
+        const nextEvents = [...syntheticEvents, ...(eventRows.data || [])];
         setLoadedProject(projectId);
-        setVersions(next);
-        setPages(mergedPages);
-        setCaptures(captureRows.data || []);
+        setVersions(prev => sameValue(prev, next) ? prev : next);
+        setPages(prev => sameValue(prev, mergedPages) ? prev : mergedPages);
+        setCaptures(prev => sameValue(prev, nextCaptures) ? prev : nextCaptures);
         setCanManage(canManageProject);
         setLoading(false);
         setError(null);
-        setEvents([...syntheticEvents, ...(eventRows.data || [])]);
+        setEvents(prev => sameValue(prev, nextEvents) ? prev : nextEvents);
         setNewVersionAvailable(Boolean(grant.data?.newVersionAvailable));
         if (!initialized.current) {
           const id = requested.current;
@@ -278,7 +281,10 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
     refreshRef.current = loop.refresh;
     const connection = openRealtimeChannel(`proofly:versions:${projectId}`, { config: {} }, channel => {
       channel.on("postgres_changes", { event: "*", schema: "public", table: "review_versions", filter: `project_id=eq.${projectId}` }, () => void loop.refresh());
-      channel.on("postgres_changes", { event: "*", schema: "public", table: "activity_events", filter: `project_id=eq.${projectId}` }, () => void loop.refresh());
+      channel.on("postgres_changes", { event: "*", schema: "public", table: "activity_events", filter: `project_id=eq.${projectId}` }, (payload) => {
+        if (payload?.new && (payload.new as any).summary && (payload.new as any).summary !== VERSION_OP_SUMMARY) return;
+        void loop.refresh();
+      });
       channel.subscribe(() => void loop.refresh());
     });
     void loop.refresh();

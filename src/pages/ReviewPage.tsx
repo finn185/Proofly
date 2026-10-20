@@ -12,7 +12,7 @@ import {
 } from "@/workspace/store";
 import { useAuth } from "@/lib/AuthContext";
 import { supabase } from "@/lib/supabase";
-import { annotationOperations, applyReviewOperations, applyReviewReaction, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
+import { annotationOperations, applyOptimisticReactionToIssues, applyReviewOperations, applyReviewReaction, guestReviewerIdentity, issueOperations, reverseOperations, sameValue, type ReviewOperation } from "@/review/collaboration";
 import { useReviewCollaboration } from "@/review/useReviewCollaboration";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X, Globe, Lock, AlertTriangle, Loader2 } from "lucide-react";
@@ -122,7 +122,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [issues, setIssues] = useState<Issue[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const annotationsRef = useRef(annotations);
-  const writeAnnotations = useCallback((next: Annotation[]) => { annotationsRef.current = next; setAnnotations(next); }, []);
+  const writeAnnotations = useCallback((next: Annotation[]) => {
+    annotationsRef.current = next;
+    setAnnotations(previous => sameValue(previous, next) ? previous : next);
+  }, []);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, CommentDraft>>({});
   const [dismissedDraftScopes, setDismissedDraftScopes] = useState<Record<string, true>>({});
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
@@ -235,21 +238,27 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [textEdits, setTextEdits] = useState<TextEdit[]>([]);
   const textEditsRef = useRef(textEdits);
   const nextIssueNumber = useRef(0);
+  const pendingSaves = useRef(0);
   const writeIssues = useCallback((next: Issue[]) => {
     issuesRef.current = next;
     nextIssueNumber.current = Math.max(0, ...next.map(issue => Number(issue.code.slice(1)) || 0));
     setIssues(previous => sameValue(previous, next) ? previous : next);
   }, []);
   const applySnapshot = useCallback((next: Issue[], shapes: Annotation[], edits: TextEdit[]) => {
+    if (pendingSaves.current > 0) return;
     writeIssues(next);
     writeAnnotations(shapes);
     textEditsRef.current = edits;
     setTextEdits(previous => sameValue(previous, edits) ? previous : edits);
   }, [writeIssues, writeAnnotations]);
+  const handleMembersSnapshot = useCallback((nextMembers: ProjectMember[]) => {
+    setProjectMembers(previous => sameValue(previous, nextMembers) ? previous : nextMembers);
+  }, []);
+  const handleAccessLost = useCallback(() => setAccessStatus("forbidden"), []);
   const collaboration = useReviewCollaboration({
     projectId: accessStatus === "allowed" ? project.id : "", versionId: selectedVersionId, userId: user?.id, name: authorName, role: userRole,
-    onSnapshot: applySnapshot, onMembers: setProjectMembers,
-    onAccessLost: () => setAccessStatus("forbidden"),
+    onSnapshot: applySnapshot, onMembers: handleMembersSnapshot,
+    onAccessLost: handleAccessLost,
   });
   const refreshReview = collaboration.refresh;
   const historyScope = useRef(`${project.id}:${selectedVersionId}`);
@@ -360,50 +369,124 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const recordAction = useCallback((action: ReviewAction) => {
     record(action);
   }, [record]);
-  const pendingSaves = useRef(0);
   const handleUndo = useCallback(() => {
-    if (pendingSaves.current) return;
     void undo().catch(error => notify(error.message || "Could not undo this change.", true));
     invalidateUndo();
   }, [undo, invalidateUndo, notify]);
   const handleRedo = useCallback(() => {
-    if (pendingSaves.current) return;
     void redo().catch(error => notify(error.message || "Could not redo this change.", true));
     invalidateUndo();
   }, [redo, invalidateUndo, notify]);
   const [savingCount, setSavingCount] = useState(0);
+  const postSaveRefreshTimer = useRef<number | null>(null);
+  const schedulePostSaveRefresh = useCallback(() => {
+    if (postSaveRefreshTimer.current !== null) window.clearTimeout(postSaveRefreshTimer.current);
+    postSaveRefreshTimer.current = window.setTimeout(() => {
+      postSaveRefreshTimer.current = null;
+      if (pendingSaves.current === 0) void refreshReview();
+    }, 350);
+  }, [refreshReview]);
+  useEffect(() => () => {
+    if (postSaveRefreshTimer.current !== null) window.clearTimeout(postSaveRefreshTimer.current);
+  }, []);
   const executeOperations = useCallback(async (operations: ReviewOperation[]) => {
     if (!navigator.onLine) throw new Error("You are offline. Reconnect before saving changes.");
+    if (postSaveRefreshTimer.current !== null) {
+      window.clearTimeout(postSaveRefreshTimer.current);
+      postSaveRefreshTimer.current = null;
+    }
     setSavingCount(count => count + 1);
     pendingSaves.current++;
     try { return await applyReviewOperations(operations); }
-    finally { await refreshReview(); pendingSaves.current--; setSavingCount(count => count - 1); }
-  }, [refreshReview]);
-  const commitOperations = useCallback(async (label: string, operations: ReviewOperation[]) => {
+    finally {
+      pendingSaves.current--;
+      setSavingCount(count => Math.max(0, count - 1));
+      if (pendingSaves.current === 0) schedulePostSaveRefresh();
+    }
+  }, [schedulePostSaveRefresh]);
+  const commitOperations = useCallback(async (
+    label: string,
+    operations: ReviewOperation[],
+    onOptimisticUndo?: () => void,
+    onOptimisticRedo?: () => void
+  ) => {
     if (!operations.length) return false;
     const projectId = project.id;
     const scope = `${projectId}:${selectedVersionId}`;
     let saved = await executeOperations(operations);
     if (historyScope.current !== scope) return true;
     recordAction({ label,
-      undo: async () => { saved = reverseOperations(await executeOperations(reverseOperations(saved))); },
-      redo: async () => { saved = await executeOperations(saved); },
+      undo: async () => {
+        onOptimisticUndo?.();
+        try {
+          saved = reverseOperations(await executeOperations(reverseOperations(saved)));
+        } catch (err) {
+          onOptimisticRedo?.();
+          throw err;
+        }
+      },
+      redo: async () => {
+        onOptimisticRedo?.();
+        try {
+          saved = await executeOperations(saved);
+        } catch (err) {
+          onOptimisticUndo?.();
+          throw err;
+        }
+      },
     });
     return true;
   }, [executeOperations, recordAction, project.id, selectedVersionId]);
   const commitIssues = useCallback(async (label: string, update: (previous: Issue[]) => Issue[], removeAnnotationId?: string) => {
     const before = issuesRef.current;
-    const operations = issueOperations(before, update(before));
-    if (removeAnnotationId) operations.push(...annotationOperations(project.id, annotationsRef.current,
-      annotationsRef.current.filter(item => item.id !== removeAnnotationId)));
-    return commitOperations(label, operations);
-  }, [commitOperations, project.id]);
+    const next = update(before);
+    const beforeAnnotations = annotationsRef.current;
+    const nextAnnotations = removeAnnotationId
+      ? beforeAnnotations.filter(item => item.id !== removeAnnotationId)
+      : beforeAnnotations;
+    const operations = issueOperations(before, next);
+    if (removeAnnotationId) {
+      operations.push(...annotationOperations(project.id, beforeAnnotations, nextAnnotations));
+    }
+    if (!operations.length) return false;
+    // Apply optimistically in 0ms so pins, comments, and replies feel instantaneous
+    writeIssues(next);
+    if (removeAnnotationId) writeAnnotations(nextAnnotations);
+    try {
+      return await commitOperations(
+        label,
+        operations,
+        () => {
+          writeIssues(before);
+          if (removeAnnotationId) writeAnnotations(beforeAnnotations);
+        },
+        () => {
+          writeIssues(next);
+          if (removeAnnotationId) writeAnnotations(nextAnnotations);
+        }
+      );
+    } catch (error) {
+      writeIssues(before);
+      if (removeAnnotationId) writeAnnotations(beforeAnnotations);
+      throw error;
+    }
+  }, [commitOperations, project.id, writeIssues, writeAnnotations]);
   const commitAnnotations = useCallback((next: Annotation[], label: string, before = annotationsRef.current) => {
     const operations = annotationOperations(project.id, before, next);
-    void commitOperations(label, operations).catch(error => notify(error.message || "Could not save markup.", true));
-  }, [project.id, commitOperations, notify]);
+    if (!operations.length) return;
+    writeAnnotations(next);
+    void commitOperations(
+      label,
+      operations,
+      () => writeAnnotations(before),
+      () => writeAnnotations(next)
+    ).catch(error => {
+      writeAnnotations(before);
+      notify(error.message || "Could not save markup.", true);
+    });
+  }, [project.id, commitOperations, writeAnnotations, notify]);
 
-  const saveTextEdit = async (draft: TextEditDraft) => {
+  const saveTextEdit = useCallback(async (draft: TextEditDraft) => {
     if (isHistory) throw new Error("This version is read-only.");
     let existing = (draft.editId ? textEditsRef.current.find(edit => edit.id === draft.editId) : undefined)
       ?? textEditsRef.current.find(edit => edit.version_key === selectedVersionId && edit.page_path === route && edit.selector === draft.selector);
@@ -447,7 +530,12 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setTextEdits(nextEdits);
 
     try {
-      await commitOperations("Edited website text", [operation]);
+      await commitOperations(
+        "Edited website text",
+        [operation],
+        () => { textEditsRef.current = previousEdits; setTextEdits(previousEdits); },
+        () => { textEditsRef.current = nextEdits; setTextEdits(nextEdits); }
+      );
     } catch (err: unknown) {
       const isConflict = err instanceof Error && err.message.includes("another reviewer");
       if (isConflict) {
@@ -473,7 +561,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       setTextEdits(previousEdits);
       throw err;
     }
-  };
+  }, [isHistory, selectedVersionId, route, project.id, commitOperations]);
 
   useEffect(() => {
     if (selectedIssueId && !issues.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
@@ -503,23 +591,25 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const submittedDraft = useRef<CommentDraft | null>(null);
   const isSubmittingComment = useRef(false);
 
-  async function submitComment() {
-    if (!canComment || (!commentDraft?.text.trim() && !commentDraft?.attachments?.length)) return;
+  const submitComment = useCallback(async (overrideText?: string, overrideAttachments?: CommentAttachment[]) => {
+    const currentDraft = commentDraft;
+    if (!canComment || !currentDraft) return;
+    const draftText = (overrideText !== undefined ? overrideText : currentDraft.text).trim();
+    const draftAttachments = overrideAttachments !== undefined ? overrideAttachments : (currentDraft.attachments || []);
+    if (!draftText && !draftAttachments.length) return;
     if (isSubmittingComment.current) return;
-    if (submittedDraft.current === commentDraft) return;
+    if (submittedDraft.current === currentDraft && overrideText === undefined) return;
     isSubmittingComment.current = true;
-    submittedDraft.current = commentDraft;
+    submittedDraft.current = currentDraft;
 
-    const draftText = commentDraft.text.trim();
-    const draftAttachments = commentDraft.attachments || [];
-    const draftX = commentDraft.x;
-    const draftY = commentDraft.y;
-    const draftArea = commentDraft.area;
-    const draftViewport = commentDraft.viewportWidth;
+    const draftX = currentDraft.x;
+    const draftY = currentDraft.y;
+    const draftArea = currentDraft.area;
+    const draftViewport = currentDraft.viewportWidth;
 
     const now = Date.now();
     const fallbackTitle = draftAttachments.length > 0 ? "Visual reference attached" : "Comment";
-    const existing = issues.find(
+    const existing = issuesRef.current.find(
       (prev) =>
         (prev.projectId ?? DEFAULT_PROJECT.id) === project.id &&
         prev.title.trim().toLowerCase() === (draftText || fallbackTitle).toLowerCase() &&
@@ -530,6 +620,20 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         now - prev.createdAtTimestamp < 5000
     );
     const targetIssueId = existing?.id ?? crypto.randomUUID();
+
+    // Update UI state optimistically in 0ms before waiting for server save!
+    discardComment();
+    if (activeCommentScope.current === commentScope) {
+      setSelectedIssueId(targetIssueId);
+      setCanvasIssueId(targetIssueId);
+      setCanvasSelection("issue");
+      setActivePanel("feedback");
+      setRailCollapsed(false);
+      setMode("inspect");
+      setActiveTool("select");
+    }
+    isSubmittingComment.current = false;
+
     if (!existing) {
       const nextNum = ++nextIssueNumber.current;
       const initialComments = draftAttachments.length > 0
@@ -558,7 +662,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         createdAt: "Just now",
         createdAtTimestamp: now,
         comments: initialComments,
-        anchor: { x: draftX, y: draftY, viewportWidth: draftViewport, documentHeight: commentDraft.documentHeight },
+        anchor: { x: draftX, y: draftY, viewportWidth: draftViewport, documentHeight: currentDraft.documentHeight },
         area: draftArea,
         anchorLabel: draftArea ? "Area" : "Pin",
       };
@@ -567,78 +671,90 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         await commitIssues(`Created feedback #${nextNum}`, (previous) => [
           ...previous,
           newIssue,
-        ], commentDraft.annotationId);
+        ], currentDraft.annotationId);
       } catch (err: any) {
         notify(err?.message || "Could not save feedback to server", true);
         submittedDraft.current = null;
-        isSubmittingComment.current = false;
-        return;
       }
     }
+  }, [canComment, commentDraft, project.id, route, selectedVersionId, discardComment, commentScope, authorName, userRole, commitIssues, notify]);
 
-    discardComment();
-    if (activeCommentScope.current !== commentScope) { isSubmittingComment.current = false; return; }
-    setSelectedIssueId(targetIssueId);
-    setCanvasIssueId(targetIssueId);
-    setCanvasSelection("issue");
-    setActivePanel("feedback");
-    setRailCollapsed(false);
-    setMode("inspect");
-    setActiveTool("select");
-    isSubmittingComment.current = false;
-  }
-
-  function handleDeleteIssue(issueId: string) {
-    void handleDeleteIssues([issueId]);
-  }
-
-  async function handleDeleteIssues(ids: string[]) {
+  const handleDeleteIssues = useCallback(async (ids: string[]) => {
     if (isHistory) return;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length) return;
+    const targetIds = targets.map((issue) => issue.id);
+    if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
+    if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
+    setHoveredIssueId(null);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#review-panel-feedback .feedback-row-open")?.focus({ preventScroll: true }));
     try {
       const label = targets.length === 1 ? `Deleted feedback ${targets[0].code}` : `Deleted ${targets.length} comments`;
-      await commitIssues(label, (previous) => deleteFeedback(previous, targets.map((issue) => issue.id)));
-      if (targets.some((issue) => issue.id === selectedIssueId)) setSelectedIssueId(null);
-      if (targets.some((issue) => issue.id === canvasIssueId)) { setCanvasIssueId(null); setCanvasSelection(null); }
-      setHoveredIssueId(null);
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#review-panel-feedback .feedback-row-open")?.focus({ preventScroll: true }));
+      await commitIssues(label, (previous) => deleteFeedback(previous, targetIds));
     } catch (err: any) {
       notify(err?.message || "Failed to delete feedback from server", true);
     }
-  }
+  }, [isHistory, selectedVersionId, selectedIssueId, canvasIssueId, commitIssues, notify]);
 
-  async function handleUpdateIssues(ids: string[], patch: IssuePatch, expected?: IssuePatch) {
+  const handleDeleteIssue = useCallback((issueId: string) => {
+    void handleDeleteIssues([issueId]);
+  }, [handleDeleteIssues]);
+
+  const handleUpdateIssues = useCallback(async (ids: string[], patch: IssuePatch, expected?: IssuePatch) => {
     if (isHistory) return false;
     const targets = issuesRef.current.filter((issue) => ids.includes(issue.id) && issue.versionId === selectedVersionId);
     if (!targets.length || (patch.title !== undefined && !patch.title.trim())) return false;
     const change = patch.title !== undefined ? { ...patch, title: patch.title.trim(), editedAt: "Just now" } : patch;
-    
-    try {
-      const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
-      const before = targets.map(issue => ({ ...issue, ...expected }));
-      const ok = await commitOperations(`${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`, issueOperations(before, updateFeedback(before, ids, change)));
-      return ok;
-    } catch (err: any) {
-      notify(err?.message || "Failed to update feedback on server", true);
-      return false;
-    }
-  }
 
-  async function handleChangeReply(issueId: string, replyId: string, patch: ReplyPatch | null, expected?: ReplyPatch) {
+    const beforeAll = issuesRef.current;
+    const nextAll = updateFeedback(beforeAll, ids, change);
+    const beforeTargets = targets.map(issue => ({ ...issue, ...expected }));
+    const operations = issueOperations(beforeTargets, updateFeedback(beforeTargets, ids, change));
+    if (!operations.length) return false;
+
+    // Optimistic update in 0ms
+    writeIssues(nextAll);
+
+    const action = patch.status === "done" ? "Resolved" : patch.status ? "Updated status for" : "Updated";
+    const label = `${action} ${targets.length === 1 ? `feedback ${targets[0].code}` : `${targets.length} comments`}`;
+    void commitOperations(
+      label,
+      operations,
+      () => writeIssues(beforeAll),
+      () => writeIssues(nextAll)
+    ).catch((err: any) => {
+      writeIssues(beforeAll);
+      notify(err?.message || "Failed to update feedback on server", true);
+    });
+    return true;
+  }, [isHistory, selectedVersionId, writeIssues, commitOperations, notify]);
+
+  const handleChangeReply = useCallback(async (issueId: string, replyId: string, patch: ReplyPatch | null, expected?: ReplyPatch) => {
     if (isHistory || !issuesRef.current.some((issue) => issue.id === issueId && issue.versionId === selectedVersionId)) return false;
     if (patch && patch.body !== undefined && !patch.body.trim() && !patch.attachments?.length) return false;
 
-    try {
-      const before = issuesRef.current.map(issue => issue.id !== issueId ? issue : {
-        ...issue, comments: issue.comments.map(reply => reply.id === replyId ? { ...reply, ...expected } : reply),
-      });
-      return await commitOperations(patch ? "Edited reply" : "Deleted reply", issueOperations(before, changeReply(before, issueId, replyId, patch)));
-    } catch (err: any) {
+    const beforeAll = issuesRef.current;
+    const nextAll = changeReply(beforeAll, issueId, replyId, patch);
+    const beforeExpected = beforeAll.map(issue => issue.id !== issueId ? issue : {
+      ...issue, comments: issue.comments.map(reply => reply.id === replyId ? { ...reply, ...expected } : reply),
+    });
+    const operations = issueOperations(beforeExpected, changeReply(beforeExpected, issueId, replyId, patch));
+    if (!operations.length) return false;
+
+    // Optimistic update in 0ms
+    writeIssues(nextAll);
+
+    void commitOperations(
+      patch ? "Edited reply" : "Deleted reply",
+      operations,
+      () => writeIssues(beforeAll),
+      () => writeIssues(nextAll)
+    ).catch((err: any) => {
+      writeIssues(beforeAll);
       notify(err?.message || "Failed to update reply on server", true);
-      return false;
-    }
-  }
+    });
+    return true;
+  }, [isHistory, selectedVersionId, writeIssues, commitOperations, notify]);
 
   const reactionRequests = useRef(new Set<string>());
   const [guestReactionId] = useState(guestReviewerIdentity);
@@ -646,28 +762,47 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const handleToggleReaction = useCallback((issueId: string, replyId: string | undefined, emoji: string) => {
     const key = [issueId, replyId, emoji].join(":");
     if (reactionRequests.current.has(key)) return;
-    const issue = issuesRef.current.find(item => item.id === issueId);
+    const beforeAll = issuesRef.current;
+    const issue = beforeAll.find(item => item.id === issueId);
     const target = replyId ? issue?.comments.find(comment => comment.id === replyId) : issue;
     if (!target) return;
     const added = target.reactionActors?.[emoji]
       ? !target.reactionActors[emoji][reactionIdentity] : !target.reactions?.[emoji]?.includes(authorName);
+    const reactionParams = {
+      targetId: replyId || issueId,
+      reply: Boolean(replyId),
+      emoji,
+      reviewer: authorName,
+      added,
+      actor: reactionIdentity,
+    };
+
+    // Optimistically apply reaction in 0ms!
+    const nextAll = applyOptimisticReactionToIssues(beforeAll, reactionParams);
+    writeIssues(nextAll);
+
     reactionRequests.current.add(key);
+    if (postSaveRefreshTimer.current !== null) {
+      window.clearTimeout(postSaveRefreshTimer.current);
+      postSaveRefreshTimer.current = null;
+    }
+    pendingSaves.current++;
     setSavingCount(count => count + 1);
     void (async () => {
       try {
         if (!navigator.onLine) throw new Error("You are offline. Reconnect before saving reactions.");
-        await applyReviewReaction({
-          targetId: replyId || issueId,
-          reply: Boolean(replyId),
-          emoji,
-          reviewer: authorName,
-          added,
-          actor: reactionIdentity,
-        });
-      } catch (error) { notify(error instanceof Error ? error.message : "Could not save reaction.", true); }
-      finally { await refreshReview(); reactionRequests.current.delete(key); setSavingCount(count => count - 1); }
+        await applyReviewReaction(reactionParams);
+      } catch (error) {
+        writeIssues(beforeAll);
+        notify(error instanceof Error ? error.message : "Could not save reaction.", true);
+      } finally {
+        reactionRequests.current.delete(key);
+        pendingSaves.current--;
+        setSavingCount(count => Math.max(0, count - 1));
+        if (pendingSaves.current === 0) schedulePostSaveRefresh();
+      }
     })();
-  }, [authorName, reactionIdentity, notify, refreshReview]);
+  }, [authorName, reactionIdentity, writeIssues, notify, schedulePostSaveRefresh]);
 
   const [issueFocusRequest, setIssueFocusRequest] = useState(0);
   const selectIssue = useCallback((id: string | null) => {
@@ -704,12 +839,12 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setCanvasSelection((previous) => id ? "annotation" : previous === "annotation" ? null : previous);
   }, []);
 
-  function requestEditIssue(id: string) {
+  const requestEditIssue = useCallback((id: string) => {
     selectIssue(id);
     setActivePanel("feedback");
     setRailCollapsed(false);
     setEditIssueRequest({ id, at: Date.now() });
-  }
+  }, [selectIssue]);
 
   const canvasTargetWidth = viewportWidth(viewportPreset, customWidth, desktopWidth);
 
@@ -775,16 +910,21 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     }));
   }, [selectedVersion, issuesForVersion]);
 
-  const panelCounts = {
+  const pageTextEdits = useMemo(
+    () => textEdits.filter(edit => edit.version_key === selectedVersionId && edit.page_path === route),
+    [textEdits, selectedVersionId, route]
+  );
+
+  const panelCounts = useMemo(() => ({
     feedback: issuesForVersion.filter(isOpenFeedback).length,
     changes: changesForVersion.length,
     versions: versions.length,
     pages: reviewedPages.length,
     activity: 0,
-  };
+  }), [issuesForVersion, changesForVersion.length, versions.length, reviewedPages.length]);
 
-  function handleSelectVersion(id: string) {
-    if (pendingSaves.current > 0 || !/^[0-9a-f-]{36}$/i.test(id)) return;
+  const handleSelectVersion = useCallback((id: string) => {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return;
     setRelocatingIssueId(null);
     versionStore.select(id);
     setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("version", id); next.delete("issueId"); next.delete("issue"); return next; }, { replace: true });
@@ -796,12 +936,12 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setCanvasIssueId(null);
     setCanvasSelection(null);
     setCompare(null);
-  }
+  }, [versionStore.select, setSearchParams, versions, route]);
 
-  function handleSelectPanel(tab: PanelTab) {
+  const handleSelectPanel = useCallback((tab: PanelTab) => {
     setRailCollapsed(false);
     setActivePanel((prev) => (prev === tab ? null : tab));
-  }
+  }, []);
 
   const handleSelectTool = useCallback((tool: ToolId) => {
     setActiveTool(tool);
@@ -1145,6 +1285,49 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const customCanvasRatio = fitViewport(canvasTargetWidth, customCanvasWidth).scale;
   const headlineKey = `${project.id}:${selectedVersionId}`;
 
+  const handleResolveIssue = useCallback((id: string, done: boolean) => {
+    void handleUpdateIssues([id], { status: done ? "done" : "reopened" });
+  }, [handleUpdateIssues]);
+
+  const handlePlaceOnCanvas = useCallback(({ area, ...point }: DocumentPoint & { area?: IssueArea }) => {
+    if (!relocatingIssueId) return placeComment(point, area);
+    if (!canComment) return false;
+    const targetId = relocatingIssueId;
+    setRelocatingIssueId(null);
+    setActiveTool("select");
+    void commitIssues("Placed carried feedback pin", previous => previous.map(issue => issue.id === targetId
+      ? { ...issue, anchor: { ...point, viewportWidth: canvasTargetWidth }, area } : issue))
+      .catch(error => notify(error.message, true));
+    return true;
+  }, [relocatingIssueId, placeComment, canComment, commitIssues, canvasTargetWidth, notify]);
+
+  const handlePreviewNavigate = useCallback((path: string) => {
+    setRoute(path as DemoRoute);
+    if (versionStore.canManage && !versionStore.pages.includes(path.split(/[?#]/)[0])) {
+      void supabase.rpc("register_review_page", { target_project: project.id, path: path.split(/[?#]/)[0] }).then(({ error }) => { if (!error) void versionStore.refresh(); });
+    }
+  }, [versionStore.canManage, versionStore.pages, versionStore.refresh, project.id]);
+
+  const handleReplyToIssue = useCallback(async (issueId: string, comment: { id: string; author: string; authorRole?: any; body: string; createdAt: string; attachments?: CommentAttachment[] }) => {
+    if (isHistory) return false;
+    const finalComment = {
+      ...comment,
+      id: /^[0-9a-f-]{36}$/i.test(comment.id) ? comment.id : crypto.randomUUID(),
+      author: authorName,
+      authorRole: userRole,
+    };
+    void commitIssues("Posted reply", (previous) =>
+      previous.map((issue) =>
+        issue.versionId === selectedVersionId && issue.id === issueId
+          ? { ...issue, comments: [...issue.comments, finalComment] }
+          : issue
+      )
+    ).catch((err: any) => {
+      notify(err?.message || "Could not save reply to server", true);
+    });
+    return true;
+  }, [isHistory, authorName, userRole, commitIssues, selectedVersionId, notify]);
+
   const reviewLayers = <>
     <AnnotationLayer tool={mode === "browse" ? null : activeTool} markup={activeMarkup} color={activeColor} onColorChange={setActiveColor} scope={`${headlineKey}:${route}`} readOnly={!canComment}
       selectedIssueId={canvasSelection === "issue" ? canvasIssueId : null} onSelectionChange={handleAnnotationSelection}
@@ -1158,17 +1341,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       hoveredId={hoveredIssueId} onHover={setHoveredIssueId}
       onMoveIssue={!canComment ? undefined : handleMoveIssue}
       onDeleteIssue={handleDeleteIssue} onEditIssue={requestEditIssue}
-      onResolveIssue={(id, done) => handleUpdateIssues([id], { status: done ? "done" : "reopened" })}
-      onPlace={({ area, ...point }) => {
-        if (!relocatingIssueId) return placeComment(point, area);
-        if (!canComment || pendingSaves.current) return false;
-        const scope = historyScope.current;
-        void commitIssues("Placed carried feedback pin", previous => previous.map(issue => issue.id === relocatingIssueId
-          ? { ...issue, anchor: { ...point, viewportWidth: canvasTargetWidth }, area } : issue))
-          .then(() => { if (historyScope.current === scope) { setRelocatingIssueId(null); setActiveTool("select"); } })
-          .catch(error => notify(error.message, true));
-        return true;
-      }}
+      onResolveIssue={handleResolveIssue}
+      onPlace={handlePlaceOnCanvas}
       onSelect={selectCanvasIssue} onOpenIssue={openIssue} pagePath={route}
       onDraftChange={updateCommentDraft} onDraftCancel={discardComment}
       onDraftDismiss={dismissComment} onDraftSubmit={submitComment}
@@ -1273,8 +1447,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           desktopWidth={desktopWidth}
           previewScale={canvasRatio}
           onViewportChange={handleViewportChange}
-          canUndo={canUndo && savingCount === 0}
-          canRedo={canRedo && savingCount === 0}
+          canUndo={canUndo}
+          canRedo={canRedo}
           onUndo={handleUndo}
           onRedo={handleRedo}
           participants={participants}
@@ -1309,13 +1483,8 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
               <VersionHistoryView version={selectedVersion} captures={versionStore.captures} loading={versionStore.loading}
                 error={versionStore.error || (versionStore.invalidLink ? "You do not have access to this version." : null)} onVersions={() => setActivePanel("versions")} />
             ) : project.websiteUrl ? (
-              <ProxyPreview key={`${project.id}:${selectedVersionId}`} mode={mode} activeTool={mode === "browse" || !canComment ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={(path) => {
-                  setRoute(path as DemoRoute);
-                  if (versionStore.canManage && !versionStore.pages.includes(path.split(/[?#]/)[0])) {
-                    void supabase.rpc("register_review_page", { target_project: project.id, path: path.split(/[?#]/)[0] }).then(({ error }) => { if (!error) void versionStore.refresh(); });
-                  }
-                }} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
-                textEdits={textEdits.filter(edit => edit.version_key === selectedVersionId && edit.page_path === route)} onTextEdit={saveTextEdit}
+              <ProxyPreview key={`${project.id}:${selectedVersionId}`} mode={mode} activeTool={mode === "browse" || !canComment ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={handlePreviewNavigate} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
+                textEdits={pageTextEdits} onTextEdit={saveTextEdit}
                 width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
                 {reviewLayers}
               </ProxyPreview>
@@ -1375,27 +1544,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                     hoveredIssueId={hoveredIssueId}
                     onHoverIssue={setHoveredIssueId}
                     onSelectIssue={selectIssue}
-                    onReply={async (issueId, comment) => {
-                      if (isHistory) return false;
-                      const c = {
-                        ...comment,
-                        author: authorName,
-                        authorRole: userRole,
-                      };
-                      try {
-                        const finalComment = { ...c, id: /^[0-9a-f-]{36}$/i.test(c.id) ? c.id : crypto.randomUUID() };
-                        return await commitIssues("Posted reply", (previous) =>
-                          previous.map((issue) =>
-                            issue.versionId === selectedVersionId && issue.id === issueId
-                              ? { ...issue, comments: [...issue.comments, finalComment] }
-                              : issue
-                          )
-                        );
-                      } catch (err: any) {
-                        notify(err?.message || "Could not save reply to server", true);
-                        return false;
-                      }
-                    }}
+                    onReply={handleReplyToIssue}
                     onClose={closePanel}
                   />
                 </div>

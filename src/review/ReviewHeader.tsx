@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import ProoflyLogo from "@/components/ProoflyLogo";
 import {
@@ -201,7 +201,7 @@ function ShareButton() {
   );
 }
 
-export default function ReviewHeader(props: ReviewHeaderProps) {
+const ReviewHeader = memo(function ReviewHeader(props: ReviewHeaderProps) {
   return (
     <header className="review-header">
       <div className="header-top-row">
@@ -296,4 +296,6 @@ export default function ReviewHeader(props: ReviewHeaderProps) {
       </div>
     </header>
   );
-}
+});
+
+export default ReviewHeader;

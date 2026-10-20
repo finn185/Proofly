@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { Send, X, CornerDownLeft, Crop, Paperclip, Loader2 } from "lucide-react";
@@ -27,7 +27,7 @@ export type CommentDraft = {
 
 type DragBox = { x: number; y: number; w: number; h: number };
 
-export function CommentLayer({
+export const CommentLayer = memo(function CommentLayer({
   placing,
   drawing = false,
   issues: storedIssues,
@@ -66,13 +66,36 @@ export function CommentLayer({
   onDraftChange?: (text: string, attachments?: CommentAttachment[]) => void;
   onDraftCancel?: () => void;
   onDraftDismiss?: () => void;
-  onDraftSubmit?: () => void;
+  onDraftSubmit?: (textOverride?: string, attachmentsOverride?: CommentAttachment[]) => void;
 }) {
   const documentHeight = useDocumentHeight();
   const legacyHeight = useLegacyDocumentHeight();
-  const issues = storedIssues.map(issue => ({ ...issue, anchor: issue.anchor ? projectPoint({ ...issue.anchor, documentHeight: issue.anchor.documentHeight ?? legacyHeight }, documentHeight) : undefined, area: issue.area ? projectArea(issue.area, issue.anchor?.documentHeight ?? legacyHeight, documentHeight) : undefined }));
-  const draft = storedDraft ? { ...projectPoint({ ...storedDraft, documentHeight: storedDraft.documentHeight ?? legacyHeight }, documentHeight), area: storedDraft.area ? projectArea(storedDraft.area, storedDraft.documentHeight ?? legacyHeight, documentHeight) : undefined } : undefined;
-  const onPlace = (point: DocumentPoint & { area?: IssueArea }) => savePlace({ ...point, documentHeight });
+  const issues = useMemo(
+    () =>
+      storedIssues.map((issue) => ({
+        ...issue,
+        anchor: issue.anchor
+          ? projectPoint({ ...issue.anchor, documentHeight: issue.anchor.documentHeight ?? legacyHeight }, documentHeight)
+          : undefined,
+        area: issue.area
+          ? projectArea(issue.area, issue.anchor?.documentHeight ?? legacyHeight, documentHeight)
+          : undefined,
+      })),
+    [storedIssues, documentHeight, legacyHeight]
+  );
+  const draft = useMemo(
+    () =>
+      storedDraft
+        ? {
+            ...projectPoint({ ...storedDraft, documentHeight: storedDraft.documentHeight ?? legacyHeight }, documentHeight),
+            area: storedDraft.area
+              ? projectArea(storedDraft.area, storedDraft.documentHeight ?? legacyHeight, documentHeight)
+              : undefined,
+          }
+        : undefined,
+    [storedDraft, documentHeight, legacyHeight]
+  );
+  const onPlace = useCallback((point: DocumentPoint & { area?: IssueArea }) => savePlace({ ...point, documentHeight }), [savePlace, documentHeight]);
   const moveIssue = useCallback((id: string, point: DocumentPoint, area?: IssueArea) => saveMoveIssue?.(id, { ...point, documentHeight }, area), [saveMoveIssue, documentHeight]);
   const onMoveIssue = saveMoveIssue ? moveIssue : undefined;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -253,6 +276,11 @@ export function CommentLayer({
     onSelect(id);
   }, [onSelect]);
 
+  const handleHover = useCallback((id: string | null) => {
+    if (draggedIssueId.current || dragOrigin.current) return;
+    onHover?.(id);
+  }, [onHover]);
+
   const startItemDrag = useCallback((
     e: PointerEvent<HTMLElement>,
     issue: Issue,
@@ -282,10 +310,14 @@ export function CommentLayer({
     const initialArea = issue.area ? { ...issue.area } : undefined;
     const rectWidth = rect.width;
     const rectHeight = rect.height;
+    const isVector = initialArea?.kind === "arrow" || initialArea?.kind === "pen";
+
+    const pinNode = document.getElementById(`figma-pin-${issue.id}`);
+    const areaNode = !isVector && initialArea ? document.getElementById(`figma-area-${issue.id}`) : null;
 
     let hasMoved = false;
 
-    // Set initial drag state
+    // Set initial drag state once on pointerdown
     setActiveDrag({
       id: issue.id,
       type,
@@ -333,13 +365,31 @@ export function CommentLayer({
       if (dragRaf.current === null) {
         dragRaf.current = requestAnimationFrame(() => {
           dragRaf.current = null;
-          if (pendingCoords.current) {
+          const coords = pendingCoords.current;
+          if (!coords) return;
+
+          // Direct DOM style update for 0-re-render 60fps dragging
+          const activePinNode = pinNode ?? document.getElementById(`figma-pin-${issue.id}`);
+          if (activePinNode) {
+            activePinNode.style.left = `${coords.anchorX}%`;
+            activePinNode.style.top = `${coords.anchorY}%`;
+          }
+          const activeAreaNode = areaNode ?? (!isVector && coords.area ? document.getElementById(`figma-area-${issue.id}`) : null);
+          if (activeAreaNode && coords.area) {
+            activeAreaNode.style.left = `${coords.area.x}%`;
+            activeAreaNode.style.top = `${coords.area.y}%`;
+            activeAreaNode.style.width = `${coords.area.w}%`;
+            activeAreaNode.style.height = `${coords.area.h}%`;
+          }
+
+          // Only trigger React state update during move if vector SVG paths need recalculation
+          if (isVector) {
             setActiveDrag({
-              id: pendingCoords.current.id,
+              id: coords.id,
               type,
-              anchorX: pendingCoords.current.anchorX,
-              anchorY: pendingCoords.current.anchorY,
-              area: pendingCoords.current.area,
+              anchorX: coords.anchorX,
+              anchorY: coords.anchorY,
+              area: coords.area,
             });
           }
         });
@@ -361,6 +411,7 @@ export function CommentLayer({
         cancelAnimationFrame(dragRaf.current);
         dragRaf.current = null;
       }
+      draggedIssueId.current = null;
       itemDragCleanup.current = null;
     }
 
@@ -371,7 +422,6 @@ export function CommentLayer({
 
       const final = pendingCoords.current;
       pendingCoords.current = null;
-      setActiveDrag(null);
 
       if (hasMoved) suppressClick.current = issue.id;
       if (event.type !== "pointercancel" && hasMoved && final) {
@@ -381,6 +431,7 @@ export function CommentLayer({
           final.area
         );
       }
+      setActiveDrag(null);
     }
 
     window.addEventListener("pointermove", onPointerMove, { passive: false });
@@ -478,8 +529,8 @@ export function CommentLayer({
                 borderColor: (area.color && area.color !== "#8b5cf6") ? area.color : "#087BFF",
                 pointerEvents: "none",
               }}
-              onMouseEnter={() => onHover?.(issue.id)}
-              onMouseLeave={() => onHover?.(null)}
+              onMouseEnter={() => handleHover(issue.id)}
+              onMouseLeave={() => handleHover(null)}
               title={`Feedback ${issue.code}: ${issue.title} (Drag border to move)`}
             >
               {/* 4 border hit strips: border is draggable, center is hollow */}
@@ -558,7 +609,7 @@ export function CommentLayer({
               issue={isPinDragged ? { ...issue, anchor } : issue}
               isSelected={selectedId === issue.id}
               isDragging={isPinDragged}
-              onHover={onHover}
+              onHover={handleHover}
               onStartDrag={startItemDrag}
               onSelect={selectPin}
               onOpenIssue={onOpenIssue}
@@ -568,7 +619,7 @@ export function CommentLayer({
         })}
     </div>
   );
-}
+});
 
 const CommentPin = memo(function CommentPin({ issue, isSelected, isDragging, onHover, onStartDrag, onSelect, onOpenIssue, actions }: {
   issue: Issue;
@@ -600,7 +651,7 @@ export function CommentComposer({
   onChange: (text: string, attachments?: CommentAttachment[]) => void;
   onCancel: () => void;
   onDismiss: () => void;
-  onSubmit: () => void;
+  onSubmit: (textOverride?: string, attachmentsOverride?: CommentAttachment[]) => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -609,10 +660,38 @@ export function CommentComposer({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
+  const [localText, setLocalText] = useState(draft.text);
+  const syncTimerRef = useRef<number | null>(null);
 
   const attachments = draft.attachments || [];
 
-  useEscapeDismiss(true, onDismiss, ESCAPE_PRIORITY.composer);
+  useEffect(() => {
+    setLocalText(draft.text);
+  }, [draft.x, draft.y, draft.annotationId]);
+
+  useEffect(() => () => {
+    if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+  }, []);
+
+  function handleTextChange(nextText: string) {
+    setLocalText(nextText);
+    if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      onChange(nextText, attachments);
+    }, 150);
+  }
+
+  function flushDraftAndDismiss() {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+      onChange(localText, attachments);
+    }
+    onDismiss();
+  }
+
+  useEscapeDismiss(true, flushDraftAndDismiss, ESCAPE_PRIORITY.composer);
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 760px)");
@@ -689,7 +768,7 @@ export function CommentComposer({
           };
         })
       );
-      onChange(draft.text, [...attachments, ...uploaded]);
+      onChange(localText, [...attachments, ...uploaded]);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -699,12 +778,16 @@ export function CommentComposer({
 
   useEffect(() => {
     isSubmitting.current = false;
-  }, [draft.text, draft.attachments]);
+  }, [localText, draft.attachments]);
 
   function handleFormSubmit() {
-    if (isSubmitting.current || (!draft.text.trim() && !attachments.length)) return;
+    if (isSubmitting.current || (!localText.trim() && !attachments.length)) return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
     isSubmitting.current = true;
-    onSubmit();
+    onSubmit(localText, attachments);
   }
 
   const composer = (
@@ -799,7 +882,7 @@ export function CommentComposer({
           type="button"
           aria-label="Close comment draft"
           title="Close and keep draft (Esc)"
-          onClick={onDismiss}
+          onClick={flushDraftAndDismiss}
           className="size-6 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 grid place-items-center cursor-pointer transition-colors"
         >
           <X size={15} />
@@ -816,8 +899,8 @@ export function CommentComposer({
         }
         maxLength={2000}
         rows={3}
-        value={draft.text}
-        onChange={(event) => onChange(event.target.value, attachments)}
+        value={localText}
+        onChange={(event) => handleTextChange(event.target.value)}
         onPaste={(event) => {
           const items = Array.from(event.clipboardData?.items || []);
           const imageFiles = items
@@ -846,7 +929,7 @@ export function CommentComposer({
               <img src={att.url} alt={att.name} className="w-full h-full object-cover" />
               <button
                 type="button"
-                onClick={() => onChange(draft.text, attachments.filter((a) => a.id !== att.id))}
+                onClick={() => onChange(localText, attachments.filter((a) => a.id !== att.id))}
                 className="absolute top-0.5 right-0.5 size-4 bg-zinc-800/80 hover:bg-zinc-950 text-white rounded-full flex items-center justify-center shadow-sm cursor-pointer"
                 title={`Remove ${att.name}`}
               >
@@ -893,7 +976,7 @@ export function CommentComposer({
           </button>
           <button
             type="submit"
-            disabled={uploading || (!draft.text.trim() && !attachments.length)}
+            disabled={uploading || (!localText.trim() && !attachments.length)}
             className="flex items-center gap-1 px-3 py-1.5 bg-[#087BFF] hover:bg-[#0055F4] disabled:opacity-40 text-white rounded-md font-medium cursor-pointer shadow-sm transition-all disabled:cursor-not-allowed"
           >
             <Send size={11} />

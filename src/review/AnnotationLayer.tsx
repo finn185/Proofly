@@ -456,6 +456,10 @@ export default memo(function AnnotationLayer({
       setIsGesturing(false);
       if (!drag) return;
 
+      if (drag.mode === "move" && drag.moved) {
+        setLocalAnnotations(liveAnnotations.current);
+      }
+
       if (drag.mode === "draw") {
         const drawn = liveAnnotations.current.find((item) => item.id === drag.id);
         if (!drawn || !isDrawableAnnotation(drawn, drag.bounds?.width ?? layerSize.width, drag.bounds?.height ?? layerSize.height)) {
@@ -491,22 +495,34 @@ export default memo(function AnnotationLayer({
     const layerW = drag.bounds?.width || 1000;
     const layerH = drag.bounds?.height || 700;
 
+    if (mode === "move") {
+      const newX = clamp(a.x + p.x - origin.x, 0, 100 - a.w);
+      const newY = clamp(a.y + p.y - origin.y, 0, 100 - a.h);
+      const shiftX = newX - a.x;
+      const shiftY = newY - a.y;
+      liveAnnotations.current = liveAnnotations.current.map((item) =>
+        item.id !== drag.id
+          ? item
+          : {
+              ...item,
+              x: newX,
+              y: newY,
+              points: a.points.map((pt) => ({ x: pt.x + shiftX, y: pt.y + shiftY })),
+            }
+      );
+      const node = layer.current?.querySelector<HTMLElement>(`[data-annotation-id="${drag.id}"]`);
+      if (node) {
+        node.style.left = `${newX}%`;
+        node.style.top = `${newY}%`;
+      } else {
+        setLocalAnnotations(liveAnnotations.current);
+      }
+      return;
+    }
+
     setAnnotations((items) =>
       items.map((item) => {
         if (item.id !== drag.id) return item;
-
-        if (mode === "move") {
-          const newX = clamp(a.x + p.x - origin.x, 0, 100 - a.w);
-          const newY = clamp(a.y + p.y - origin.y, 0, 100 - a.h);
-          const shiftX = newX - a.x;
-          const shiftY = newY - a.y;
-          return {
-            ...item,
-            x: newX,
-            y: newY,
-            points: a.points.map((pt) => ({ x: pt.x + shiftX, y: pt.y + shiftY })),
-          };
-        }
 
         if (mode === "draw") {
           let targetP = p;

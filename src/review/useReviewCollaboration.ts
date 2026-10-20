@@ -3,7 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
 import { cacheProjectIssues, mapDbIssue, mapDbProjectMember, type ProjectMember } from "@/workspace/store";
-import { mergeFallbackOperations, setCollaborationScope } from "./collaboration";
+import { mergeFallbackOperations, sameValue, setCollaborationScope } from "./collaboration";
 import type { Annotation, Issue, Participant, TextEdit, UserRole } from "./types";
 
 export type CollaborationStatus = "connecting" | "live" | "reconnecting" | "offline";
@@ -76,6 +76,14 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
       setStatus(navigator.onLine ? "reconnecting" : "offline");
     });
     refreshRef.current = loop.refresh;
+    let realtimeTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (realtimeTimer !== null) window.clearTimeout(realtimeTimer);
+      realtimeTimer = window.setTimeout(() => {
+        realtimeTimer = null;
+        if (active) void loop.refresh();
+      }, 120);
+    };
     const connection = openRealtimeChannel(`proofly:project:${projectId}:version:${versionId}`, {
       config: { private: true, presence: { key: sessionId.current } },
     }, channel => {
@@ -90,15 +98,19 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
           }
         }
       }
-      setParticipants([...people.values()]);
+      const nextPeople = [...people.values()];
+      setParticipants(prev => sameValue(prev, nextPeople) ? prev : nextPeople);
     });
     for (const table of ["issues", "review_markups", "review_text_edits", "project_members", "activity_events"] as const) {
-      channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `project_id=eq.${projectId}` }, () => { void loop.refresh(); });
+      channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `project_id=eq.${projectId}` }, (payload) => {
+        if (table === "activity_events" && payload?.new && (payload.new as any).summary && (payload.new as any).summary !== "__review_op_v1__") return;
+        scheduleRefresh();
+      });
       // DELETE payloads may contain only a primary key; don't depend on a project filter.
-      channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, () => { void loop.refresh(); });
+      channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, () => { scheduleRefresh(); });
     }
-    channel.on("postgres_changes", { event: "*", schema: "public", table: "comments" }, () => { void loop.refresh(); });
-    channel.on("postgres_changes", { event: "*", schema: "public", table: "projects", filter: `id=eq.${projectId}` }, () => { void loop.refresh(); });
+    channel.on("postgres_changes", { event: "*", schema: "public", table: "comments" }, () => { scheduleRefresh(); });
+    channel.on("postgres_changes", { event: "*", schema: "public", table: "projects", filter: `id=eq.${projectId}` }, () => { scheduleRefresh(); });
     channel.subscribe(async state => {
       if (!active) return;
       connected = state === "SUBSCRIBED";
@@ -109,7 +121,7 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
         const tracked = await channel.track({ id, name, role, color, online: true });
         if (!active) return;
         if (tracked !== "ok") { connected = false; setParticipants([]); }
-        void loop.refresh();
+        scheduleRefresh();
       } else {
         setParticipants([]);
         setStatus(navigator.onLine ? "reconnecting" : "offline");
@@ -128,6 +140,7 @@ export function useReviewCollaboration({ projectId, versionId, userId, name, rol
     void loop.refresh();
     return () => {
       active = false;
+      if (realtimeTimer !== null) window.clearTimeout(realtimeTimer);
       loop.dispose();
       refreshRef.current = async () => {};
       window.removeEventListener("offline", offline);

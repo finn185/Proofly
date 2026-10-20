@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle, AlertCircle } from "lucide-react";
 import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
@@ -28,7 +28,7 @@ interface Props {
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-export default function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0 }: Props) {
+const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -101,13 +101,22 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
     }
   }, [textEdits, highlightSelectors, activeHighlightSelector, highlightScrollSeq, phase, pagePath]);
   const prevDims = useRef({ width: geometry.width, height: geometry.height });
+  const scrollEventRaf = useRef<number | null>(null);
   useLayoutEffect(() => {
-    window.dispatchEvent(new Event("scroll"));
+    if (scrollEventRaf.current === null) {
+      scrollEventRaf.current = requestAnimationFrame(() => {
+        scrollEventRaf.current = null;
+        window.dispatchEvent(new Event("scroll"));
+      });
+    }
     if (prevDims.current.width !== geometry.width || prevDims.current.height !== geometry.height) {
       prevDims.current = { width: geometry.width, height: geometry.height };
       window.dispatchEvent(new Event(DOCUMENT_VIEW_CHANGED));
     }
   }, [geometry]);
+  useEffect(() => () => {
+    if (scrollEventRaf.current !== null) cancelAnimationFrame(scrollEventRaf.current);
+  }, []);
 
   // Handle wheel scrolling over the entire preview workspace in inspect and comment modes
   useEffect(() => {
@@ -120,7 +129,17 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
       if (element.querySelector('.is-dragging, [data-review-gesturing="true"]')) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
-      send("SCROLL", { x: event.deltaX * unit, y: event.deltaY * unit });
+      const dx = event.deltaX * unit;
+      const dy = event.deltaY * unit;
+      // Optimistically update overlay scroll position for 0ms pin/annotation lockstep
+      setGeometry((prev) => {
+        const maxY = Math.max(0, prev.height - prev.viewportHeight);
+        const maxX = Math.max(0, prev.width - prev.viewportWidth);
+        const nextY = Math.max(0, Math.min(maxY, prev.y + dy));
+        const nextX = Math.max(0, Math.min(maxX, prev.x + dx));
+        return nextY === prev.y && nextX === prev.x ? prev : { ...prev, x: nextX, y: nextY };
+      });
+      send("SCROLL", { x: dx, y: dy });
     };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
@@ -379,6 +398,7 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
       const dy = moveEvent.clientY - scrollbarDragStart.current.startY;
       const scrollDelta = (dy / availableTrack) * maxScroll;
       const targetY = Math.max(0, Math.min(maxScroll, scrollbarDragStart.current.startScrollY + scrollDelta));
+      setGeometry((prev) => (prev.y === targetY ? prev : { ...prev, y: targetY }));
       send("SCROLL_TO", { y: targetY });
     };
 
@@ -401,8 +421,9 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
     e.stopPropagation();
     const trackRect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const clickY = e.clientY - trackRect.top;
-    const targetY = (clickY / trackRect.height) * maxScroll;
-    send("SCROLL_TO", { y: Math.max(0, Math.min(maxScroll, targetY)) });
+    const targetY = Math.max(0, Math.min(maxScroll, (clickY / trackRect.height) * maxScroll));
+    setGeometry((prev) => (prev.y === targetY ? prev : { ...prev, y: targetY }));
+    send("SCROLL_TO", { y: targetY });
   };
 
   return <div className="flex h-full flex-col bg-zinc-100">
@@ -431,7 +452,7 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
             }}
             onError={() => { setPhase("error"); setError("Could not connect to preview page."); }} />
           {phase === "live" && <div ref={overlay} style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: isBrowsing || activeTool === "edit-text" ? "none" : "auto" }}>
-            <div style={{ position: "absolute", width: geometry.width, height: geometry.height, transform: `translate(${-geometry.x}px, ${-geometry.y}px)`, willChange: "transform" }}>
+            <div style={{ position: "absolute", width: geometry.width, height: geometry.height, transform: `translate3d(${-geometry.x}px, ${-geometry.y}px, 0)`, willChange: "transform" }}>
               <DocumentCoordinates.Provider value={geometry.height}><LegacyDocumentHeight.Provider value={height}>{children}</LegacyDocumentHeight.Provider></DocumentCoordinates.Provider>
             </div>
           </div>}
@@ -475,4 +496,6 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
       </>}
     </div>
   </div>;
-}
+});
+
+export default ProxyPreview;

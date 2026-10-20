@@ -47,6 +47,9 @@ let activeScope: { projectId: string; versionId: string } = {
   versionId: "",
 };
 
+const fallbackScopes = new Set<string>();
+const baseVersionIdByProject = new Map<string, string>();
+
 export function setCollaborationScope(projectId: string, versionId: string) {
   activeScope = { projectId, versionId };
 }
@@ -104,9 +107,12 @@ async function persistFallbackBatch(operations: Array<ReviewOperation | Reaction
   appendLocalBatch(projectId, batch);
 
   const payload = JSON.stringify(batch);
+  const cachedBaseVersionId = baseVersionIdByProject.get(projectId);
+  const initialVersionId = cachedBaseVersionId || (/^[0-9a-f-]{36}$/i.test(versionId) ? versionId : null);
+
   const { error } = await supabase.from("activity_events").insert({
     project_id: projectId,
-    version_id: /^[0-9a-f-]{36}$/i.test(versionId) ? versionId : null,
+    version_id: initialVersionId,
     actor: "reviewer",
     kind: "comment",
     summary: OP_SUMMARY,
@@ -114,7 +120,7 @@ async function persistFallbackBatch(operations: Array<ReviewOperation | Reaction
   });
 
   if (error) {
-    // If versionId was a synthetic draft ID not in review_versions, bind to the project's base DB version ID
+    // If versionId was a synthetic draft ID not in review_versions, bind to the project's base DB version ID and cache it
     const { data: vRow } = await supabase
       .from("review_versions")
       .select("id")
@@ -123,6 +129,7 @@ async function persistFallbackBatch(operations: Array<ReviewOperation | Reaction
       .limit(1)
       .maybeSingle();
     if (vRow?.id) {
+      baseVersionIdByProject.set(projectId, vRow.id);
       await supabase.from("activity_events").insert({
         project_id: projectId,
         version_id: vRow.id,
@@ -138,11 +145,23 @@ async function persistFallbackBatch(operations: Array<ReviewOperation | Reaction
 export const sameValue = (a: unknown, b: unknown): boolean => {
   if (a === b) return true;
   if (a == null || b == null) return a == null && b == null;
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!sameValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
   if (typeof a !== "object" || typeof b !== "object") return false;
   const left = a as Row, right = b as Row;
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  return [...keys].every(key => sameValue(left[key], right[key]));
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let i = 0; i < leftKeys.length; i++) {
+    const key = leftKeys[i];
+    if (!Object.prototype.hasOwnProperty.call(right, key) || !sameValue(left[key], right[key])) return false;
+  }
+  return true;
 };
 
 export function issueRow(issue: Issue): Row {
@@ -195,6 +214,7 @@ export function annotationOperations(projectId: string, before: Annotation[], af
   const next = new Map(after.filter(a => a.scope.startsWith(`${projectId}:`)).map(a => [a.id, a]));
   return [...new Set([...old.keys(), ...next.keys()])].flatMap(id => {
     const a = old.get(id), b = next.get(id);
+    if (a === b) return [];
     return diffRow("review_markups", id, a ? { project_id: projectId, payload: a } : null, b ? { project_id: projectId, payload: b } : null);
   });
 }
@@ -205,6 +225,12 @@ export function reverseOperations(operations: ReviewOperation[]): ReviewOperatio
 
 export async function applyReviewOperations(operations: ReviewOperation[]): Promise<ReviewOperation[]> {
   if (!operations.length) return [];
+  const { projectId, versionId } = inferScopeFromOperations(operations);
+  const scopeKey = projectId && versionId ? `${projectId}:${versionId}` : "";
+  if (scopeKey && fallbackScopes.has(scopeKey)) {
+    await persistFallbackBatch(operations);
+    return operations;
+  }
   const { data, error } = await supabase.rpc("apply_review_operations", { operations }).abortSignal(AbortSignal.timeout(20_000));
   if (error) {
     const msg = error.message || "";
@@ -216,15 +242,14 @@ export async function applyReviewOperations(operations: ReviewOperation[]): Prom
       error.code === "42501" ||
       error.code === "23503"
     ) {
+      if (scopeKey) fallbackScopes.add(scopeKey);
       await persistFallbackBatch(operations);
-      window.dispatchEvent(new Event("proofly-review-saved"));
       return operations;
     }
     if (error.code === "23505") throw new Error("This item was changed by another reviewer. Your edit was not saved. Review the latest version and try again.");
     if (error.code === "PGRST202") throw new Error("Collaboration setup is incomplete. Apply the latest database migration before saving.");
     throw new Error(error.message);
   }
-  window.dispatchEvent(new Event("proofly-review-saved"));
   return data as ReviewOperation[];
 }
 
@@ -236,6 +261,18 @@ export async function applyReviewReaction(params: {
   added: boolean;
   actor: string;
 }): Promise<void> {
+  const scopeKey = activeScope.projectId && activeScope.versionId ? `${activeScope.projectId}:${activeScope.versionId}` : "";
+  if (scopeKey && fallbackScopes.has(scopeKey)) {
+    await persistFallbackBatch([
+      {
+        table: "reaction",
+        id: crypto.randomUUID(),
+        before: null,
+        after: params,
+      },
+    ]);
+    return;
+  }
   const { error } = await supabase.rpc("set_review_reaction", {
     target_id: params.targetId,
     reply: params.reply,
@@ -254,7 +291,36 @@ export async function applyReviewReaction(params: {
       },
     ]);
   }
-  window.dispatchEvent(new Event("proofly-review-saved"));
+}
+
+export function applyOptimisticReactionToIssues(
+  issues: Issue[],
+  params: {
+    targetId: string;
+    reply: boolean;
+    emoji: string;
+    reviewer: string;
+    added: boolean;
+    actor: string;
+  }
+): Issue[] {
+  const { targetId, reply, emoji, reviewer, added, actor } = params;
+  return issues.map(issue => {
+    if (!reply) {
+      if (issue.id !== targetId) return issue;
+      const next = applyReactionToContainer(issue, emoji, reviewer, added, actor);
+      return { ...issue, ...next };
+    }
+    if (!issue.comments.some(c => c.id === targetId)) return issue;
+    return {
+      ...issue,
+      comments: issue.comments.map(c => {
+        if (c.id !== targetId) return c;
+        const next = applyReactionToContainer(c, emoji, reviewer, added, actor);
+        return { ...c, ...next };
+      }),
+    };
+  });
 }
 
 function applyReactionToContainer(

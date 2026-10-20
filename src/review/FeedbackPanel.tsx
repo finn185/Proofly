@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { ArrowLeft, ArrowUp, AtSign, Check, CheckCheck, ChevronLeft, ChevronRight, Crop, Loader2, LocateFixed, MapPin, MessageSquare, MoreHorizontal, Paperclip, Pencil, Plus, RotateCcw, Search, Smile, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
@@ -109,7 +109,7 @@ function pageName(path: string) {
   return path === "/" ? "Home" : path === "/products" ? "Products" : path === "/about" ? "About" : "Details";
 }
 
-export default function FeedbackPanel({
+const FeedbackPanel = memo(function FeedbackPanel({
   draftScope,
   onOpenSource,
   onRelocate,
@@ -172,7 +172,10 @@ export default function FeedbackPanel({
     try { return JSON.parse(sessionStorage.getItem(`proofly-reply-drafts:${draftScope}`) || "{}"); } catch { return {}; }
   });
   useEffect(() => {
-    try { sessionStorage.setItem(`proofly-reply-drafts:${draftScope}`, JSON.stringify(drafts)); } catch { /* In-memory drafts remain available. */ }
+    const timer = window.setTimeout(() => {
+      try { sessionStorage.setItem(`proofly-reply-drafts:${draftScope}`, JSON.stringify(drafts)); } catch { /* In-memory drafts remain available. */ }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [draftScope, drafts]);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -347,22 +350,25 @@ export default function FeedbackPanel({
   async function sendReply() {
     if (!active || readOnly || uploading || isSubmittingReply || (!draft.text.trim() && !draft.attachments.length))
       return;
+    const issueId = active.id;
+    const snapshotDraft = draft;
+    lastSent.current = snapshotDraft;
+    updateDraft(issueId, () => EMPTY_DRAFT);
+    setError("");
+    setPicker(null);
+    requestAnimationFrame(() => replyInput.current?.focus());
     setIsSubmittingReply(true);
     try {
-      const ok = await onReply(active.id, {
+      const ok = await onReply(issueId, {
         id: crypto.randomUUID(),
         author: currentUserName || "Reviewer",
         authorRole: (userRole as any) || "reviewer",
-        body: draft.text.trim(),
+        body: snapshotDraft.text.trim(),
         createdAt: "Just now",
-        attachments: draft.attachments,
+        attachments: snapshotDraft.attachments,
       });
-      if (ok) {
-        lastSent.current = draft;
-        updateDraft(active.id, () => EMPTY_DRAFT);
-        setError("");
-        setPicker(null);
-        requestAnimationFrame(() => replyInput.current?.focus());
+      if (!ok) {
+        updateDraft(issueId, (current) => (current.text || current.attachments.length ? current : snapshotDraft));
       }
     } finally {
       setIsSubmittingReply(false);
@@ -1077,7 +1083,9 @@ export default function FeedbackPanel({
       {preview && visible && <AttachmentPreview attachment={preview} onClose={() => setPreview(null)} />}
     </section>
   );
-}
+});
+
+export default FeedbackPanel;
 
 function InlineEditor({
   text,

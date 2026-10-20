@@ -1,9 +1,10 @@
+import { memo } from "react";
 import ToolPalette from "@/review/ToolPalette";
 import { VersionControl } from "@/review/HeaderControls";
 import { GitCompareArrows } from "lucide-react";
 import type { CompareSelection, MarkupToolId, ReviewVersion, ToolId } from "@/review/types";
 
-export default function ReviewFooter(props: {
+const ReviewFooter = memo(function ReviewFooter(props: {
   activeTool: ToolId | null;
   activeMarkup: MarkupToolId;
   activeColor?: string;
@@ -60,4 +61,6 @@ export default function ReviewFooter(props: {
       </div>
     </footer>
   );
-}
+});
+
+export default ReviewFooter;
