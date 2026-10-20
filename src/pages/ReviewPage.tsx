@@ -91,11 +91,6 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     initialProject ? "allowed" : "loading"
   );
   const [projectMembers, setProjectMembers] = useState<ProjectMember[]>([]);
-
-  const userRole = useMemo(() => {
-    const fullProject = projects().find((p) => p.id === project.id);
-    return getProjectRole(fullProject || (project as any), projectMembers, user?.id, user?.email);
-  }, [project, projectMembers, user?.id, user?.email]);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const newProjectTrigger = useRef<HTMLElement | null>(null);
   const openNewProject = useCallback(() => {
@@ -143,6 +138,11 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const queryProjectId = searchParams.get("project") || searchParams.get("projectId");
   const versionStore = useVersions(accessStatus === "allowed" ? project.id : "", searchParams.get("version"), reviewToken, searchParams.get("grant"));
   const { versions, selectedId: selectedVersionId } = versionStore;
+  const userRole = useMemo(() => {
+    if (user?.id && (project.ownerId === user.id || versionStore.canManage)) return "owner";
+    const fullProject = projects().find((p) => p.id === project.id);
+    return getProjectRole(fullProject || (project as any), projectMembers, user?.id, user?.email);
+  }, [project, projectMembers, user?.id, user?.email, versionStore.canManage]);
   const selectedVersion = versions.find(version => version.id === selectedVersionId);
   // Only explicitly closed or archived versions are treated as read-only historical milestones.
   // Active review versions always load the live website preview.
@@ -282,7 +282,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         ...person,
         email: isMe && user?.email ? user.email : person.email,
         avatar: isMe && profile?.avatar_url ? profile.avatar_url : person.avatar,
-        role: isMe && user?.id && project.ownerId === user.id ? "owner" : person.role,
+        role: isMe && user?.id && (project.ownerId === user.id || versionStore.canManage) ? "owner" : person.role,
         isCurrentUser: isMe,
         isGuest,
         online: true,
@@ -295,7 +295,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         name: authorName,
         email: user?.email,
         avatar: profile?.avatar_url || undefined,
-        role: user ? (project.ownerId === user.id ? "owner" : userRole) : "guest",
+        role: user ? (project.ownerId === user.id || versionStore.canManage ? "owner" : userRole) : "guest",
         color: user ? "#087BFF" : "#71717a",
         online: true,
         isCurrentUser: true,
@@ -303,7 +303,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       });
     }
     return combined.sort((a, b) => Number(Boolean(b.isCurrentUser)) - Number(Boolean(a.isCurrentUser)) || Number(b.online) - Number(a.online));
-  }, [projectMembers, collaboration.participants, user, profile?.avatar_url, project.ownerId, authorName, userRole]);
+  }, [projectMembers, collaboration.participants, user, profile?.avatar_url, project.ownerId, versionStore.canManage, authorName, userRole]);
 
 
   useEffect(() => {
