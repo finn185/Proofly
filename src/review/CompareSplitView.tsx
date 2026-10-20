@@ -37,7 +37,7 @@ type DiffToken = {
 };
 
 function tokenizeWords(text: string): string[] {
-  return text.match(/\S+|\s+/g) || [];
+  return text.match(/\S+\s*|\s+/g) || [];
 }
 
 function computeWordDiff(beforeText: string, afterText: string): DiffToken[] {
@@ -60,7 +60,7 @@ function computeWordDiff(beforeText: string, afterText: string): DiffToken[] {
 
   for (let i = m - 1; i >= 0; i--) {
     for (let j = n - 1; j >= 0; j--) {
-      if (a[i] === b[j]) {
+      if (a[i].trim() !== "" && a[i].trim() === b[j].trim()) {
         dp[i][j] = 1 + dp[i + 1][j + 1];
       } else {
         dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
@@ -71,25 +71,41 @@ function computeWordDiff(beforeText: string, afterText: string): DiffToken[] {
   const raw: DiffToken[] = [];
   let i = 0;
   let j = 0;
+  let pendingDel = "";
+  let pendingIns = "";
+
+  const flushHunk = () => {
+    if (pendingDel) {
+      raw.push({ type: "del", text: pendingDel.trimEnd() });
+      pendingDel = "";
+    }
+    if (pendingIns) {
+      raw.push({ type: "ins", text: pendingIns });
+      pendingIns = "";
+    }
+  };
+
   while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      raw.push({ type: "equal", text: a[i] });
+    if (a[i].trim() !== "" && a[i].trim() === b[j].trim()) {
+      flushHunk();
+      raw.push({ type: "equal", text: b[j] });
       i++;
       j++;
     } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      raw.push({ type: "del", text: a[i] });
+      pendingDel += a[i];
       i++;
     } else {
-      raw.push({ type: "ins", text: b[j] });
+      pendingIns += b[j];
       j++;
     }
   }
   while (i < m) {
-    raw.push({ type: "del", text: a[i++] });
+    pendingDel += a[i++];
   }
   while (j < n) {
-    raw.push({ type: "ins", text: b[j++] });
+    pendingIns += b[j++];
   }
+  flushHunk();
 
   const merged: DiffToken[] = [];
   for (const token of raw) {
@@ -518,18 +534,6 @@ export default function CompareSplitView({
                           }
                           return <span key={tokenIdx}>{token.text}</span>;
                         })}
-                      </div>
-
-                      {/* Clean Before / After summary */}
-                      <div className="compare-diff-pair">
-                        <div className="compare-diff-row is-before">
-                          <span className="compare-diff-badge">Gốc</span>
-                          <span className="compare-diff-text">{edit.before_text}</span>
-                        </div>
-                        <div className="compare-diff-row is-after">
-                          <span className="compare-diff-badge">Mới</span>
-                          <span className="compare-diff-text">{edit.after_text}</span>
-                        </div>
                       </div>
                     </button>
                   );
