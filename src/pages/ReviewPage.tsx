@@ -68,6 +68,7 @@ interface ProjectData {
   name: string;
   websiteUrl: string;
   isCustom: boolean;
+  ownerId?: string;
 }
 
 const DEFAULT_PROJECT: ProjectData = {
@@ -81,7 +82,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const navigate = useNavigate();
   const { projectId: routeProjectId, id: routeId, token: reviewToken } = useParams();
   const { user, profile } = useAuth();
-  const authorName = profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Reviewer";
+  const authorName = user ? (profile?.name || user?.user_metadata?.name || user?.email?.split("@")[0] || "Thành viên") : "Khách";
   const [project, setProject] = useState<ProjectData>(() => {
     if (initialProject) return initialProject;
     return DEFAULT_PROJECT;
@@ -187,6 +188,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           name: found.name,
           websiteUrl: found.websiteUrl,
           isCustom: found.isCustom,
+          ownerId: found.ownerId,
         });
         setAccessStatus("allowed");
       } else {
@@ -209,6 +211,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           name: activeProj.name,
           websiteUrl: activeProj.websiteUrl,
           isCustom: activeProj.isCustom,
+          ownerId: activeProj.ownerId,
         });
 
         const membersList = await fetchProjectMembersFromSupabase(activeProj.id);
@@ -261,11 +264,47 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     const list: Participant[] = projectMembers.map(member => {
       const person = member.userId ? online.get(member.userId) : undefined;
       if (person) online.delete(person.id);
-      return { id: member.userId || member.id, name: member.name, role: member.role,
-        color: person?.color || member.avatarColor || "#087BFF", online: Boolean(person) };
+      return {
+        id: member.userId || member.id,
+        name: member.name,
+        email: member.email,
+        role: project.ownerId && member.userId === project.ownerId ? "owner" : member.role,
+        color: person?.color || member.avatarColor || "#087BFF",
+        online: Boolean(person) || Boolean(user?.id && member.userId === user.id),
+        isCurrentUser: Boolean(user?.id && (member.userId === user.id || (user.email && member.email?.toLowerCase() === user.email.toLowerCase()))),
+        isGuest: false,
+      };
     });
-    return [...online.values(), ...list].sort((a, b) => Number(b.online) - Number(a.online));
-  }, [projectMembers, collaboration.participants]);
+    const activeOthers: Participant[] = [...online.values()].map(person => {
+      const isMe = Boolean(user?.id && person.id === user.id) || (!user && person.id.startsWith("guest-"));
+      const isGuest = person.id.startsWith("guest-") || person.role === "guest";
+      return {
+        ...person,
+        email: isMe && user?.email ? user.email : person.email,
+        avatar: isMe && profile?.avatar_url ? profile.avatar_url : person.avatar,
+        role: isMe && user?.id && project.ownerId === user.id ? "owner" : person.role,
+        isCurrentUser: isMe,
+        isGuest,
+        online: true,
+      };
+    });
+    const combined = [...activeOthers, ...list];
+    if (!combined.some(p => p.isCurrentUser)) {
+      combined.unshift({
+        id: user?.id || "current-guest",
+        name: authorName,
+        email: user?.email,
+        avatar: profile?.avatar_url || undefined,
+        role: user ? (project.ownerId === user.id ? "owner" : userRole) : "guest",
+        color: user ? "#087BFF" : "#71717a",
+        online: true,
+        isCurrentUser: true,
+        isGuest: !user,
+      });
+    }
+    return combined.sort((a, b) => Number(Boolean(b.isCurrentUser)) - Number(Boolean(a.isCurrentUser)) || Number(b.online) - Number(a.online));
+  }, [projectMembers, collaboration.participants, user, profile?.avatar_url, project.ownerId, authorName, userRole]);
+
 
   useEffect(() => {
     const targetIssueId = searchParams.get("issueId") || searchParams.get("issue");

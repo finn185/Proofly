@@ -189,6 +189,9 @@ export interface Participant {
   color: string;
   online: boolean;
   avatar?: string;
+  email?: string;
+  isCurrentUser?: boolean;
+  isGuest?: boolean;
 }
 
 export type ComparePairKind = "proposal" | "versions";

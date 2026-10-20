@@ -1,5 +1,6 @@
-import { Monitor, Tablet, Smartphone, Undo2, Redo2, GitCompareArrows, ChevronDown, Eye, History, Plus } from "lucide-react";
+import { Monitor, Tablet, Smartphone, Undo2, Redo2, GitCompareArrows, ChevronDown, Eye, History, Plus, UserRound } from "lucide-react";
 import { useRef } from "react";
+import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import type { CompareSelection, ReviewVersion, ViewportPresetId } from "@/review/types";
 import type { ReviewHeaderProps } from "./ReviewHeader";
@@ -390,130 +391,219 @@ export function ViewControls({
   );
 }
 
+const ROLE_LABEL: Record<string, string> = {
+  owner: "Chủ dự án",
+  admin: "Quản trị",
+  approver: "Khách duyệt",
+  client: "Khách hàng",
+  reviewer: "Thành viên",
+  guest: "Khách",
+};
+
+function getInitials(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .map((w) => w[0])
+      .slice(0, 2)
+      .join("")
+      .toUpperCase() || "U"
+  );
+}
+
 export function PeopleControl({ participants, collaborationStatus = "connecting", isSaving = false }: Pick<ReviewHeaderProps, "participants" | "collaborationStatus" | "isSaving">) {
-  const onlineCount = participants.filter((p) => p.online).length;
-  const visibleParticipants = participants.slice(0, 4);
-  const extraCount = participants.length > 4 ? participants.length - 4 : 0;
+  const onlineList = participants.filter((p) => p.online);
+  const offlineList = participants.filter((p) => !p.online && !p.isGuest);
+  const onlineCount = onlineList.length;
+  const visibleAvatars = (onlineList.length > 0 ? onlineList : participants).slice(0, 3);
+  const extraCount = Math.max(0, (onlineList.length > 0 ? onlineList.length : participants.length) - 3);
+  const currentUser = participants.find((p) => p.isCurrentUser);
+  const loginHref = `/login?redirectTo=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 
   return (
-    <>
-      <Popover>
-        <PopoverTrigger
-          className="flex h-[34px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 transition-colors cursor-pointer outline-none"
-          aria-label="Team and participants"
-        >
-          <span className="flex -space-x-1.5 items-center">
-            {participants.length === 0 ? (
-              <span className="grid size-6 rounded-full ring-2 ring-white bg-blue-50 text-[#087BFF] place-items-center text-[10px] font-bold shadow-xs">
-                You
-              </span>
-            ) : (
-              visibleParticipants.map((p) => (
+    <Popover>
+      <PopoverTrigger
+        className="flex h-[34px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 shadow-2xs hover:bg-zinc-50 transition-colors cursor-pointer outline-none"
+        aria-label="Người tham gia"
+      >
+        <span className="flex -space-x-1.5 items-center">
+          {visibleAvatars.map((p) => {
+            const isGuest = Boolean(p.isGuest || p.role === "guest");
+            return (
+              <span
+                key={p.id}
+                className="relative inline-flex size-6 shrink-0 rounded-full ring-2 ring-white"
+                title={`${p.name}${p.isCurrentUser ? " (Bạn)" : ""} · ${ROLE_LABEL[p.role] || "Thành viên"}`}
+              >
                 <span
-                  key={p.id}
-                  className="relative size-6 rounded-full ring-2 ring-white overflow-hidden shadow-xs bg-zinc-200 shrink-0"
-                  title={`${p.name} (${p.role}) · ${p.online ? "Active now" : "Offline"}`}
+                  className={cn(
+                    "grid size-full rounded-full overflow-hidden place-items-center text-[9.5px] font-semibold",
+                    isGuest ? "bg-zinc-100 text-zinc-600 border border-zinc-200" : "text-white"
+                  )}
+                  style={!isGuest && !p.avatar ? { backgroundColor: p.color || "#18181b" } : undefined}
                 >
                   {p.avatar ? (
                     <img src={p.avatar} alt={p.name} className="size-full object-cover" />
+                  ) : isGuest ? (
+                    <UserRound className="size-3.5 text-zinc-500" />
                   ) : (
-                    <span
-                      className="grid size-full place-items-center text-[9px] font-bold text-white uppercase"
-                      style={{ backgroundColor: p.color || "#087BFF" }}
-                    >
-                      {p.name
-                        .split(" ")
-                        .map((w) => w[0])
-                        .slice(0, 2)
-                        .join("")}
-                    </span>
-                  )}
-                  {p.online && (
-                    <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                    getInitials(p.name)
                   )}
                 </span>
-              ))
-            )}
-            {extraCount > 0 && (
-              <span className="grid size-6 rounded-full ring-2 ring-white bg-zinc-100 text-zinc-600 place-items-center text-[10px] font-semibold shrink-0 shadow-xs">
-                +{extraCount}
+                {p.online && (
+                  <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
+                )}
               </span>
-            )}
-          </span>
-          <span className="flex items-center gap-1.5 text-xs text-zinc-600 font-normal select-none hidden sm:inline-flex">
-            {onlineCount > 0 ? (
-              <>
-                <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>{onlineCount} online</span>
-              </>
-            ) : (
-              <span>{collaborationStatus === "offline" ? "Offline" : collaborationStatus === "live" ? "Collaborators" : "Connecting…"}</span>
-            )}
-          </span>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-72 p-0 shadow-lg border-zinc-200 bg-white">
-          <div className="border-b border-zinc-100 px-3.5 py-2.5 bg-zinc-50/70">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-zinc-900">Project Collaborators</p>
-              {onlineCount > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
-                  {onlineCount} active
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-zinc-500 mt-0.5" role="status">{isSaving ? "Saving changes…" : collaborationStatus === "live" ? "Live updates connected" : collaborationStatus === "offline" ? "Offline · reconnect to save" : "Reconnecting · checking for updates"}</p>
+            );
+          })}
+          {extraCount > 0 && (
+            <span className="grid size-6 rounded-full ring-2 ring-white bg-zinc-100 text-zinc-700 place-items-center text-[10px] font-semibold shrink-0">
+              +{extraCount}
+            </span>
+          )}
+        </span>
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-zinc-600 font-medium select-none">
+          <span>{onlineCount || 1} đang xem</span>
+        </span>
+      </PopoverTrigger>
+
+      <PopoverContent align="end" className="w-80 p-0 shadow-xl border-zinc-200 bg-white rounded-xl overflow-hidden">
+        {/* Header */}
+        <div className="border-b border-zinc-100 px-4 py-3 bg-white">
+          <div className="flex items-center justify-between">
+            <p className="text-[13px] font-semibold text-zinc-900">Người tham gia</p>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  collaborationStatus === "offline" ? "bg-zinc-400" : "bg-emerald-500"
+                )}
+              />
+              {isSaving
+                ? "Đang lưu…"
+                : collaborationStatus === "offline"
+                  ? "Ngoại tuyến"
+                  : `${onlineCount || 1} đang xem`}
+            </span>
           </div>
-          <ul className="p-1.5 space-y-0.5 max-h-72 overflow-y-auto">
-            {participants.length === 0 ? (
-              <li className="px-3 py-4 text-xs text-zinc-400 text-center">
-                Invite teammates or clients to review together in realtime.
-              </li>
-            ) : (
-              participants.map((p) => (
-                <li
-                  key={p.id}
-                  className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-50 transition-colors"
-                >
-                  <div className="relative size-7 rounded-full overflow-hidden ring-1 ring-zinc-200 shrink-0">
-                    {p.avatar ? (
-                      <img src={p.avatar} alt={p.name} className="size-full object-cover" />
-                    ) : (
-                      <span
-                        className="grid size-full place-items-center text-[10px] font-bold text-white uppercase"
-                        style={{ backgroundColor: p.color || "#087BFF" }}
-                      >
-                        {p.name
-                          .split(" ")
-                          .map((w) => w[0])
-                          .slice(0, 2)
-                          .join("")}
-                      </span>
-                    )}
-                    {p.online && (
-                      <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-zinc-900">{p.name}</p>
-                    <p className="text-xs text-zinc-500 capitalize">
-                      {p.role === "owner" ? "Project Owner" : p.role === "guest" ? "Guest Reviewer" : p.role}
-                    </p>
-                  </div>
-                  <span
-                    className={cn(
-                      "text-[11px] px-1.5 py-0.5 rounded font-medium",
-                      p.online ? "bg-emerald-50 text-emerald-700 font-semibold" : "text-zinc-400"
-                    )}
+        </div>
+
+        {/* Active Viewers List */}
+        <div className="max-h-80 overflow-y-auto divide-y divide-zinc-100">
+          <div className="p-2">
+            <p className="px-2 py-1 text-[11px] font-medium text-zinc-400">
+              Đang xem trang này
+            </p>
+            <ul className="space-y-0.5">
+              {onlineList.map((p) => {
+                const isGuest = Boolean(p.isGuest || p.role === "guest");
+                return (
+                  <li
+                    key={p.id}
+                    className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-zinc-50/80 transition-colors"
                   >
-                    {p.online ? "Active" : "Offline"}
-                  </span>
-                </li>
-              ))
-            )}
-          </ul>
-        </PopoverContent>
-      </Popover>
-    </>
+                    <div className="relative size-8 shrink-0">
+                      <div
+                        className={cn(
+                          "grid size-full rounded-full overflow-hidden place-items-center text-[11px] font-semibold",
+                          isGuest
+                            ? "bg-zinc-100 text-zinc-600 border border-zinc-200"
+                            : "text-white"
+                        )}
+                        style={!isGuest && !p.avatar ? { backgroundColor: p.color || "#18181b" } : undefined}
+                      >
+                        {p.avatar ? (
+                          <img src={p.avatar} alt={p.name} className="size-full object-cover" />
+                        ) : isGuest ? (
+                          <UserRound className="size-4 text-zinc-500" />
+                        ) : (
+                          getInitials(p.name)
+                        )}
+                      </div>
+                      <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-[13px] font-medium text-zinc-900">
+                          {isGuest ? "Khách xem qua link" : p.name}
+                        </p>
+                        {p.isCurrentUser && (
+                          <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600">
+                            Bạn
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-[11.5px] text-zinc-500">
+                        {isGuest
+                          ? "Truy cập không đăng nhập"
+                          : p.email || "Tài khoản thành viên"}
+                      </p>
+                    </div>
+
+                    <span className="shrink-0 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
+                      {ROLE_LABEL[p.role] || "Thành viên"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Offline Project Members (if any) */}
+          {offlineList.length > 0 && (
+            <div className="p-2">
+              <p className="px-2 py-1 text-[11px] font-medium text-zinc-400">
+                Thành viên khác trong dự án ({offlineList.length})
+              </p>
+              <ul className="space-y-0.5">
+                {offlineList.map((p) => (
+                  <li
+                    key={p.id}
+                    className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 opacity-75 hover:opacity-100 hover:bg-zinc-50 transition-all"
+                  >
+                    <div className="relative size-7 shrink-0">
+                      <div
+                        className="grid size-full rounded-full overflow-hidden place-items-center text-[10px] font-semibold text-white"
+                        style={{ backgroundColor: p.color || "#71717a" }}
+                      >
+                        {p.avatar ? (
+                          <img src={p.avatar} alt={p.name} className="size-full object-cover" />
+                        ) : (
+                          getInitials(p.name)
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-zinc-800">{p.name}</p>
+                      <p className="truncate text-[11px] text-zinc-400">
+                        {p.email || "Chưa trực tuyến"}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-zinc-400">
+                      {ROLE_LABEL[p.role] || "Thành viên"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        {/* Context Footer for Guest vs Logged-in User */}
+        {currentUser?.isGuest && (
+          <div className="border-t border-zinc-100 bg-zinc-50 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <span className="text-[11.5px] text-zinc-600">Đang xem với tư cách Khách</span>
+            <Link
+              to={loginHref}
+              className="text-[11.5px] font-semibold text-zinc-900 hover:underline whitespace-nowrap"
+            >
+              Đăng nhập →
+            </Link>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
