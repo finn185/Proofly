@@ -796,8 +796,25 @@ textarea:focus-visible { outline: 2px solid #087BFF; outline-offset: 2px; }
   pointer-events: auto;
   cursor: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12C2 14.15 2.68 16.14 3.84 17.78L2.5 21.5L6.34 20.25C7.94 21.35 9.89 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2Z' fill='%230d99ff' stroke='white' stroke-width='1.5'/%3E%3Cpath d='M12 8V16M8 12H16' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") 3 21, crosshair;
 }
-.comment-layer.is-markup .figma-area-edge-hit, .comment-layer.is-markup .figma-linked-area-tag, .comment-layer.is-markup .figma-area-handle, .comment-layer.is-markup .figma-linked-vector * { pointer-events: none !important; }
-.comment-layer.is-markup .figma-linked-area-tag, .comment-layer.is-markup .figma-area-handle { visibility: hidden; }
+.comment-layer.is-markup .figma-area-edge-hit,
+.comment-layer.is-markup .figma-linked-area-tag,
+.comment-layer.is-markup .figma-area-handle,
+.comment-layer.is-markup .figma-linked-vector *,
+.comment-layer.is-placing .figma-area-edge-hit,
+.comment-layer.is-placing .figma-linked-area-tag,
+.comment-layer.is-placing .figma-area-handle,
+.comment-layer.is-placing .figma-linked-vector *,
+.comment-layer.is-passthrough .figma-area-edge-hit,
+.comment-layer.is-passthrough .figma-linked-area-tag,
+.comment-layer.is-passthrough .figma-area-handle,
+.comment-layer.is-passthrough .figma-linked-vector * { pointer-events: none !important; }
+.comment-layer.is-markup .figma-linked-area-tag,
+.comment-layer.is-markup .figma-area-handle,
+.comment-layer.is-placing .figma-area-handle,
+.comment-layer.is-passthrough .figma-area-handle { visibility: hidden; }
+.comment-layer.is-markup .figma-pin-wrapper,
+.comment-layer.is-passthrough .figma-pin-wrapper,
+.comment-layer[data-review-gesturing="true"] .figma-pin-wrapper { pointer-events: none !important; }
 
 /* Ensure iframe never intercepts pointer events during gestures or drags */
 .review-surface-frame:has([data-review-gesturing="true"]) iframe,
@@ -1251,8 +1268,13 @@ body.is-review-gesturing iframe {
   position: absolute;
   transform: translate(-4px, -39.5px);
   z-index: 28;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
   animation: figmaPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.figma-draft-pin:active {
+  cursor: grabbing;
 }
 
 .figma-draft-ripple {

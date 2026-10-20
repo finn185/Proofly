@@ -10,7 +10,7 @@ export default function ProductPreview() {
       </div>
       <div className="product-preview-screen">
         <img
-          src="/assets/proofly/proofly-product-feedback-showcase.png"
+          src="/assets/proofly/proofly-product-feedback-showcase.png?v=2"
           alt="Website review workspace with pinned feedback and a shared discussion panel"
           width={1672}
           height={941}

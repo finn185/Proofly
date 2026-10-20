@@ -4,7 +4,7 @@ import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED, type DocumentPoint } from "./documentCoordinates";
 import type { AppMode, ElementContext, IssueArea, TextEdit, TextEditDraft, ToolId } from "./types";
-import { PREVIEW_API as API, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, invalidatePreviewSession, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
+import { PREVIEW_API as API, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, invalidatePreviewSession, isExpiredSession, normalizeReviewPath, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -96,6 +96,11 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   const isBrowsingRef = useRef(isBrowsing);
   isBrowsingRef.current = isBrowsing;
   const interactiveFrame = isBrowsing || activeTool === "select" || activeTool === "edit-text" || activeTool === "select-element";
+  useEffect(() => {
+    if (!interactiveFrame && frame.current && document.activeElement === frame.current) {
+      frame.current.blur();
+    }
+  }, [interactiveFrame]);
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
   const send = (type: string, payload: object) => {
@@ -213,6 +218,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   useEffect(() => {
     if (!session || isBrowsing || phase !== "live") return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       if (["ArrowDown", "PageDown", " "].includes(event.key) && !event.shiftKey) {
@@ -446,12 +452,28 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       }
       if (["LOADED", "NAVIGATED"].includes(message.type)) {
         try {
-          const path = message.pagePath;
-          if (typeof path !== "string" || !path.startsWith("/") || path.length > 8192) return;
+          const rawPath = message.pagePath;
+          if (typeof rawPath !== "string" || !rawPath.startsWith("/") || rawPath.length > 8192) return;
+          const path = normalizeReviewPath(rawPath);
           if (currentPath.current !== path) { currentPath.current = path; navigate.current(path); }
         } catch { /* Ignore malformed navigation metadata. */ }
       }
       if (message.type === "CANVAS_POINTER_DOWN") frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
+      if (message.type === "KEY_EVENT" && typeof message.key === "string" && typeof message.code === "string") {
+        window.dispatchEvent(
+          new KeyboardEvent(message.eventType === "keyup" ? "keyup" : "keydown", {
+            key: message.key,
+            code: message.code,
+            shiftKey: Boolean(message.shiftKey),
+            ctrlKey: Boolean(message.ctrlKey),
+            metaKey: Boolean(message.metaKey),
+            altKey: Boolean(message.altKey),
+            repeat: Boolean(message.repeat),
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      }
       if (message.type === "ELEMENT_SELECTED") {
         const ctx = message.elementContext;
         const anc = message.anchor;

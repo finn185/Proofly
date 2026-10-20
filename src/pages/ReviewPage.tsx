@@ -33,6 +33,7 @@ import EdgeTabs from "@/review/EdgeTabs";
 import AnnotationLayer from "@/review/AnnotationLayer";
 import { CommentLayer, type CommentDraft } from "@/review/CommentLayer";
 import ProxyPreview from "@/review/ProxyPreview";
+import { normalizeReviewPath } from "@/review/previewSession";
 import { fitViewport, viewportWidth } from "@/review/viewport";
 import NewProjectModal from "@/components/NewProjectModal";
 import {
@@ -133,7 +134,6 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setAnnotations(previous => sameValue(previous, next) ? previous : next);
   }, []);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, CommentDraft>>({});
-  const [dismissedDraftScopes, setDismissedDraftScopes] = useState<Record<string, true>>({});
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [relocatingIssueId, setRelocatingIssueId] = useState<string | null>(null);
   const [canvasIssueId, setCanvasIssueId] = useState<string | null>(null);
@@ -143,6 +143,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const isSpaceDown = useRef(false);
   const modeBeforeSpace = useRef<AppMode | null>(null);
+  const toolBeforeSpace = useRef<ToolId | null>(null);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const queryProjectId = searchParams.get("project") || searchParams.get("projectId");
@@ -597,7 +598,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const activeCommentScope = useRef(commentScope);
   activeCommentScope.current = commentScope;
   const commentDraft = commentDrafts[commentScope];
-  const visibleCommentDraft = dismissedDraftScopes[commentScope] ? undefined : commentDraft;
+  const visibleCommentDraft = commentDraft;
   const canComment = !isHistory;
   const previousVersion = useRef("");
   useEffect(() => {
@@ -969,31 +970,17 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   }, []);
 
   const handleSelectTool = useCallback((tool: ToolId) => {
+    discardComment();
+    if (tool !== "comment" && tool !== "select-element") {
+      setRelocatingIssueId(null);
+    }
     setActiveTool(tool);
     setMode("inspect");
-    if (tool === "comment" || tool === "select-element") {
-      setDismissedDraftScopes((previous) => {
-        if (!previous[commentScope]) return previous;
-        const next = { ...previous };
-        delete next[commentScope];
-        return next;
-      });
-    }
-  }, [commentScope]);
+  }, [discardComment]);
 
   const dismissComment = useCallback(() => {
-    if (activeTool === "select-element") {
-      if (!commentDraft?.text?.trim() && !commentDraft?.attachments?.length) {
-        discardComment();
-      } else {
-        setDismissedDraftScopes((previous) => ({ ...previous, [commentScope]: true }));
-      }
-      return;
-    }
-    setDismissedDraftScopes((previous) => ({ ...previous, [commentScope]: true }));
-    handleSelectTool("select");
-    requestAnimationFrame(() => focusAfterDismiss(document.querySelector<HTMLButtonElement>('[data-review-tool="comment"]')));
-  }, [activeTool, commentDraft, discardComment, commentScope, handleSelectTool]);
+    discardComment();
+  }, [discardComment]);
 
   const closePanel = useCallback(() => {
     setActivePanel(null);
@@ -1001,6 +988,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     requestAnimationFrame(() => focusAfterDismiss(document.getElementById(`review-tab-${activePanel}`)));
   }, [activePanel]);
 
+  useEscapeDismiss(relocatingIssueId !== null, () => { setRelocatingIssueId(null); setActiveTool("select"); }, ESCAPE_PRIORITY.composer);
   useEscapeDismiss(activePanel !== null, closePanel, ESCAPE_PRIORITY.panel);
   useEscapeDismiss(compare !== null, () => setCompare(null), ESCAPE_PRIORITY.compare);
   useEscapeDismiss(canvasSelection === "issue" && canvasIssueId !== null && mode !== "browse", () => { setCanvasIssueId(null); setCanvasSelection(null); setHoveredIssueId(null); }, ESCAPE_PRIORITY.selection);
@@ -1008,23 +996,50 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEscapeDismiss(isShortcutsOpen, () => setIsShortcutsOpen(false), ESCAPE_PRIORITY.modal);
 
   const handleModeChange = useCallback((m: AppMode) => {
+    discardComment();
     setMode(m);
-    if (m === "browse") setActiveTool(null);
+    if (m === "browse") {
+      setRelocatingIssueId(null);
+      setActiveTool(null);
+    }
     if (m === "inspect") setActiveTool((t) => !t || t === "comment" || t === "select-element" ? "select" : t);
-  }, []);
+  }, [discardComment]);
 
-  const hasCommentDraft = Boolean(commentDraft);
   const placeComment = useCallback((point: DocumentPoint, area?: IssueArea, annotationId?: string) => {
     if (!canComment) return false;
-    if (hasCommentDraft) {
-      handleSelectTool("comment");
-      requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Comment content"]')?.focus());
-      return false;
-    }
-    setCommentDrafts((previous) => ({ ...previous, [commentScope]: { ...point, area, annotationId, text: "", viewportWidth: canvasTargetWidth } }));
-    handleSelectTool("comment");
+    setCommentDrafts((previous) => ({
+      ...previous,
+      [commentScope]: {
+        ...point,
+        area,
+        annotationId,
+        elementContext: undefined,
+        text: previous[commentScope]?.text || "",
+        attachments: previous[commentScope]?.attachments,
+        viewportWidth: canvasTargetWidth,
+      },
+    }));
+    setActiveTool("comment");
+    setMode("inspect");
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Comment content"]')?.focus());
     return true;
-  }, [canComment, hasCommentDraft, commentScope, canvasTargetWidth, handleSelectTool]);
+  }, [canComment, commentScope, canvasTargetWidth]);
+
+  const moveCommentDraft = useCallback((point: DocumentPoint) => {
+    setCommentDrafts((previous) => {
+      const current = previous[commentScope];
+      if (!current) return previous;
+      return {
+        ...previous,
+        [commentScope]: {
+          ...current,
+          x: point.x,
+          y: point.y,
+          ...(point.documentHeight ? { documentHeight: point.documentHeight } : {}),
+        },
+      };
+    });
+  }, [commentScope]);
 
   const handleElementSelect = useCallback(({ anchor: point, elementContext }: { elementContext: ElementContext; anchor: DocumentPoint; area: IssueArea }) => {
     if (!canComment) return;
@@ -1048,12 +1063,6 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       ).catch((error) => notify(error.message, true));
       return;
     }
-    setDismissedDraftScopes((previous) => {
-      if (!previous[commentScope]) return previous;
-      const next = { ...previous };
-      delete next[commentScope];
-      return next;
-    });
     setCommentDrafts((previous) => ({
       ...previous,
       [commentScope]: {
@@ -1189,8 +1198,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         if (!isSpaceDown.current) {
           isSpaceDown.current = true;
           modeBeforeSpace.current = mode;
+          toolBeforeSpace.current = activeTool;
           if (mode !== "browse") {
-            handleModeChange("browse");
+            setMode("browse");
+            setActiveTool(null);
           }
         }
         return;
@@ -1245,15 +1256,18 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
       // Number keys & Mode switches (Figma style)
       if (key === "1") {
+        e.preventDefault();
         handleModeChange("browse");
         return;
       }
       if (key === "2") {
+        e.preventDefault();
         handleModeChange("inspect");
         return;
       }
       if (key === "h" && !e.shiftKey) {
         // H -> Hand tool / Browse mode in Figma
+        e.preventDefault();
         handleModeChange("browse");
         return;
       }
@@ -1282,22 +1296,27 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
       // Tools (Figma style)
       if (key === "v" && !e.shiftKey) {
+        e.preventDefault();
         handleSelectTool("select");
         return;
       }
       if ((key === "c" && !e.shiftKey) || key === "3") {
+        e.preventDefault();
         handleSelectTool("comment");
         return;
       }
       if (key === "e" && !e.shiftKey) {
+        e.preventDefault();
         handleSelectTool("select-element");
         return;
       }
       if (key === "t" && !e.shiftKey) {
+        e.preventDefault();
         handleSelectTool("edit-text");
         return;
       }
       if (key === "m" && !e.shiftKey) {
+        e.preventDefault();
         handleSelectTool("markup");
         return;
       }
@@ -1306,31 +1325,53 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       if (!e.shiftKey) {
         if (key === "a" || key === "l") {
           // A or L -> Arrow (Figma style)
+          e.preventDefault();
           handleSelectTool("markup");
-          setActiveMarkup("arrow");
+          setActiveMarkup((prev) => {
+            if (prev === "highlight") setActiveColor((c) => (c === "#eab308" ? "#087BFF" : c));
+            return "arrow";
+          });
         } else if (key === "r") {
           // R -> Rectangle
+          e.preventDefault();
           handleSelectTool("markup");
-          setActiveMarkup("rectangle");
+          setActiveMarkup((prev) => {
+            if (prev === "highlight") setActiveColor((c) => (c === "#eab308" ? "#087BFF" : c));
+            return "rectangle";
+          });
         } else if (key === "o") {
           // O -> Circle / Oval
+          e.preventDefault();
           handleSelectTool("markup");
-          setActiveMarkup("circle");
+          setActiveMarkup((prev) => {
+            if (prev === "highlight") setActiveColor((c) => (c === "#eab308" ? "#087BFF" : c));
+            return "circle";
+          });
         } else if (key === "p") {
           // P -> Pen
+          e.preventDefault();
           handleSelectTool("markup");
-          setActiveMarkup("pen");
+          setActiveMarkup((prev) => {
+            if (prev === "highlight") setActiveColor((c) => (c === "#eab308" ? "#087BFF" : c));
+            return "pen";
+          });
         } else if (key === "u") {
           // U -> Highlighter
+          e.preventDefault();
           handleSelectTool("markup");
           setActiveMarkup("highlight");
           setActiveColor("#eab308");
         }
       } else {
         if (key === "l") {
+          e.preventDefault();
           handleSelectTool("markup");
-          setActiveMarkup("arrow");
+          setActiveMarkup((prev) => {
+            if (prev === "highlight") setActiveColor((c) => (c === "#eab308" ? "#087BFF" : c));
+            return "arrow";
+          });
         } else if (key === "h") {
+          e.preventDefault();
           handleSelectTool("markup");
           setActiveMarkup("highlight");
           setActiveColor("#eab308");
@@ -1342,9 +1383,11 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       if (e.code === "Space" && isSpaceDown.current) {
         isSpaceDown.current = false;
         if (modeBeforeSpace.current && modeBeforeSpace.current !== "browse") {
-          handleModeChange(modeBeforeSpace.current);
+          setMode(modeBeforeSpace.current);
+          setActiveTool(toolBeforeSpace.current ?? "select");
         }
         modeBeforeSpace.current = null;
+        toolBeforeSpace.current = null;
       }
     }
 
@@ -1352,9 +1395,11 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       if (isSpaceDown.current) {
         isSpaceDown.current = false;
         if (modeBeforeSpace.current && modeBeforeSpace.current !== "browse") {
-          handleModeChange(modeBeforeSpace.current);
+          setMode(modeBeforeSpace.current);
+          setActiveTool(toolBeforeSpace.current ?? "select");
         }
         modeBeforeSpace.current = null;
+        toolBeforeSpace.current = null;
       }
     }
 
@@ -1370,6 +1415,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     isNewProjectModalOpen,
     isHistory,
     mode,
+    activeTool,
     handleModeChange,
     handleSelectTool,
     canvasSelection,
@@ -1399,10 +1445,12 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     return true;
   }, [relocatingIssueId, placeComment, canComment, commitIssues, canvasTargetWidth, notify]);
 
-  const handlePreviewNavigate = useCallback((path: string) => {
+  const handlePreviewNavigate = useCallback((rawPath: string) => {
+    const path = normalizeReviewPath(rawPath);
     setRoute(path as DemoRoute);
-    if (user?.id && project.id !== DEMO_PROJECT_ID && versionStore.canManage && !versionStore.pages.includes(path.split(/[?#]/)[0])) {
-      void supabase.rpc("register_review_page", { target_project: project.id, path: path.split(/[?#]/)[0] }).then(({ error }) => { if (!error) void versionStore.refresh(); });
+    const cleanPathname = path.split(/[?#]/)[0] || "/";
+    if (user?.id && project.id !== DEMO_PROJECT_ID && versionStore.canManage && !cleanPathname.startsWith("/__proofly__/") && !versionStore.pages.includes(cleanPathname)) {
+      void supabase.rpc("register_review_page", { target_project: project.id, path: cleanPathname }).then(({ error }) => { if (!error) void versionStore.refresh(); });
     }
   }, [user?.id, versionStore.canManage, versionStore.pages, versionStore.refresh, project.id]);
 
@@ -1433,14 +1481,16 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       onComment={placeComment} />
     {mode !== "browse" && <CommentLayer
       drawing={mode === "inspect" && activeTool === "markup"}
-      placing={canComment && activeTool === "comment" && (!commentDraft || !!relocatingIssueId)}
+      passthrough={mode === "inspect" && (activeTool === "select-element" || activeTool === "edit-text")}
+      placing={canComment && activeTool === "comment"}
       draft={relocatingIssueId ? undefined : visibleCommentDraft} issues={issuesForPage}
       selectedId={canvasSelection === "issue" ? canvasIssueId : null}
       hoveredId={hoveredIssueId} onHover={setHoveredIssueId}
-      onMoveIssue={!canComment ? undefined : handleMoveIssue}
+      onMoveIssue={!canComment || activeTool !== "select" ? undefined : handleMoveIssue}
       onDeleteIssue={handleDeleteIssue} onEditIssue={requestEditIssue}
       onResolveIssue={handleResolveIssue}
       onPlace={handlePlaceOnCanvas}
+      onDraftMove={moveCommentDraft}
       onSelect={selectCanvasIssue} onOpenIssue={openIssue} pagePath={route}
       onDraftChange={updateCommentDraft} onDraftCancel={discardComment}
       onDraftDismiss={dismissComment} onDraftSubmit={submitComment}
@@ -1697,8 +1747,14 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
               activeColor={activeColor} onSelectColor={setActiveColor}
               onSelectTool={handleSelectTool}
               onSelectMarkup={(tool) => {
-                setActiveMarkup(tool);
-                if (tool === "highlight") setActiveColor("#eab308");
+                setActiveMarkup((prev) => {
+                  if (tool === "highlight") {
+                    setActiveColor("#eab308");
+                  } else if (prev === "highlight") {
+                    setActiveColor((c) => (c === "#eab308" ? "#087BFF" : c));
+                  }
+                  return tool;
+                });
                 handleSelectTool("markup");
               }}
               onOpenShortcuts={() => setIsShortcutsOpen(true)}

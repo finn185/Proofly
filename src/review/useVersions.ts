@@ -14,6 +14,7 @@ import {
   subscribeCollabEvents,
 } from "./collaboration";
 import { DEMO_PROJECT_ID, DEMO_SEED_VERSIONS } from "./demoSeed";
+import { normalizeReviewPath } from "./previewSession";
 import type { ReviewVersion } from "./types";
 
 export interface VersionPage {
@@ -193,7 +194,9 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
               baselineDigest: row.baseline_digest,
               capturedAt: row.captured_at || row.created_at,
               websiteUrl: row.website_url || projRow.data?.website_url || "",
-              pageScope: row.page_scope?.length ? row.page_scope : ["/"],
+              pageScope: row.page_scope?.length
+                ? [...new Set((row.page_scope as string[]).map(p => normalizeReviewPath(p)))]
+                : ["/"],
               connectionChanged: false,
               approval: contextEntry?.approval,
               requiredIssueIds: contextEntry?.requiredIssueIds,
@@ -296,11 +299,11 @@ export function useVersions(projectId: string, requestedVersion: string | null, 
       }
 
       next.sort((a, b) => b.ordinal - a.ordinal);
-      const rawPages = (pageRows.data || []).map(row => row.pathname);
+      const rawPages = [...new Set((pageRows.data || []).map(row => normalizeReviewPath(row.pathname)))];
       const mergedPages = rawPages.length
         ? rawPages
         : collabSnap?.pages?.length
-          ? collabSnap.pages
+          ? [...new Set(collabSnap.pages.map(p => normalizeReviewPath(p)))]
           : projectId === DEMO_PROJECT_ID
             ? ["/", "/en/default", "/en/default/products"]
             : ["/"];

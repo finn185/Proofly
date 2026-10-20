@@ -19,6 +19,7 @@ import { FigmaVectorArrow } from "./AnnotationLayer";
 import { useDocumentHeight, useLegacyDocumentHeight, projectPoint, projectArea, type DocumentPoint } from "./documentCoordinates";
 import { useReviewSurfaceScale } from "./ReviewSurface";
 import { publishActiveLiveDrag, type LiveDragState } from "./collaboration";
+import { normalizeReviewPath } from "./previewSession";
 
 type ItemDragMode = "pin" | "area" | Corner;
 
@@ -39,6 +40,7 @@ type DragBox = { x: number; y: number; w: number; h: number };
 export const CommentLayer = memo(function CommentLayer({
   placing,
   drawing = false,
+  passthrough = false,
   issues: storedIssues,
   selectedId,
   hoveredId,
@@ -53,6 +55,7 @@ export const CommentLayer = memo(function CommentLayer({
   onResolveIssue,
   pagePath,
   onDraftChange,
+  onDraftMove: saveDraftMove,
   onDraftCancel,
   onDraftDismiss,
   onDraftSubmit,
@@ -62,6 +65,7 @@ export const CommentLayer = memo(function CommentLayer({
 }: {
   placing: boolean;
   drawing?: boolean;
+  passthrough?: boolean;
   issues: Issue[];
   selectedId: string | null;
   hoveredId?: string | null;
@@ -76,6 +80,7 @@ export const CommentLayer = memo(function CommentLayer({
   onResolveIssue?: (id: string, done: boolean) => void;
   pagePath?: string;
   onDraftChange?: (text: string, attachments?: CommentAttachment[]) => void;
+  onDraftMove?: (point: DocumentPoint) => void;
   onDraftCancel?: () => void;
   onDraftDismiss?: () => void;
   onDraftSubmit?: (textOverride?: string, attachmentsOverride?: CommentAttachment[]) => void;
@@ -111,6 +116,7 @@ export const CommentLayer = memo(function CommentLayer({
     [storedDraft, documentHeight, legacyHeight]
   );
   const onPlace = useCallback((point: DocumentPoint & { area?: IssueArea }) => savePlace({ ...point, documentHeight }), [savePlace, documentHeight]);
+  const onDraftMove = useCallback((point: DocumentPoint) => saveDraftMove?.({ ...point, documentHeight }), [saveDraftMove, documentHeight]);
   const moveIssue = useCallback((id: string, point: DocumentPoint, area?: IssueArea) => saveMoveIssue?.(id, { ...point, documentHeight }, area), [saveMoveIssue, documentHeight]);
   const onMoveIssue = saveMoveIssue ? moveIssue : undefined;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -227,7 +233,7 @@ export const CommentLayer = memo(function CommentLayer({
     } else {
       // Single click -> drop pin at point
       onPlace({
-        x: Math.max(2, Math.min(98, origin.x)),
+        x: Math.max(0.5, Math.min(99.5, origin.x)),
         y: Math.max(0, Math.min(100, origin.y)),
       });
       setDragBox(null);
@@ -546,10 +552,80 @@ export const CommentLayer = memo(function CommentLayer({
     }} />);
   }
 
+  const startDraftDrag = useCallback((e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !draft || !saveDraftMove) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    itemDragCleanup.current?.();
+
+    const targetElement = e.currentTarget as HTMLElement | null;
+    const pointerId = e.pointerId;
+    try {
+      targetElement?.setPointerCapture?.(pointerId);
+    } catch {
+      // ignore
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialX = draft.x;
+    const initialY = draft.y;
+    let latest = { x: initialX, y: initialY };
+    let hasMoved = false;
+
+    function onMove(moveEvent: globalThis.PointerEvent) {
+      if (moveEvent.pointerId !== pointerId) return;
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!hasMoved && Math.hypot(dx, dy) >= 2) {
+        hasMoved = true;
+      }
+      if (!hasMoved) return;
+      const nextX = Math.max(0.5, Math.min(99.5, initialX + (dx / rect!.width) * 100));
+      const nextY = Math.max(0, Math.min(100, initialY + (dy / rect!.height) * 100));
+      latest = { x: nextX, y: nextY };
+      if (targetElement) {
+        targetElement.style.left = `${nextX}%`;
+        targetElement.style.top = `${nextY}%`;
+      }
+    }
+
+    function cleanup() {
+      try {
+        if (targetElement?.hasPointerCapture?.(pointerId)) {
+          targetElement.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      itemDragCleanup.current = null;
+    }
+
+    function onUp(upEvent: globalThis.PointerEvent) {
+      if (upEvent.pointerId !== pointerId) return;
+      if (upEvent.type !== "pointercancel") onMove(upEvent);
+      cleanup();
+      if (upEvent.type !== "pointercancel" && hasMoved) {
+        onDraftMove(latest);
+      }
+    }
+
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp, { passive: false });
+    window.addEventListener("pointercancel", onUp, { passive: false });
+    itemDragCleanup.current = cleanup;
+  }, [draft, saveDraftMove, onDraftMove]);
+
   return (
     <div
       ref={containerRef}
-      className={`comment-layer ${placing ? "is-placing" : ""} ${drawing ? "is-markup" : ""} ${selectedId ? "has-selection" : ""} ${!onMoveIssue ? "is-readonly" : ""}`}
+      className={`comment-layer ${placing ? "is-placing" : ""} ${drawing ? "is-markup" : ""} ${passthrough ? "is-passthrough" : ""} ${selectedId ? "has-selection" : ""} ${!onMoveIssue ? "is-readonly" : ""}`}
       aria-label="Comment pins and annotations"
       data-review-gesturing={activeDrag !== null || dragBox !== null ? "true" : undefined}
       onPointerDown={handlePointerDown}
@@ -674,7 +750,13 @@ export const CommentLayer = memo(function CommentLayer({
       {/* Draft Pin & its Floating Popover Composer */}
       {draft && (
         <>
-          <FigmaDraftPin x={draft.x} y={draft.y} />
+          <FigmaDraftPin
+            x={draft.x}
+            y={draft.y}
+            authorName={authorName}
+            authorAvatar={authorAvatar}
+            onPointerDown={saveDraftMove ? startDraftDrag : undefined}
+          />
           {pagePath && onDraftChange && onDraftCancel && onDraftDismiss && onDraftSubmit && (
             <CommentComposer
               draft={draft}
@@ -968,6 +1050,7 @@ export function CommentComposer({
         zIndex: 60,
       }}
       aria-label="Create new comment"
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
@@ -1012,47 +1095,53 @@ export function CommentComposer({
         aria-hidden="true"
       />
 
-      <header className="flex items-center justify-between pb-2 border-b border-zinc-100">
-        <div className="flex items-center gap-2">
+      <header className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-100">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {displayAvatar ? (
             <img
               src={displayAvatar}
               alt={authorName || "Reviewer"}
-              className="size-6 rounded-full object-cover ring-1 ring-zinc-200"
+              className="size-6 shrink-0 rounded-full object-cover ring-1 ring-zinc-200"
             />
           ) : (
-            <span className="size-6 rounded-full bg-indigo-600 text-white font-bold text-[10px] grid place-items-center">
+            <span className="size-6 shrink-0 rounded-full bg-indigo-600 text-white font-bold text-[10px] grid place-items-center">
               {displayInitial}
             </span>
           )}
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <strong className="text-xs font-semibold text-zinc-900 block leading-tight">
+              <strong className="text-xs font-semibold text-zinc-900 block leading-tight shrink-0">
                 New Comment
               </strong>
               {draft.elementContext ? (
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-[#087BFF] font-semibold border border-blue-200 inline-flex items-center gap-1">
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-[#087BFF] font-semibold border border-blue-200 inline-flex items-center gap-1 shrink-0">
                   <Crosshair size={10} />
                   &lt;{draft.elementContext.tagName}&gt;
                 </span>
               ) : draft.area ? (
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium border border-indigo-200 inline-flex items-center gap-1">
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium border border-indigo-200 inline-flex items-center gap-1 shrink-0">
                   <Crop size={10} />
                   Area
                 </span>
               ) : null}
             </div>
-            <span className="text-[10px] text-zinc-400 block leading-tight">
-              {pagePath === "/" ? "Home" : pagePath === "/products" ? "Products" : pagePath === "/about" ? "About" : pagePath}
-            </span>
+            {(() => {
+              const cleanPath = normalizeReviewPath(pagePath);
+              const label = cleanPath === "/" ? "Home" : cleanPath === "/products" ? "Products" : cleanPath === "/about" ? "About" : cleanPath;
+              return (
+                <span className="text-[10px] text-zinc-400 block leading-tight truncate" title={cleanPath}>
+                  {label}
+                </span>
+              );
+            })()}
           </div>
         </div>
         <button
           type="button"
           aria-label="Close comment draft"
-          title="Close and keep draft (Esc)"
+          title="Close comment (Esc)"
           onClick={flushDraftAndDismiss}
-          className="size-6 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 grid place-items-center cursor-pointer transition-colors"
+          className="size-6 shrink-0 rounded-md text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 grid place-items-center cursor-pointer transition-colors"
         >
           <X size={15} />
         </button>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CommentAttachment, Issue, IssueStatus } from "@/review/types";
-import { PREVIEW_API, preparePreviewSession, prewarmPreviewSession, previewAncestors, readPreviewResponse, releasePreviewSession } from "@/review/previewSession";
+import { normalizeReviewPath, PREVIEW_API, preparePreviewSession, prewarmPreviewSession, previewAncestors, readPreviewResponse, releasePreviewSession } from "@/review/previewSession";
 import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
@@ -108,6 +108,9 @@ function getEffectiveDemoProject(): Project | null {
   const overrides = readDemoOverrides();
   if (overrides.deleted) return null;
   const { deleted: _, ...rest } = overrides;
+  if (rest.previewImageUrl === "/assets/proofly/proofly-product-feedback-showcase.png") {
+    delete rest.previewImageUrl;
+  }
   return {
     ...DEMO_SALEOR_PROJECT,
     ...rest,
@@ -123,7 +126,18 @@ function ensureDemoInProjects(list: Project[]): Project[] {
   const existing = filtered.find((p) => p.id === DEMO_PROJECT_ID);
   if (existing) {
     return filtered.map((p) =>
-      p.id === DEMO_PROJECT_ID ? { ...demo, ...p, token: p.token ?? demo.token } : p
+      p.id === DEMO_PROJECT_ID
+        ? {
+            ...demo,
+            ...p,
+            token: p.token ?? demo.token,
+            previewImageUrl:
+              !p.previewImageUrl ||
+              p.previewImageUrl === "/assets/proofly/proofly-product-feedback-showcase.png"
+                ? demo.previewImageUrl
+                : p.previewImageUrl,
+          }
+        : p
     );
   }
   return [...filtered, demo];
@@ -318,7 +332,7 @@ export function mapDbIssue(row: any): Issue {
     code: row.code || "#1",
     title: row.title,
     description: row.description,
-    pagePath: row.page_path || "/",
+    pagePath: normalizeReviewPath(row.page_path),
     status: (row.status as IssueStatus) || "new",
     priority: row.priority || "medium",
     category: row.category || "content",
@@ -777,7 +791,7 @@ export async function syncIssueToSupabase(issue: Issue): Promise<any> {
       code: issue.code,
       title: issue.title,
       description: issue.description || null,
-      page_path: issue.pagePath || "/",
+      page_path: normalizeReviewPath(issue.pagePath),
       status: issue.status,
       priority: issue.priority,
       category: issue.category,

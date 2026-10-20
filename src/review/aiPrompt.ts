@@ -1,174 +1,152 @@
-import type { ElementContext, Issue, TextEdit } from "./types";
+import type { Annotation, ElementContext, Issue, TextEdit } from "./types";
 
 export interface AiPromptOptions {
   projectName?: string;
   websiteUrl?: string;
+  versionTitle?: string;
   textEdits?: TextEdit[];
+  annotations?: Annotation[];
 }
 
-function formatElementContextSection(ctx: ElementContext): string[] {
-  const lines: string[] = [];
-  lines.push("### Target DOM Element Context");
-  lines.push(`- **Element:** \`<${ctx.tagName}>\` — ${ctx.label}`);
-  if (ctx.text) {
-    lines.push(`- **Current Visible Text:** \`${JSON.stringify(ctx.text)}\``);
-  }
-  if (ctx.breadcrumb) {
-    lines.push(`- **DOM Hierarchy / Breadcrumb:** \`${ctx.breadcrumb}\``);
-  }
-  if (ctx.isDynamic || ctx.dynamicParentLabel) {
-    lines.push(
-      `- **Dynamic UI State:** Inside dynamic container/menu${ctx.dynamicParentLabel ? ` \`"${ctx.dynamicParentLabel}"\`` : ""} (may require opening/hovering parent trigger to view in DOM)`
-    );
-  }
-  lines.push(`- **CSS Selector:** \`${ctx.selector}\``);
-  if (ctx.containerSelector && ctx.containerSelector !== ctx.selector) {
-    lines.push(`- **Parent Container Selector:** \`${ctx.containerSelector}\``);
-  }
+function matchIssueTextEdits(
+  issue: Issue,
+  textEdits: TextEdit[],
+  selector?: string,
+  ctx?: ElementContext
+): TextEdit[] {
+  const pageEdits = textEdits.filter((e) => (e.page_path || "/") === (issue.pagePath || "/"));
+  if (pageEdits.length === 0) return [];
 
-  if (ctx.attributes) {
-    const attrs: string[] = [];
-    if (ctx.attributes.id) attrs.push(`id="${ctx.attributes.id}"`);
-    if (ctx.attributes.dataTestId) attrs.push(`data-testid="${ctx.attributes.dataTestId}"`);
-    if (ctx.attributes.href) attrs.push(`href="${ctx.attributes.href}"`);
-    if (ctx.attributes.src) attrs.push(`src="${ctx.attributes.src}"`);
-    if (ctx.attributes.ariaLabel) attrs.push(`aria-label="${ctx.attributes.ariaLabel}"`);
-    if (ctx.attributes.role) attrs.push(`role="${ctx.attributes.role}"`);
-    if (ctx.attributes.alt) attrs.push(`alt="${ctx.attributes.alt}"`);
-    if (ctx.attributes.className) attrs.push(`class="${ctx.attributes.className}"`);
-    if (attrs.length > 0) {
-      lines.push(`- **Key Attributes:** ${attrs.map((a) => `\`${a}\``).join(", ")}`);
+  const direct = pageEdits.filter((e) => {
+    if (selector && e.selector && (e.selector === selector || e.selector.includes(selector) || selector.includes(e.selector))) {
+      return true;
     }
-  }
+    if (ctx?.text) {
+      const t = ctx.text.trim();
+      if (t && (e.before_text.trim() === t || e.after_text.trim() === t)) return true;
+    }
+    return false;
+  });
 
-  if (ctx.computedStyles) {
-    const styles: string[] = [];
-    if (ctx.computedStyles.dimensions) styles.push(`size: ${ctx.computedStyles.dimensions}`);
-    if (ctx.computedStyles.fontSize) styles.push(`font-size: ${ctx.computedStyles.fontSize}`);
-    if (ctx.computedStyles.fontWeight) styles.push(`font-weight: ${ctx.computedStyles.fontWeight}`);
-    if (ctx.computedStyles.color) styles.push(`color: ${ctx.computedStyles.color}`);
-    if (ctx.computedStyles.backgroundColor && ctx.computedStyles.backgroundColor !== "rgba(0, 0, 0, 0)") {
-      styles.push(`background: ${ctx.computedStyles.backgroundColor}`);
-    }
-    if (ctx.computedStyles.padding && ctx.computedStyles.padding !== "0px") {
-      styles.push(`padding: ${ctx.computedStyles.padding}`);
-    }
-    if (ctx.computedStyles.borderRadius && ctx.computedStyles.borderRadius !== "0px") {
-      styles.push(`border-radius: ${ctx.computedStyles.borderRadius}`);
-    }
-    if (styles.length > 0) {
-      lines.push(`- **Current Computed Styles:** ${styles.map((s) => `\`${s}\``).join(", ")}`);
-    }
-  }
-
-  if (ctx.htmlSnippet) {
-    lines.push("- **HTML Snippet:**");
-    lines.push("  ```html");
-    lines.push(`  ${ctx.htmlSnippet}`);
-    lines.push("  ```");
-  }
-
-  return lines;
+  if (direct.length > 0) return direct;
+  return issue.category === "text" || issue.category === "content" ? pageEdits : [];
 }
 
 /**
- * Generates a structured, high-signal prompt for AI coding agents (Cursor, Claude Code, Windsurf, Bolt, Copilot)
- * combining client feedback, discussion replies, and exact DOM element context.
+ * Generates a clean, concise, and complete prompt for AI coding agents.
  */
 export function buildIssueAiPrompt(issue: Issue, options: AiPromptOptions = {}): string {
   const lines: string[] = [];
   const ctx = issue.elementContext || issue.clientDeviceInfo?.elementContext;
   const selector = issue.elementSelector || issue.clientDeviceInfo?.elementSelector || ctx?.selector;
+  const route = issue.pagePath || "/";
+  const viewport = issue.anchor?.viewportWidth ? `${issue.anchor.viewportWidth}px` : issue.clientDeviceInfo?.viewport;
 
-  lines.push(`## UI Change Request — Feedback ${issue.code}`);
-  lines.push("");
-  lines.push("### Context");
-  if (options.projectName) {
-    lines.push(`- **Project:** ${options.projectName}${options.websiteUrl ? ` (${options.websiteUrl})` : ""}`);
-  }
-  lines.push(`- **Page Route:** \`${issue.pagePath || "/"}\``);
-  lines.push(`- **Priority:** ${issue.priority.toUpperCase()} | **Category:** ${issue.category} | **Status:** ${issue.status}`);
-  if (issue.anchor?.viewportWidth) {
-    lines.push(`- **Reviewed Viewport Width:** \`${issue.anchor.viewportWidth}px\``);
-  }
+  // 1. Header & Core Request
+  lines.push(`## Task ${issue.code} (${issue.category.toUpperCase()} · ${issue.priority.toUpperCase()})`);
+  lines.push(`- **Page:** \`${route}\`${viewport ? ` (Viewport: \`${viewport}\`)` : ""}`);
+  lines.push(`- **Request:** ${issue.title.trim()}`);
 
-  lines.push("");
-  lines.push("### Client Feedback & Requirements");
-  lines.push(`> ${issue.title.replace(/\n/g, "\n> ")}`);
   if (issue.description && issue.description.trim() !== issue.title.trim()) {
-    lines.push("");
-    lines.push(`**Additional Details:** ${issue.description.trim()}`);
+    lines.push(`- **Details:** ${issue.description.trim()}`);
+  }
+  if (issue.devNotes?.trim()) {
+    lines.push(`- **Dev Note:** ${issue.devNotes.trim()}`);
   }
 
-  if (issue.comments && issue.comments.length > 0) {
-    const meaningfulReplies = issue.comments.filter(
-      (c) => c.body && c.body.trim() && c.body.trim() !== issue.title.trim()
+  // 2. Thread Replies & Attachments (only when present)
+  if (issue.comments?.length) {
+    const replies = issue.comments.filter(
+      (c) => c.body?.trim() && c.body.trim() !== issue.title.trim()
     );
-    if (meaningfulReplies.length > 0) {
-      lines.push("");
-      lines.push("**Thread Discussion / Clarifications:**");
-      for (const reply of meaningfulReplies) {
-        lines.push(`- **${reply.author}** (${reply.authorRole}): "${reply.body.trim()}"`);
+    if (replies.length > 0) {
+      lines.push(`- **Comments:**`);
+      for (const r of replies) {
+        lines.push(`  - ${r.author}: "${r.body.trim()}"`);
       }
     }
-
     const attachments = issue.comments.flatMap((c) => c.attachments || []).filter((a) => a.url);
     if (attachments.length > 0) {
-      lines.push("");
-      lines.push("**Attached Visual References:**");
-      for (const att of attachments) {
-        lines.push(`- [${att.name}](${att.url})`);
-      }
+      lines.push(`- **Attachments:** ${attachments.map((a) => `[${a.name}](${a.url})`).join(", ")}`);
     }
   }
 
+  // 3. Proposed Copy Edits (if any)
+  if (options.textEdits?.length) {
+    const edits = matchIssueTextEdits(issue, options.textEdits, selector, ctx);
+    for (const edit of edits) {
+      lines.push(`- **Text Edit:** \`${JSON.stringify(edit.before_text)}\` → \`${JSON.stringify(edit.after_text)}\``);
+    }
+  }
+
+  // 4. Target Element or Page Location
   if (ctx) {
-    lines.push("");
-    lines.push(...formatElementContextSection(ctx));
-  } else if (selector) {
+    const dynamicNote =
+      ctx.isDynamic || ctx.dynamicParentLabel
+        ? ` *(inside dynamic menu/overlay${ctx.dynamicParentLabel ? ` "${ctx.dynamicParentLabel}"` : ""})*`
+        : "";
     lines.push("");
     lines.push("### Target Element");
-    lines.push(`- **CSS Selector:** \`${selector}\``);
-  }
-
-  if (options.textEdits && options.textEdits.length > 0) {
-    const matchingEdits = options.textEdits.filter(
-      (e) =>
-        e.page_path === issue.pagePath &&
-        (selector ? e.selector === selector : false)
-    );
-    if (matchingEdits.length > 0) {
-      lines.push("");
-      lines.push("### Proposed Copy Edit");
-      for (const edit of matchingEdits) {
-        lines.push(`- **Before:** \`${JSON.stringify(edit.before_text)}\``);
-        lines.push(`- **After:** \`${JSON.stringify(edit.after_text)}\``);
-      }
+    lines.push(`- **Element:** \`<${ctx.tagName}>\` — ${ctx.label}${dynamicNote}`);
+    if (ctx.text) {
+      lines.push(`- **Current Text:** \`${JSON.stringify(ctx.text)}\``);
     }
-  }
-
-  lines.push("");
-  lines.push("### Instructions for AI Coding Agent");
-  if (ctx) {
-    const searchHints: string[] = [];
-    if (ctx.text) searchHints.push(`text \`${JSON.stringify(ctx.text.slice(0, 60))}\``);
-    if (ctx.attributes?.dataTestId) searchHints.push(`\`data-testid="${ctx.attributes.dataTestId}"\``);
-    if (ctx.attributes?.id) searchHints.push(`\`id="${ctx.attributes.id}"\``);
-    if (ctx.attributes?.href) searchHints.push(`\`href="${ctx.attributes.href}"\``);
-    if (ctx.dynamicParentLabel) searchHints.push(`parent section/menu \`"${ctx.dynamicParentLabel}"\``);
-    if (ctx.attributes?.className) {
-      const firstClasses = ctx.attributes.className.split(/\s+/).slice(0, 3).join(" ");
-      if (firstClasses) searchHints.push(`classes \`"${firstClasses}"\``);
+    if (ctx.breadcrumb) {
+      lines.push(`- **DOM Path:** \`${ctx.breadcrumb}\``);
     }
     lines.push(
-      `1. Locate the component rendering the \`<${ctx.tagName}>\` element on route \`${issue.pagePath || "/"}\`${
-        searchHints.length > 0 ? ` (search for ${searchHints.join(", ")})` : ""
-      }.`
+      `- **Selector:** \`${ctx.selector}\`${
+        ctx.containerSelector && ctx.containerSelector !== ctx.selector
+          ? ` (Container: \`${ctx.containerSelector}\`)`
+          : ""
+      }`
     );
-    lines.push("2. Apply the client's requested changes accurately while preserving surrounding layout and responsiveness.");
-  } else {
-    lines.push(`1. Locate the relevant section or component on route \`${issue.pagePath || "/"}\`.`);
-    lines.push("2. Implement the client's requested feedback above.");
+
+    if (ctx.attributes) {
+      const attrs = [
+        ctx.attributes.id && `id="${ctx.attributes.id}"`,
+        ctx.attributes.dataTestId && `data-testid="${ctx.attributes.dataTestId}"`,
+        ctx.attributes.href && `href="${ctx.attributes.href}"`,
+        ctx.attributes.src && `src="${ctx.attributes.src}"`,
+        ctx.attributes.ariaLabel && `aria-label="${ctx.attributes.ariaLabel}"`,
+        ctx.attributes.className && `class="${ctx.attributes.className}"`,
+      ].filter(Boolean);
+      if (attrs.length > 0) {
+        lines.push(`- **Attributes:** ${attrs.map((a) => `\`${a}\``).join(", ")}`);
+      }
+    }
+
+    if (ctx.computedStyles) {
+      const s = ctx.computedStyles;
+      const styles = [
+        s.dimensions,
+        s.fontSize && `font: ${s.fontSize}${s.fontWeight ? `/${s.fontWeight}` : ""}`,
+        s.color && `color: ${s.color}`,
+        s.backgroundColor && s.backgroundColor !== "rgba(0, 0, 0, 0)" && `bg: ${s.backgroundColor}`,
+      ].filter(Boolean);
+      if (styles.length > 0) {
+        lines.push(`- **Styles:** ${styles.map((st) => `\`${st}\``).join(", ")}`);
+      }
+    }
+
+    if (ctx.htmlSnippet) {
+      lines.push(`- **HTML:** \`${ctx.htmlSnippet}\``);
+    }
+  } else if (selector) {
+    lines.push(`- **Selector:** \`${selector}\``);
+  } else if (issue.area || issue.anchor) {
+    const locParts: string[] = [];
+    if (issue.anchorLabel) locParts.push(`Section "${issue.anchorLabel}"`);
+    if (issue.area) {
+      locParts.push(
+        `${(issue.area.kind || "region").toUpperCase()} (${Math.round(issue.area.w)}x${Math.round(issue.area.h)}px at x=${Math.round(issue.area.x)}, y=${Math.round(issue.area.y)})`
+      );
+    } else if (issue.anchor) {
+      locParts.push(`Pin at (${Math.round(issue.anchor.x)}px, ${Math.round(issue.anchor.y)}px)`);
+    }
+    if (locParts.length > 0) {
+      lines.push(`- **Location:** ${locParts.join(" · ")}`);
+    }
   }
 
   return lines.join("\n");
@@ -182,12 +160,10 @@ export function buildBatchAiPrompt(issues: Issue[], options: AiPromptOptions = {
   if (issues.length === 1) return buildIssueAiPrompt(issues[0], options);
 
   const lines: string[] = [];
-  lines.push(`# Batch UI Change Requests (${issues.length} Tasks)`);
-  if (options.projectName) {
-    lines.push(`**Project:** ${options.projectName}${options.websiteUrl ? ` (${options.websiteUrl})` : ""}`);
-  }
   lines.push(
-    "Please review and implement each of the following client feedback items in the codebase:"
+    `Please implement the following ${issues.length} UI feedback tasks${
+      options.projectName ? ` for **${options.projectName}**` : ""
+    }:`
   );
   lines.push("");
 

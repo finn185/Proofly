@@ -31,7 +31,7 @@ export default function DemoModal({ isOpen, onClose }: DemoModalProps) {
     {
       title: "1. Visual Feedback Pins",
       desc: "Click directly on live website elements to pin precise comments, tag teammates, and attach details.",
-      previewImg: "/assets/proofly/proofly-product-feedback-showcase.png",
+      previewImg: "/assets/proofly/proofly-product-feedback-showcase.png?v=2",
       tag: "Dom Element Pinning",
     },
     {
@@ -43,7 +43,7 @@ export default function DemoModal({ isOpen, onClose }: DemoModalProps) {
     {
       title: "3. Fast Team Alignment",
       desc: "Multiplayer presence, automated browser diagnostics, and one-click resolution tracking.",
-      previewImg: "/assets/proofly/proofly-product-feedback-showcase.png",
+      previewImg: "/assets/proofly/proofly-product-feedback-showcase.png?v=2",
       tag: "Collaborative Review",
     },
   ];

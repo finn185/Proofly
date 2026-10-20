@@ -296,14 +296,29 @@ export const FigmaPin = forwardRef<HTMLDivElement, FigmaPinProps>(function Figma
   );
 });
 
-export function FigmaDraftPin({ x, y }: { x: number; y: number }) {
+export function FigmaDraftPin({
+  x,
+  y,
+  authorName,
+  authorAvatar,
+  onPointerDown,
+}: {
+  x: number;
+  y: number;
+  authorName?: string;
+  authorAvatar?: string;
+  onPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void;
+}) {
   const lan = PARTICIPANTS.find((p) => p.name === "Alex" || p.name === "Lan");
+  const displayAvatar = authorAvatar || lan?.avatar;
+  const displayInitial = (authorName || "Lan").slice(0, 1).toUpperCase();
 
   return (
     <div
       className="figma-draft-pin"
       style={{ left: `${x}%`, top: `${y}%` }}
       aria-label="New comment pin location"
+      onPointerDown={onPointerDown}
     >
       {/* Expanding Ripple Wave at the Tip */}
       <div className="figma-draft-ripple" />
@@ -334,14 +349,15 @@ export function FigmaDraftPin({ x, y }: { x: number; y: number }) {
         </svg>
 
         <div className="figma-pin-avatar-container ring-2 ring-[#0d99ff]">
-          {lan?.avatar ? (
+          {displayAvatar ? (
             <img
-              src={lan.avatar}
-              alt="Lan"
-              className="figma-pin-avatar-img"
+              src={displayAvatar}
+              alt={authorName || "Reviewer"}
+              draggable={false}
+              className="figma-pin-avatar-img select-none pointer-events-none"
             />
           ) : (
-            <div className="figma-pin-avatar-fallback bg-indigo-600">L</div>
+            <div className="figma-pin-avatar-fallback bg-indigo-600">{displayInitial}</div>
           )}
         </div>
 

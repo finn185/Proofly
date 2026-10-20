@@ -17,7 +17,7 @@ export const DEMO_SALEOR_PROJECT: Project = {
   status: "READY",
   createdAt: 1710000000000,
   updatedAt: 1710000000000,
-  previewImageUrl: "/assets/proofly/proofly-product-feedback-showcase.png",
+  previewImageUrl: "/assets/proofly/proofly-product-feedback-showcase.png?v=2",
 };
 
 export const DEMO_SEED_VERSIONS: ReviewVersion[] = [

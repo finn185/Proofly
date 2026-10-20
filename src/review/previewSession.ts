@@ -87,7 +87,17 @@ export async function preparePreviewSession(
   return { id, nonce: data.nonce, previewUrl: preview.href, expiresAt: data.expiresAt, remote };
 }
 
-const SESSION_BRIDGE_REV = "v7";
+export function normalizeReviewPath(path: string | null | undefined): string {
+  if (!path || typeof path !== "string") return "/";
+  let p = path.trim() || "/";
+  while (/^\/__proofly__\/s\/[a-f0-9]{40}(?=\/|$|\?|#)/i.test(p)) {
+    p = p.replace(/^\/__proofly__\/s\/[a-f0-9]{40}/i, "") || "/";
+  }
+  if (!p.startsWith("/")) p = "/" + p;
+  return p;
+}
+
+const SESSION_BRIDGE_REV = "v8";
 const activeSessionCache = new Map<string, PreviewSession>();
 const inFlightPrewarm = new Map<string, Promise<PreviewSession | null>>();
 const cacheKey = (projectId: string, websiteUrl: string) => `${projectId}:${websiteUrl}:${SESSION_BRIDGE_REV}`;

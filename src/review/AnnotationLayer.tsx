@@ -273,7 +273,7 @@ export default memo(function AnnotationLayer({
     };
   }, [scope, tool, readOnly, cancelGesture, displayScale]);
 
-  useEffect(() => setSelected(null), [scope, readOnly]);
+  useEffect(() => setSelected(null), [scope, readOnly, tool]);
 
   const canSelect = !readOnly && tool === "select";
   const canDraw = !readOnly && tool === "markup";
@@ -286,7 +286,8 @@ export default memo(function AnnotationLayer({
   useEscapeDismiss(canEdit && selected !== null, () => setSelected(null), ESCAPE_PRIORITY.selection);
   const visible = annotations.filter(
     (annotation) =>
-      annotation.scope === scope && annotation.id !== draftAnnotationId &&
+      annotation.scope === scope &&
+      (annotation.id !== draftAnnotationId || annotation.kind === "arrow" || annotation.kind === "pen") &&
       (gesture.current?.id === annotation.id || isDrawableAnnotation(annotation, layerSize.width, layerSize.height))
   );
 
@@ -460,18 +461,21 @@ export default memo(function AnnotationLayer({
         setLocalAnnotations(liveAnnotations.current);
       }
 
+      let shouldCommit = Boolean(drag.moved);
       if (drag.mode === "draw") {
         const drawn = liveAnnotations.current.find((item) => item.id === drag.id);
         if (!drawn || !isDrawableAnnotation(drawn, drag.bounds?.width ?? layerSize.width, drag.bounds?.height ?? layerSize.height)) {
           setAnnotations((items) => items.filter((item) => item.id !== drag.id));
           setSelected(null);
+          shouldCommit = false;
         } else {
           setSelected(drag.id);
+          shouldCommit = true;
         }
       }
 
       gesture.current = null;
-      if (drag.mode === "draw" || drag.moved) onChange(liveAnnotations.current, drag.mode === "draw" ? "Added markup" : drag.mode === "move" ? "Moved markup" : "Resized markup");
+      if (shouldCommit) onChange(liveAnnotations.current, drag.mode === "draw" ? "Added markup" : drag.mode === "move" ? "Moved markup" : "Resized markup");
     }
 
     window.addEventListener("pointermove", onGlobalPointerMove, { passive: false });

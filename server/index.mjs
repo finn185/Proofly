@@ -99,9 +99,10 @@ async function serveApp(request, response) {
   file = await realpath(file);
   if (!withinDist(file)) { sendJson(response, 403, { error: 'INVALID_PATH' }); return; }
   const extension = path.extname(file).toLowerCase();
+  const isHashedBuildAsset = path.dirname(file) === path.join(dist, 'assets');
   response.writeHead(200, {
     'content-type': mimeTypes[extension] ?? 'application/octet-stream', 'content-length': info.size,
-    'cache-control': file.startsWith(path.join(dist, 'assets') + path.sep) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'cache-control': isHashedBuildAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
     'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
   });
   if (request.method === 'HEAD') response.end();

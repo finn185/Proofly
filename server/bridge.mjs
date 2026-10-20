@@ -50,6 +50,13 @@ export function previewBridge(config) {
   const previewUrl = new NativeURL(previewBase);
   const previewPath = previewUrl.pathname.replace(/\/$/, '');
   const resourcePrefix = '/__proofly__/resource/';
+  const stripSessionPrefix = (pathname) => {
+    let p = String(pathname || '/');
+    while (/^\/__proofly__\/s\/[a-f0-9]{40}(?=\/|$)/i.test(p)) {
+      p = p.replace(/^\/__proofly__\/s\/[a-f0-9]{40}(?=\/|$)/i, '') || '/';
+    }
+    return p.startsWith('/') ? p : '/' + p;
+  };
   let sequence = 0;
   let currentUrl = config.documentUrl;
   let navigating = false;
@@ -57,15 +64,24 @@ export function previewBridge(config) {
     if (type === 'NAVIGATING') navigating = true;
     if (type === 'NAVIGATED' || type === 'LOADED') {
       const url = new NativeURL(detail);
-      payload.pagePath = url.pathname + url.search + (/^#(?:\/|!)/.test(url.hash) ? url.hash : '');
+      const cleanPath = stripSessionPrefix(url.pathname);
+      payload.pagePath = cleanPath + url.search + (/^#(?:\/|!)/.test(url.hash) ? url.hash : '');
     }
     parent.postMessage({
       protocol: 'proofly-preview-v1', sessionId: config.sessionId, nonce: config.nonce,
       seq: ++sequence, type, detail: String(detail).slice(0, 300), ...payload,
     }, config.appOrigin);
   };
-  const sessionPath = (url) => url.origin === previewUrl.origin && url.pathname.startsWith(previewPath + '/')
-    ? url.pathname.slice(previewPath.length) : null;
+  const sessionPath = (url) => {
+    const samePreviewOrigin = url.origin === previewUrl.origin || url.origin === location.origin;
+    if (!samePreviewOrigin) return null;
+    if (previewPath) {
+      if (url.pathname === previewPath) return '/';
+      if (url.pathname.startsWith(previewPath + '/')) return stripSessionPrefix(url.pathname.slice(previewPath.length) || '/');
+      return null;
+    }
+    return url.pathname.startsWith('/') ? stripSessionPrefix(url.pathname) : null;
+  };
   const upstreamUrl = () => {
     const actual = new NativeURL(location.href);
     const path = sessionPath(actual);
@@ -76,10 +92,16 @@ export function previewBridge(config) {
     const text = String(value);
     if (/^(?:data:|blob:|#)/i.test(text)) return text;
     const url = new NativeURL(text, upstreamUrl());
-    if (sessionPath(url) !== null) return url.href;
+    const sp = sessionPath(url);
+    if (sp !== null) {
+      return previewBase + (sp.startsWith(resourcePrefix) ? sp : stripSessionPrefix(sp)) + url.search + url.hash;
+    }
     // Upgrade public HTTP asset references; the gateway itself only fetches HTTPS.
     if (url.protocol === 'http:') url.protocol = 'https:';
-    if (url.origin === config.upstreamOrigin) return previewBase + url.pathname + url.search + url.hash;
+    if (url.origin === config.upstreamOrigin) {
+      const cleanPath = stripSessionPrefix(url.pathname);
+      return previewBase + cleanPath + url.search + url.hash;
+    }
     const id = config.resources[url.origin];
     if (id) return previewBase + resourcePrefix + id + url.pathname + url.search + url.hash;
     throw new TypeError('Proofly: destination is outside this preview session');
@@ -177,7 +199,7 @@ export function previewBridge(config) {
       if ((!browseEnabled || elementSelectEnabled || textEditEnabled) && !shiftInteractiveHeld && url != null) {
         try {
           const targetUrl = new NativeURL(String(url), location.href);
-          if (targetUrl.pathname !== location.pathname) {
+          if (stripSessionPrefix(targetUrl.pathname) !== stripSessionPrefix(location.pathname)) {
             return;
           }
         } catch {}
@@ -560,9 +582,14 @@ export function previewBridge(config) {
       target.style.outline = '2px solid #087BFF';
       target.style.outlineOffset = '3px';
       target.focus();
-    } else if (e.target instanceof Element && e.target.closest('a')) {
-      e.preventDefault();
-      e.stopPropagation();
+    } else {
+      if (activeEditingEl) {
+        finishEditing(activeEditingEl);
+      }
+      if (e.target instanceof Element && e.target.closest('a')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     }
   }, true);
 
@@ -579,6 +606,52 @@ export function previewBridge(config) {
       return;
     }
   }, true);
+
+  const SHORTCUT_KEYS = new Set([
+    '1', '2', '3', 'h', 'v', 'c', 'e', 't', 'm', 'a', 'l', 'r', 'o', 'p', 'u',
+    'f', '?', '/', '\\', '|', 'escape', 'delete', 'backspace',
+  ]);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.isComposing || activeEditingEl) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (target && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+      return;
+    }
+    const lower = (e.key || '').toLowerCase();
+    const isCtrlCombo = (e.ctrlKey || e.metaKey) && !e.altKey && (lower === 'z' || lower === 'y' || e.key === '\\' || e.key === '|');
+    const isSpace = e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey;
+    const isToolKey = !e.ctrlKey && !e.metaKey && !e.altKey && SHORTCUT_KEYS.has(lower);
+    if (isCtrlCombo || isSpace || isToolKey) {
+      e.preventDefault();
+      report('KEY_EVENT', e.key, {
+        eventType: 'keydown',
+        key: e.key,
+        code: e.code,
+        shiftKey: Boolean(e.shiftKey),
+        ctrlKey: Boolean(e.ctrlKey),
+        metaKey: Boolean(e.metaKey),
+        altKey: Boolean(e.altKey),
+        repeat: Boolean(e.repeat),
+      });
+    }
+  }, false);
+
+  document.addEventListener('keyup', (e) => {
+    if (activeEditingEl) return;
+    if (e.code === 'Space') {
+      report('KEY_EVENT', e.key, {
+        eventType: 'keyup',
+        key: e.key,
+        code: e.code,
+        shiftKey: Boolean(e.shiftKey),
+        ctrlKey: Boolean(e.ctrlKey),
+        metaKey: Boolean(e.metaKey),
+        altKey: Boolean(e.altKey),
+        repeat: false,
+      });
+    }
+  }, false);
 
   document.addEventListener('focusout', (e) => {
     if (activeEditingEl && e.target === activeEditingEl) {
@@ -1187,6 +1260,10 @@ export function previewBridge(config) {
   function setFocusedIssueElement(elementContext, scrollSeq) {
     const shouldScroll = Boolean(elementContext) && scrollSeq !== focusedIssueState.scrollSeq;
     focusedIssueState = { elementContext, scrollSeq };
+    if (!elementContext) {
+      selectedDomEl = null;
+      childHistoryStack = [];
+    }
     if (!elementContext || !elementContext.isDynamic) {
       freezeDynamicMenu = false;
     }
