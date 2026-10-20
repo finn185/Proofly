@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { publicUrl, ProxyError, safeError } from './policy.mjs';
-import { fetchPublic } from './upstream.mjs';
-import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs?v=7';
+import { fetchPublic } from './upstream.mjs?v=11';
+import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs?v=11';
 
 const SESSION_TTL = 20 * 60_000;
 const UPSTREAM_CACHE_TTL = 10 * 60_000;

@@ -5,7 +5,7 @@ import postcss from 'postcss';
 import valueParser from 'postcss-value-parser';
 import parseSrcset from 'parse-srcset';
 import { init, parse as parseModule } from 'es-module-lexer/minimal';
-import { previewBridge } from './bridge.mjs';
+import { previewBridge } from './bridge.mjs?v=11';
 import { publicUrl, ProxyError } from './policy.mjs';
 
 const bridgeFilePath = fileURLToPath(new URL('./bridge.mjs', import.meta.url));

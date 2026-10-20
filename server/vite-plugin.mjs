@@ -13,7 +13,7 @@ export default function prooflyGateway() {
   let versionWorker;
 
   function create() {
-    loading ??= import('./gateway.mjs?v=7')
+    loading ??= import('./gateway.mjs?v=12')
       .then(({ createGateway }) => createGateway())
       .then((created) => { gateway = created; return created; })
       .catch((error) => { loading = undefined; throw error; });
