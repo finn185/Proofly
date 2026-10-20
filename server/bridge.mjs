@@ -190,6 +190,17 @@ export function previewBridge(config) {
     if (message.type === 'SET_TEXT_EDIT_MODE') {
       setTextEditMode(Boolean(message.enabled));
     }
+    if (message.type === 'HIGHLIGHT_TEXT_EDITS') {
+      const nextScrollSeq = Number.isFinite(message.scrollSeq) ? message.scrollSeq : 0;
+      const shouldScroll = nextScrollSeq !== highlightEditsState.scrollSeq;
+      highlightEditsState = {
+        enabled: Boolean(message.enabled),
+        selectors: Array.isArray(message.selectors) ? message.selectors.filter(s => typeof s === 'string' && s.length <= 2000) : [],
+        activeSelector: typeof message.activeSelector === 'string' ? message.activeSelector : null,
+        scrollSeq: nextScrollSeq,
+      };
+      applyEditHighlights(shouldScroll);
+    }
     if (message.type === 'SYNC_TEXT_EDITS' && Array.isArray(message.edits) && message.edits.length <= 500) {
       sharedTextEdits = message.edits.filter(edit => edit && typeof edit.id === 'string'
         && typeof edit.selector === 'string' && edit.selector.length <= 2000
@@ -214,6 +225,53 @@ export function previewBridge(config) {
   let sharedTextEdits = [];
   const appliedTextEdits = new Map();
   const pendingEdits = new Map();
+  let highlightEditsState = { enabled: false, selectors: [], activeSelector: null, scrollSeq: 0 };
+
+  function ensureHighlightStyles() {
+    if (document.getElementById('__proofly_diff_styles__')) return;
+    const style = document.createElement('style');
+    style.id = '__proofly_diff_styles__';
+    style.textContent = `
+      [data-proofly-diff-idx] {
+        outline: 1.5px dashed #a1a1aa !important;
+        outline-offset: 4px !important;
+        border-radius: 4px !important;
+        transition: outline 0.15s ease, background-color 0.15s ease !important;
+      }
+      [data-proofly-diff-active="true"] {
+        outline: 2px solid #18181b !important;
+        outline-offset: 5px !important;
+        background-color: rgba(254, 240, 138, 0.45) !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function applyEditHighlights(shouldScroll = false) {
+    for (const el of document.querySelectorAll('[data-proofly-diff-idx]')) {
+      el.removeAttribute('data-proofly-diff-idx');
+      el.removeAttribute('data-proofly-diff-active');
+    }
+    if (!highlightEditsState.enabled || !highlightEditsState.selectors.length) return;
+    ensureHighlightStyles();
+    highlightEditsState.selectors.forEach((selector, idx) => {
+      let el;
+      try { el = document.querySelector(selector); } catch { return; }
+      if (!el) return;
+      el.setAttribute('data-proofly-diff-idx', String(idx + 1));
+      if (selector === highlightEditsState.activeSelector) {
+        el.setAttribute('data-proofly-diff-active', 'true');
+        if (shouldScroll) {
+          const rect = el.getBoundingClientRect();
+          const scrollTop = window.scrollY || document.documentElement?.scrollTop || document.body?.scrollTop || 0;
+          const targetY = Math.max(0, scrollTop + rect.top - (window.innerHeight / 2) + (rect.height / 2));
+          window.scrollTo({ top: targetY, behavior: 'smooth' });
+          if (document.documentElement) document.documentElement.scrollTop = targetY;
+          scheduleGeometry();
+        }
+      }
+    });
+  }
 
   function textSelector(el) {
     const parts = [];
@@ -250,6 +308,7 @@ export function previewBridge(config) {
       if (el.textContent !== edit.before_text && !(previous?.el === el && el.textContent === previous.after)) continue;
       if (el.textContent !== edit.after_text) el.textContent = edit.after_text;
       appliedTextEdits.set(edit.selector, { el, before: edit.before_text, after: edit.after_text, id: edit.id });
+      if (highlightEditsState.enabled) applyEditHighlights(false);
     }
     scheduleGeometry();
   }

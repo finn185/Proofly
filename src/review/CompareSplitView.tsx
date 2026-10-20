@@ -8,6 +8,7 @@ import {
   FileText,
   ChevronDown,
   ArrowRight,
+  Crosshair,
 } from "lucide-react";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import ProxyPreview from "./ProxyPreview";
@@ -28,6 +29,89 @@ interface Props {
   onNavigate: (path: string) => void;
   onClose: () => void;
   onOpenIssue: (issue: Issue) => void;
+}
+
+type DiffToken = {
+  type: "equal" | "del" | "ins";
+  text: string;
+};
+
+function tokenizeWords(text: string): string[] {
+  return text.match(/\S+|\s+/g) || [];
+}
+
+function computeWordDiff(beforeText: string, afterText: string): DiffToken[] {
+  if (beforeText === afterText) {
+    return [{ type: "equal", text: beforeText }];
+  }
+  const a = tokenizeWords(beforeText);
+  const b = tokenizeWords(afterText);
+
+  if (a.length * b.length > 160_000) {
+    return [
+      ...(beforeText ? [{ type: "del" as const, text: beforeText }] : []),
+      ...(afterText ? [{ type: "ins" as const, text: afterText }] : []),
+    ];
+  }
+
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (a[i] === b[j]) {
+        dp[i][j] = 1 + dp[i + 1][j + 1];
+      } else {
+        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+  }
+
+  const raw: DiffToken[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      raw.push({ type: "equal", text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      raw.push({ type: "del", text: a[i] });
+      i++;
+    } else {
+      raw.push({ type: "ins", text: b[j] });
+      j++;
+    }
+  }
+  while (i < m) {
+    raw.push({ type: "del", text: a[i++] });
+  }
+  while (j < n) {
+    raw.push({ type: "ins", text: b[j++] });
+  }
+
+  const merged: DiffToken[] = [];
+  for (const token of raw) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.type === token.type) {
+      prev.text += token.text;
+    } else {
+      merged.push({ ...token });
+    }
+  }
+  return merged;
+}
+
+function describeSelector(selector: string): string {
+  const parts = selector.split(">").map((s) => s.trim());
+  const last = parts[parts.length - 1] || "";
+  const tag = last.split(":")[0]?.toLowerCase() || "";
+  if (tag === "a") return "Liên kết (Link)";
+  if (/^h[1-6]$/.test(tag)) return "Tiêu đề";
+  if (tag === "button") return "Nút bấm";
+  if (tag === "li") return "Mục danh sách";
+  return "Đoạn văn bản";
 }
 
 function formatVersionLabel(v: ReviewVersion): string {
@@ -77,6 +161,32 @@ export default function CompareSplitView({
   });
 
   const [syncScroll, setSyncScroll] = useState(true);
+
+  // Interactive Text Diff state
+  const pageTextEdits = useMemo(() => {
+    const onCurrentRoute = textEdits.filter((e) => e.page_path === route);
+    return onCurrentRoute.length > 0 ? onCurrentRoute : textEdits;
+  }, [textEdits, route]);
+
+  const [activeEditId, setActiveEditId] = useState<string | null>(() => pageTextEdits[0]?.id || null);
+  const [scrollSeq, setScrollSeq] = useState(1);
+  const [previewShowAfter, setPreviewShowAfter] = useState(true);
+
+  useEffect(() => {
+    if (pageTextEdits.length > 0 && (!activeEditId || !pageTextEdits.some((e) => e.id === activeEditId))) {
+      setActiveEditId(pageTextEdits[0].id);
+    }
+  }, [pageTextEdits, activeEditId]);
+
+  const activeEdit = useMemo(
+    () => pageTextEdits.find((e) => e.id === activeEditId) || pageTextEdits[0] || null,
+    [pageTextEdits, activeEditId]
+  );
+
+  const highlightSelectors = useMemo(
+    () => pageTextEdits.map((e) => e.selector),
+    [pageTextEdits]
+  );
 
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
@@ -168,9 +278,9 @@ export default function CompareSplitView({
           </div>
         </div>
 
-        {/* Center: Aligned Left vs Right Version Selectors */}
+        {/* Center: Context Controls */}
         <div className="compare-header-center">
-          {mode === "split" && (
+          {mode === "split" ? (
             <div className="compare-selector-bar">
               <label className="compare-select-group" htmlFor="compare-left-select">
                 <span className="compare-select-label">Màn hình trái</span>
@@ -214,6 +324,26 @@ export default function CompareSplitView({
                   <ChevronDown size={13} className="compare-select-chevron" />
                 </div>
               </label>
+            </div>
+          ) : (
+            <div className="compare-preview-switch">
+              <span className="compare-select-label">Xem trên trang web:</span>
+              <div className="compare-mode-tabs" role="group" aria-label="Chế độ hiển thị chữ trên web">
+                <button
+                  type="button"
+                  className={`compare-mode-tab ${previewShowAfter ? "is-active" : ""}`}
+                  onClick={() => setPreviewShowAfter(true)}
+                >
+                  <span>Bản mới (Sau khi sửa)</span>
+                </button>
+                <button
+                  type="button"
+                  className={`compare-mode-tab ${!previewShowAfter ? "is-active" : ""}`}
+                  onClick={() => setPreviewShowAfter(false)}
+                >
+                  <span>Bản gốc (Trước khi sửa)</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -332,43 +462,116 @@ export default function CompareSplitView({
           </section>
         </div>
       ) : (
-        /* Text Proposals Diff View */
-        <div className="compare-proposals-container">
-          <div className="compare-proposals-header">
-            <h3>Các đoạn chữ đã sửa trên trang</h3>
-            <p>Đối chiếu nội dung gốc và nội dung mới đã chỉnh sửa.</p>
-          </div>
+        /* Interactive Website + Word-by-Word Diff Workspace */
+        <div className="compare-proposals-workspace">
+          {/* Left Sidebar: Word-by-Word Diff Cards */}
+          <aside className="compare-proposals-sidebar" aria-label="Danh sách các đoạn chữ đã sửa">
+            <div className="compare-sidebar-header">
+              <div>
+                <h3>Chữ đã sửa ({pageTextEdits.length})</h3>
+                <p>Bấm vào từng mục để định vị trên website và xem từ thay đổi</p>
+              </div>
+            </div>
 
-          {textEdits.length > 0 ? (
-            <div className="compare-proposal-grid">
-              {textEdits.map((edit, idx) => (
-                <article key={edit.id} className="compare-proposal-diff-card">
-                  <header className="compare-diff-card-header">
-                    <span>Mục sửa #{idx + 1}</span>
-                    <span className="compare-diff-page">Trang: {edit.page_path}</span>
-                  </header>
-                  <div className="compare-diff-columns">
-                    <div className="compare-diff-col is-before">
-                      <div className="compare-diff-col-tag">Trước khi sửa</div>
-                      <p>{edit.before_text}</p>
-                    </div>
-                    <div className="compare-diff-col is-after">
-                      <div className="compare-diff-col-tag">Sau khi sửa</div>
-                      <p>{edit.after_text}</p>
-                    </div>
-                  </div>
-                </article>
-              ))}
+            {pageTextEdits.length > 0 ? (
+              <div className="compare-diff-list">
+                {pageTextEdits.map((edit, idx) => {
+                  const isSelected = activeEdit?.id === edit.id;
+                  const diffTokens = computeWordDiff(edit.before_text, edit.after_text);
+                  return (
+                    <button
+                      type="button"
+                      key={edit.id}
+                      className={`compare-diff-card ${isSelected ? "is-selected" : ""}`}
+                      onClick={() => {
+                        setActiveEditId(edit.id);
+                        setScrollSeq((s) => s + 1);
+                      }}
+                    >
+                      <div className="compare-diff-card-top">
+                        <div className="compare-diff-card-title">
+                          <span className="compare-diff-index">#{idx + 1}</span>
+                          <span className="compare-diff-element">{describeSelector(edit.selector)}</span>
+                        </div>
+                        <span className="compare-diff-locate">
+                          <Crosshair size={12} />
+                          <span>{isSelected ? "Đang chọn" : "Định vị"}</span>
+                        </span>
+                      </div>
+
+                      {/* Inline Word-by-Word Diff */}
+                      <div className="compare-word-diff" aria-label="So sánh từng từ">
+                        {diffTokens.map((token, tokenIdx) => {
+                          if (token.type === "del") {
+                            return (
+                              <del key={tokenIdx} className="diff-word-del">
+                                {token.text}
+                              </del>
+                            );
+                          }
+                          if (token.type === "ins") {
+                            return (
+                              <ins key={tokenIdx} className="diff-word-ins">
+                                {token.text}
+                              </ins>
+                            );
+                          }
+                          return <span key={tokenIdx}>{token.text}</span>;
+                        })}
+                      </div>
+
+                      {/* Clean Before / After summary */}
+                      <div className="compare-diff-pair">
+                        <div className="compare-diff-row is-before">
+                          <span className="compare-diff-badge">Gốc</span>
+                          <span className="compare-diff-text">{edit.before_text}</span>
+                        </div>
+                        <div className="compare-diff-row is-after">
+                          <span className="compare-diff-badge">Mới</span>
+                          <span className="compare-diff-text">{edit.after_text}</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="compare-diff-empty">
+                <MessageSquare size={32} className="mx-auto mb-2.5 opacity-30 text-zinc-400" />
+                <h4>Chưa có chữ nào được sửa</h4>
+                <p>
+                  Chọn công cụ <strong>Edit Copy (T)</strong> ở thanh dưới cùng và bấm vào chữ trên web để sửa trực tiếp.
+                </p>
+              </div>
+            )}
+          </aside>
+
+          {/* Right Live Website Canvas with Highlighted Element */}
+          <section className="compare-proposals-canvas" aria-label="Website hiển thị vị trí chữ đã sửa">
+            <div className="compare-pane-viewport">
+              <div className="compare-viewport-inner">
+                <ProxyPreview
+                  key={`compare-proposals-preview`}
+                  mode="inspect"
+                  activeTool="select"
+                  projectId={projectId}
+                  websiteUrl={websiteUrl}
+                  name={projectName}
+                  pagePath={route}
+                  onNavigate={onNavigate}
+                  selectedIssueId={null}
+                  focusRequest={0}
+                  textEdits={previewShowAfter ? pageTextEdits : []}
+                  highlightSelectors={highlightSelectors}
+                  activeHighlightSelector={activeEdit?.selector || null}
+                  highlightScrollSeq={scrollSeq}
+                  width={1024}
+                  availableWidth={880}
+                  height={900}
+                />
+              </div>
             </div>
-          ) : (
-            <div className="compare-diff-empty">
-              <MessageSquare size={36} className="mx-auto mb-3 opacity-30 text-zinc-400" />
-              <h4>Chưa có nội dung chữ nào được sửa</h4>
-              <p>
-                Sử dụng công cụ <strong>Edit Copy (T)</strong> ở thanh công cụ phía dưới để bấm vào chữ trên website và sửa trực tiếp.
-              </p>
-            </div>
-          )}
+          </section>
         </div>
       )}
     </div>

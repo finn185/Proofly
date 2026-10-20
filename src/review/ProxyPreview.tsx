@@ -22,10 +22,13 @@ interface Props {
   focusRequest: number;
   textEdits?: TextEdit[];
   onTextEdit?: (edit: TextEditDraft) => Promise<void>;
+  highlightSelectors?: string[];
+  activeHighlightSelector?: string | null;
+  highlightScrollSeq?: number;
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-export default function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit }: Props) {
+export default function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0 }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -85,8 +88,18 @@ export default function ProxyPreview({ mode = "inspect", activeTool = null, proj
     }
   }, [activeTool, phase]);
   useEffect(() => {
-    if (phase === "live") send("SYNC_TEXT_EDITS", { edits: textEdits });
-  }, [textEdits, phase, pagePath]);
+    if (phase === "live") {
+      send("SYNC_TEXT_EDITS", { edits: textEdits });
+      if (highlightSelectors) {
+        send("HIGHLIGHT_TEXT_EDITS", {
+          enabled: highlightSelectors.length > 0,
+          selectors: highlightSelectors,
+          activeSelector: activeHighlightSelector,
+          scrollSeq: highlightScrollSeq,
+        });
+      }
+    }
+  }, [textEdits, highlightSelectors, activeHighlightSelector, highlightScrollSeq, phase, pagePath]);
   const prevDims = useRef({ width: geometry.width, height: geometry.height });
   useLayoutEffect(() => {
     window.dispatchEvent(new Event("scroll"));
