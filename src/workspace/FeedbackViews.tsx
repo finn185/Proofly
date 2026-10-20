@@ -1,26 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
+  ArrowUp,
+  AtSign,
   ChevronRight,
   ExternalLink,
   Globe,
   Grid,
   List,
+  Loader2,
   MessageSquare,
   MoreHorizontal,
   Paperclip,
+  Pencil,
   Plus,
-  Send,
+  Smile,
   Trash2,
   X,
   Check,
   Tag,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/menu";
 import type { CommentAttachment, Issue, IssueStatus, UserRole } from "@/review/types";
+import AttachmentPreview from "@/review/AttachmentPreview";
+import {
+  buildMentionUsers,
+  detectActiveMention,
+  applyMentionReplacement,
+  renderRichTextWithMentions,
+  type ActiveMentionQuery,
+} from "@/review/mentions";
 import {
   addIssueComment,
   deleteIssue,
+  editIssueComment,
+  deleteIssueComment,
+  toggleIssueReaction,
   batchSetIssueStatus,
   batchDeleteIssues,
   ISSUE_STATES,
@@ -318,6 +343,195 @@ type DrawerProps = {
   }) => void;
 };
 
+const POPULAR_EMOJIS = ["👍", "❤️", "😂", "🎉", "🚀", "👀", "🔥", "👏"];
+const EMPTY_ATTACHMENTS: CommentAttachment[] = [];
+
+function ReactionChips({
+  reactions = {},
+  reactionActors,
+  currentUserId,
+  currentUserName,
+  onToggleReaction,
+  disabled,
+}: {
+  reactions?: Record<string, string[]>;
+  reactionActors?: Record<string, Record<string, string>>;
+  currentUserId?: string;
+  currentUserName?: string;
+  onToggleReaction: (emoji: string) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const entries = Object.entries(reactions).filter(([_, users]) => users && users.length > 0);
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+      {entries.map(([emoji, users]) => {
+        const hasReacted =
+          reactionActors?.[emoji] && currentUserId
+            ? Boolean(reactionActors[emoji][currentUserId])
+            : currentUserName
+              ? users.includes(currentUserName)
+              : false;
+        const tooltip =
+          users.length <= 3
+            ? users.join(", ")
+            : `${users.slice(0, 3).join(", ")} and ${users.length - 3} others`;
+
+        return (
+          <button
+            key={emoji}
+            type="button"
+            disabled={disabled}
+            title={tooltip}
+            onClick={() => onToggleReaction(emoji)}
+            className={cn(
+              "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border transition-all cursor-pointer select-none",
+              hasReacted
+                ? "bg-blue-50/90 border-blue-300 text-[#087BFF] font-semibold shadow-[0_1px_2px_rgba(8,123,255,0.08)]"
+                : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:border-zinc-300"
+            )}
+          >
+            <span className="text-[13px] leading-none">{emoji}</span>
+            <span className="text-[11px] leading-none">{users.length}</span>
+          </button>
+        );
+      })}
+
+      {!disabled && (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex items-center justify-center size-6 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 hover:border-zinc-300 text-zinc-500 hover:text-zinc-700 transition-colors cursor-pointer"
+              title="Add reaction"
+              aria-label="Add reaction"
+            >
+              <Smile size={13} />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="start"
+            collisionPadding={16}
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            className="w-auto p-1 shadow-lg border-zinc-200/90 rounded-full flex items-center gap-0.5 bg-white/95 backdrop-blur-sm"
+          >
+            {POPULAR_EMOJIS.map((emoji) => {
+              const isSelected =
+                reactionActors?.[emoji] && currentUserId
+                  ? Boolean(reactionActors[emoji][currentUserId])
+                  : currentUserName
+                    ? Boolean(reactions[emoji]?.includes(currentUserName))
+                    : false;
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    onToggleReaction(emoji);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "size-7 flex items-center justify-center rounded-full text-[15px] transition-all hover:scale-125 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
+                    isSelected ? "bg-blue-50 ring-1 ring-blue-300" : "hover:bg-zinc-100"
+                  )}
+                >
+                  {emoji}
+                </button>
+              );
+            })}
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+function InlineCommentEditor({
+  text,
+  attachments = EMPTY_ATTACHMENTS,
+  label,
+  onSave,
+  onCancel,
+}: {
+  text: string;
+  attachments?: CommentAttachment[];
+  label: string;
+  onSave: (text: string, attachments: CommentAttachment[]) => void | Promise<void>;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(text);
+  const [images, setImages] = useState(attachments);
+  const [saving, setSaving] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.setSelectionRange(text.length, text.length);
+  }, []);
+
+  useEscapeDismiss(true, onCancel, ESCAPE_PRIORITY.editor);
+
+  return (
+    <form
+      className="feedback-inline-editor"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving || (!value.trim() && !images.length)) return;
+        setSaving(true);
+        try {
+          await onSave(value.trim(), images);
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <textarea
+        ref={input}
+        aria-label={label}
+        value={value}
+        maxLength={4000}
+        rows={3}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }}
+      />
+      {!!images.length && (
+        <div className="feedback-attachments">
+          {images.map((image) => (
+            <div key={image.id}>
+              <img src={image.url} alt={image.name} />
+              <button
+                type="button"
+                aria-label={`Remove image ${image.name}`}
+                onClick={() => setImages((previous) => previous.filter((item) => item.id !== image.id))}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <footer>
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={saving || (!value.trim() && !images.length) || (value.trim() === text && images === attachments)}
+        >
+          Save changes
+        </button>
+      </footer>
+    </form>
+  );
+}
+
 export function TaskDetailDrawer({
   issue,
   project,
@@ -334,15 +548,47 @@ export function TaskDetailDrawer({
   const [reply, setReply] = useState("");
   const [attachments, setAttachments] = useState<CommentAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [picker, setPicker] = useState<"mention" | "emoji" | null>(null);
+  const [activeMention, setActiveMention] = useState<ActiveMentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [editing, setEditing] = useState<{ kind: "issue" | "reply"; id: string } | null>(null);
+  const [preview, setPreview] = useState<CommentAttachment | null>(null);
   const [notes, setNotes] = useState("");
   const [tag, setTag] = useState("");
   const [tab, setTab] = useState("comments");
   const closeRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  useEscapeDismiss(!!issue, onClose, ESCAPE_PRIORITY.modal);
+  const replyInputRef = useRef<HTMLTextAreaElement>(null);
+  const restoreReplyFocus = useRef(false);
+
+  const mentionUsers = useMemo(
+    () =>
+      buildMentionUsers({
+        members,
+        issues: issue ? [issue] : [],
+      }),
+    [members, issue]
+  );
+
+  const mentionNames = useMemo(() => mentionUsers.map((u) => u.name), [mentionUsers]);
+
+  const filteredMentions = useMemo(() => {
+    if (!activeMention) return mentionUsers;
+    const q = activeMention.query.toLowerCase();
+    return mentionUsers.filter((u) => u.name.toLowerCase().includes(q));
+  }, [mentionUsers, activeMention]);
+
+  useEscapeDismiss(!!issue && !preview && !editing, onClose, ESCAPE_PRIORITY.modal);
   useEffect(() => {
     setReply("");
     setAttachments([]);
+    setError("");
+    setPicker(null);
+    setActiveMention(null);
+    setEditing(null);
+    setPreview(null);
     setNotes(issue?.devNotes || "");
     setTag("");
     setTab("comments");
@@ -354,28 +600,67 @@ export function TaskDetailDrawer({
     };
   }, [issue?.id]);
 
-  async function handleAttachFiles(event: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
-    if (!files.length || uploading) return;
-    if (files.length + attachments.length > 3) {
-      alert("Maximum 3 images per comment.");
+  function onPickerCloseAutoFocus(event: Event) {
+    event.preventDefault();
+    if (restoreReplyFocus.current) {
+      restoreReplyFocus.current = false;
+      replyInputRef.current?.focus({ preventScroll: true });
+    }
+  }
+
+  function insertText(text: string) {
+    const start = replyInputRef.current?.selectionStart ?? reply.length;
+    const end = replyInputRef.current?.selectionEnd ?? start;
+    setReply((previous) => previous.slice(0, start) + text + previous.slice(end));
+    setPicker(null);
+    setActiveMention(null);
+    requestAnimationFrame(() => {
+      replyInputRef.current?.focus();
+      replyInputRef.current?.setSelectionRange(start + text.length, start + text.length);
+    });
+  }
+
+  function selectMentionUser(name: string) {
+    if (activeMention) {
+      const { nextText, nextCaret } = applyMentionReplacement(reply, activeMention, name);
+      setReply(nextText);
+      setActiveMention(null);
+      setPicker(null);
+      requestAnimationFrame(() => {
+        replyInputRef.current?.focus();
+        replyInputRef.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+    } else {
+      insertText(`@${name} `);
+    }
+  }
+
+  async function handleFileUpload(files: File[]) {
+    if (!issue || !files.length || uploading) return;
+    if (files.length + attachments.length > 5) {
+      setError("Maximum 5 images per reply.");
       return;
     }
     const invalid = files.find(
       (file) =>
-        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"].includes(file.type.toLowerCase()) ||
-        file.size > 10 * 1024 * 1024
+        !["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/svg+xml"].includes(
+          file.type.toLowerCase()
+        ) || file.size > 10 * 1024 * 1024
     );
     if (invalid) {
-      alert("Images must be PNG, JPG, WebP, or GIF, max 10MB each.");
+      setError("Choose PNG, JPG, WebP, GIF, or SVG, max 10 MB per image.");
       return;
     }
     setUploading(true);
+    setError("");
     try {
       const uploaded = await Promise.all(
         files.map(async (file) => {
-          const res = await uploadImage(file, { bucket: "attachments" });
+          const res = await uploadImage(file, {
+            bucket: "attachments",
+            projectId: issue.projectId,
+            issueId: issue.id,
+          });
           return {
             id: res.id || crypto.randomUUID(),
             name: res.name || file.name,
@@ -388,15 +673,52 @@ export function TaskDetailDrawer({
       );
       setAttachments((prev) => [...prev, ...uploaded]);
     } catch (err: any) {
-      alert(err?.message || "Failed to upload image attachment.");
+      setError(err?.message || "Could not upload image. Please try again.");
     } finally {
       setUploading(false);
     }
   }
+
+  async function handleAttachFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    await handleFileUpload(files);
+  }
+
+  async function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+
+    if (imageFiles.length > 0) {
+      event.preventDefault();
+      await handleFileUpload(imageFiles);
+    }
+  }
+
+  function submitReply() {
+    if (uploading || (!reply.trim() && !attachments.length)) return;
+    onAddComment({
+      author: authorName,
+      authorRole: userRole,
+      body: reply.trim(),
+      attachments: attachments.length ? attachments : undefined,
+    });
+    setReply("");
+    setAttachments([]);
+    setError("");
+    setPicker(null);
+    setActiveMention(null);
+    requestAnimationFrame(() => replyInputRef.current?.focus());
+  }
+
   if (!issue) return null;
   const portal = project.token
     ? `/r/${project.token}?issueId=${encodeURIComponent(issue.id)}`
     : `/review?issueId=${encodeURIComponent(issue.id)}`;
+  const canEditIssue = canManageProject(userRole) || issue.author === authorName;
   return (
     <aside
       className="ws-task-drawer ws-inspector"
@@ -405,6 +727,17 @@ export function TaskDetailDrawer({
       <header className="ws-inspector-header">
         <span>{issue.code}</span>
         <div>
+          {canEditIssue && (
+            <button
+              type="button"
+              className="ws-icon-button"
+              aria-label="Edit issue title"
+              title="Edit issue title"
+              onClick={() => setEditing({ kind: "issue", id: issue.id })}
+            >
+              <Pencil size={14} />
+            </button>
+          )}
           {(canManageProject(userRole) || issue.author === authorName) && (
             <button
               className="ws-icon-button"
@@ -434,7 +767,20 @@ export function TaskDetailDrawer({
         </div>
       </header>
       <div className="ws-inspector-content">
-        <h2>{issue.title}</h2>
+        {editing?.kind === "issue" && editing.id === issue.id ? (
+          <InlineCommentEditor
+            key={`issue-${issue.id}`}
+            label="Edit issue title"
+            text={issue.title}
+            onCancel={() => setEditing(null)}
+            onSave={async (text) => {
+              await onUpdateIssue({ title: text });
+              setEditing(null);
+            }}
+          />
+        ) : (
+          <h2>{renderRichTextWithMentions(issue.title, mentionNames)}</h2>
+        )}
         <Link className="ws-inspector-path" to={portal}>
           <Globe size={13} />
           {issue.pagePath}
@@ -443,7 +789,8 @@ export function TaskDetailDrawer({
         <div className="ws-inspector-reporter">
           <Avatar name={issue.author} />
           <span>
-            Reported {issue.createdAt} by <strong>{issue.author}</strong>
+            Reported {issue.createdAt}
+            {issue.editedAt ? " · Edited" : ""} by <strong>{issue.author}</strong>
           </span>
         </div>
         <div className="ws-inspector-controls">
@@ -480,8 +827,19 @@ export function TaskDetailDrawer({
           </select>
         </div>
         {issue.description && (
-          <p className="ws-inspector-description">{issue.description}</p>
+          <p className="ws-inspector-description">{renderRichTextWithMentions(issue.description, mentionNames)}</p>
         )}
+        <div className="mb-3">
+          <ReactionChips
+            reactions={issue.reactions}
+            reactionActors={issue.reactionActors}
+            currentUserId={user?.id}
+            currentUserName={authorName}
+            onToggleReaction={(emoji) =>
+              void toggleIssueReaction(issue.id, undefined, emoji, authorName, user?.id)
+            }
+          />
+        </div>
         <details className="ws-inspector-preview">
           <summary>Website preview</summary>
           <ProjectThumbnail project={project} linked={false} />
@@ -515,106 +873,348 @@ export function TaskDetailDrawer({
         </div>
         {tab === "comments" ? (
           <div className="ws-inspector-comments">
-            {issue.comments.map((comment) => (
-              <article key={comment.id}>
-                <Avatar name={comment.author} />
-                <div>
-                  <header>
-                    <strong>{comment.author}</strong>
-                    <time>{comment.createdAt}</time>
-                  </header>
-                  <p>{comment.body}</p>
-                  {comment.attachments && comment.attachments.length > 0 && (
-                    <div className="ws-comment-attachments">
-                      {comment.attachments.map((attachment) => (
-                        <a
-                          key={attachment.id}
-                          href={attachment.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ws-comment-attachment-card"
-                          title={`Open ${attachment.name}`}
-                        >
-                          <img src={attachment.url} alt={attachment.name} />
-                          <span>{attachment.name}</span>
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </article>
-            ))}
+            <div className="feedback-reply-count">
+              <span>{issue.comments.length} {issue.comments.length === 1 ? "reply" : "replies"}</span>
+              <i />
+            </div>
             {!issue.comments.length && (
-              <p className="ws-muted">No comments yet.</p>
+              <p className="feedback-no-replies">No replies yet. Be the first to leave a response below.</p>
             )}
+            {issue.comments.map((comment, commentIndex) => {
+              const canManageComment =
+                userRole === "owner" || userRole === "admin" || comment.author === authorName;
+              return (
+                <article className="feedback-reply" key={comment.id}>
+                  <Avatar name={comment.author} />
+                  <div className="feedback-reply-content">
+                    <div className="feedback-byline">
+                      <strong>{comment.author}</strong>
+                      <time>
+                        {comment.createdAt}
+                        {comment.editedAt ? " · Edited" : ""}
+                      </time>
+                      {canManageComment && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            className="panel-icon-button reply-menu"
+                            aria-label={`Options for reply ${commentIndex + 1}`}
+                          >
+                            <MoreHorizontal size={15} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              onSelect={() => setEditing({ kind: "reply", id: comment.id })}
+                            >
+                              <Pencil size={14} />
+                              Edit reply
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="text-rose-600 focus:text-rose-700"
+                              onSelect={() => void deleteIssueComment(issue.id, comment.id)}
+                            >
+                              <Trash2 size={14} />
+                              Delete reply
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </div>
+                    {editing?.kind === "reply" && editing.id === comment.id ? (
+                      <InlineCommentEditor
+                        key={comment.id}
+                        label="Edit reply"
+                        text={comment.body}
+                        attachments={comment.attachments}
+                        onCancel={() => setEditing(null)}
+                        onSave={async (text, nextAttachments) => {
+                          if (await editIssueComment(issue.id, comment.id, { body: text, attachments: nextAttachments })) {
+                            setEditing(null);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <>
+                        {comment.body && <p>{renderRichTextWithMentions(comment.body, mentionNames)}</p>}
+                        {comment.attachments?.map((attachment) => (
+                          <button
+                            type="button"
+                            key={attachment.id}
+                            className="reply-attachment"
+                            aria-label={`View image ${attachment.name}`}
+                            onClick={() => setPreview(attachment)}
+                          >
+                            <img src={attachment.url} alt={attachment.name} />
+                            <span>{attachment.name}</span>
+                          </button>
+                        ))}
+                        <ReactionChips
+                          reactions={comment.reactions}
+                          reactionActors={comment.reactionActors}
+                          currentUserId={user?.id}
+                          currentUserName={authorName}
+                          onToggleReaction={(emoji) =>
+                            void toggleIssueReaction(issue.id, comment.id, emoji, authorName, user?.id)
+                          }
+                        />
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
             <form
-              className="ws-comment-compose"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (reply.trim() || attachments.length > 0) {
-                  onAddComment({
-                    author: authorName,
-                    authorRole: userRole,
-                    body: reply.trim(),
-                    attachments: attachments.length ? attachments : undefined,
-                  });
-                  setReply("");
-                  setAttachments([]);
+              className={cn("feedback-composer ws-feedback-composer relative", isDragOver && "feedback-composer-dragover")}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes("Files")) {
+                  event.preventDefault();
+                  setIsDragOver(true);
                 }
               }}
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={async (event) => {
+                event.preventDefault();
+                setIsDragOver(false);
+                const files = Array.from(event.dataTransfer.files).filter((file) =>
+                  file.type.startsWith("image/")
+                );
+                if (files.length > 0) {
+                  await handleFileUpload(files);
+                }
+              }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitReply();
+              }}
             >
+              {activeMention && filteredMentions.length > 0 && (
+                <div
+                  className="absolute bottom-full left-3 right-3 z-50 mb-1.5 max-h-44 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)]"
+                  role="listbox"
+                  aria-label="Mention suggestions"
+                >
+                  <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Mention someone
+                  </div>
+                  {filteredMentions.map((person, idx) => (
+                    <button
+                      key={person.id}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === mentionIndex}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium transition-colors",
+                        idx === mentionIndex
+                          ? "bg-blue-50 text-[#087BFF]"
+                          : "text-zinc-700 hover:bg-zinc-100"
+                      )}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        selectMentionUser(person.name);
+                      }}
+                    >
+                      <Avatar name={person.name} src={person.avatar} />
+                      <span className="truncate flex-1 font-semibold">{person.name}</span>
+                      {person.role && (
+                        <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                          {person.role}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
               <textarea
-                aria-label="Add a comment"
-                placeholder="Add a comment or attach images..."
+                ref={replyInputRef}
+                aria-label="Reply to thread"
+                placeholder="Write a reply… Type @ to mention (Ctrl+V to paste screenshot)"
+                rows={2}
+                maxLength={4000}
                 value={reply}
-                onChange={(event) => setReply(event.target.value)}
+                onPaste={handlePaste}
+                onChange={(event) => {
+                  const nextVal = event.target.value;
+                  const caret = event.target.selectionStart ?? nextVal.length;
+                  setReply(nextVal);
+                  setActiveMention(detectActiveMention(nextVal, caret));
+                  setMentionIndex(0);
+                }}
+                onClick={(event) => {
+                  const caret = event.currentTarget.selectionStart ?? reply.length;
+                  setActiveMention(detectActiveMention(reply, caret));
+                }}
+                onKeyDown={(event) => {
+                  if (activeMention && filteredMentions.length > 0) {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setMentionIndex((prev) => (prev + 1) % filteredMentions.length);
+                      return;
+                    }
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setMentionIndex((prev) => (prev - 1 + filteredMentions.length) % filteredMentions.length);
+                      return;
+                    }
+                    if (event.key === "Enter" || event.key === "Tab") {
+                      event.preventDefault();
+                      const chosenPerson = filteredMentions[mentionIndex] ?? filteredMentions[0];
+                      if (chosenPerson) {
+                        selectMentionUser(chosenPerson.name);
+                      }
+                      return;
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setActiveMention(null);
+                      return;
+                    }
+                  }
+                  if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    submitReply();
+                  }
+                }}
               />
-              {attachments.length > 0 && (
-                <div className="ws-draft-attachments">
-                  {attachments.map((att) => (
-                    <div key={att.id} className="ws-draft-attachment-chip">
-                      <img src={att.url} alt={att.name} />
-                      <span title={att.name}>{att.name}</span>
+              {uploading && (
+                <div className="feedback-upload-indicator">
+                  <Loader2 size={13} className="animate-spin" />
+                  <span>Uploading attachment...</span>
+                </div>
+              )}
+              {!!attachments.length && (
+                <div className="feedback-attachments">
+                  {attachments.map((attachment) => (
+                    <div key={attachment.id}>
+                      <img src={attachment.url} alt={attachment.name} />
                       <button
                         type="button"
-                        aria-label="Remove attachment"
+                        aria-label={`Remove image ${attachment.name}`}
                         onClick={() =>
-                          setAttachments((prev) =>
-                            prev.filter((a) => a.id !== att.id)
-                          )
+                          setAttachments((prev) => prev.filter((item) => item.id !== attachment.id))
                         }
                       >
-                        <X size={12} />
+                        <X size={11} />
                       </button>
                     </div>
                   ))}
                 </div>
               )}
-              <div className="ws-comment-compose-actions">
-                <button
-                  type="button"
-                  className="ws-sub-btn ws-btn-attach"
-                  onClick={() => fileInputRef.current?.click()}
-                  title="Attach images (PNG, JPG, WebP, GIF)"
-                >
-                  <Paperclip size={14} />
-                  <span>Attach</span>
-                </button>
+              {error && (
+                <p className="feedback-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="feedback-composer-actions">
                 <input
-                  type="file"
                   ref={fileInputRef}
-                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  type="file"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/gif,image/svg+xml"
                   multiple
-                  style={{ display: "none" }}
+                  hidden
                   onChange={handleAttachFiles}
                 />
                 <button
-                  className="ws-btn-primary"
-                  type="submit"
-                  disabled={!reply.trim() && !attachments.length}
-                  aria-label="Send comment"
+                  type="button"
+                  className="composer-action"
+                  disabled={uploading}
+                  aria-label="Attach images"
+                  title="Attach images"
+                  onClick={() => fileInputRef.current?.click()}
                 >
-                  <Send size={15} /> Comment
+                  <Paperclip size={15} />
+                </button>
+                <Popover
+                  open={picker === "mention"}
+                  onOpenChange={(open) => setPicker(open ? "mention" : null)}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="composer-action"
+                      aria-label="Mention teammate"
+                      title="Mention teammate"
+                    >
+                      <AtSign size={15} />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    side="top"
+                    align="start"
+                    className="w-52 p-1 max-h-56 overflow-y-auto bg-white"
+                    onEscapeKeyDown={() => {
+                      restoreReplyFocus.current = true;
+                    }}
+                    onCloseAutoFocus={onPickerCloseAutoFocus}
+                  >
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      Mention someone
+                    </div>
+                    {mentionUsers.map((person) => (
+                      <button
+                        type="button"
+                        className="mention-option w-full justify-between"
+                        key={person.id}
+                        onClick={() => selectMentionUser(person.name)}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Avatar name={person.name} src={person.avatar} />
+                          <span className="truncate">{person.name}</span>
+                        </span>
+                        {person.role && (
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 shrink-0">
+                            {person.role}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </PopoverContent>
+                </Popover>
+                <Popover
+                  open={picker === "emoji"}
+                  onOpenChange={(open) => setPicker(open ? "emoji" : null)}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="composer-action"
+                      aria-label="Insert emoji"
+                      title="Insert emoji"
+                    >
+                      <Smile size={15} />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    side="top"
+                    align="start"
+                    className="flex p-1 bg-white"
+                    onEscapeKeyDown={() => {
+                      restoreReplyFocus.current = true;
+                    }}
+                    onCloseAutoFocus={onPickerCloseAutoFocus}
+                  >
+                    {["👍", "❤️", "😊", "🎉", "✅"].map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        className="p-2 rounded hover:bg-zinc-100"
+                        onClick={() => insertText(emoji)}
+                        aria-label={`Insert ${emoji}`}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </PopoverContent>
+                </Popover>
+                <span className="feedback-send-hint" role="status">
+                  {uploading ? "Loading images…" : "Ctrl/⌘ + Enter"}
+                </span>
+                <button
+                  type="submit"
+                  className="feedback-send"
+                  aria-label="Send reply"
+                  disabled={uploading || (!reply.trim() && !attachments.length)}
+                >
+                  <ArrowUp size={16} />
                 </button>
               </div>
             </form>
@@ -739,6 +1339,7 @@ export function TaskDetailDrawer({
           </section>
         )}
       </div>
+      {preview && <AttachmentPreview attachment={preview} onClose={() => setPreview(null)} />}
     </aside>
   );
 }

@@ -4,8 +4,15 @@ import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { PARTICIPANTS } from "./mockData";
-import { ISSUE_STATUS_LABEL, type Comment, type CommentAttachment, type Issue, type IssueStatus } from "./types";
+import { ISSUE_STATUS_LABEL, type Comment, type CommentAttachment, type Issue, type IssueStatus, type Participant } from "./types";
 import { findFeedback, type FeedbackFilter, type IssuePatch, type ReplyPatch } from "./feedback";
+import {
+  applyMentionReplacement,
+  buildMentionUsers,
+  detectActiveMention,
+  renderRichTextWithMentions,
+  type ActiveMentionQuery,
+} from "./mentions";
 import IssueActions from "./IssueActions";
 import AttachmentPreview from "./AttachmentPreview";
 import { uploadImage } from "@/lib/upload";
@@ -32,6 +39,7 @@ function ReactionChips({
   onToggleReaction: (emoji: string) => void;
   disabled?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   const entries = Object.entries(reactions).filter(([_, users]) => users && users.length > 0);
 
   return (
@@ -51,41 +59,60 @@ function ReactionChips({
             title={tooltip}
             onClick={() => onToggleReaction(emoji)}
             className={cn(
-              "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border transition-colors cursor-pointer",
+              "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border transition-all cursor-pointer select-none",
               hasReacted
-                ? "bg-blue-50 border-blue-300 text-[#087BFF] font-semibold"
-                : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+                ? "bg-blue-50/90 border-blue-300 text-[#087BFF] font-semibold shadow-[0_1px_2px_rgba(8,123,255,0.08)]"
+                : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:border-zinc-300"
             )}
           >
-            <span className="text-sm leading-none">{emoji}</span>
-            <span className="text-[11px]">{users.length}</span>
+            <span className="text-[13px] leading-none">{emoji}</span>
+            <span className="text-[11px] leading-none">{users.length}</span>
           </button>
         );
       })}
 
       {!disabled && (
-        <Popover>
+        <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="inline-flex items-center justify-center size-6 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-700 transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center size-6 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 hover:border-zinc-300 text-zinc-500 hover:text-zinc-700 transition-colors cursor-pointer"
               title="Add reaction"
               aria-label="Add reaction"
             >
               <Smile size={13} />
             </button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-auto p-1.5 shadow-md border-zinc-200 flex gap-1 bg-white">
-            {POPULAR_EMOJIS.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                onClick={() => onToggleReaction(emoji)}
-                className="size-7 flex items-center justify-center rounded-md hover:bg-zinc-100 text-base transition-transform hover:scale-125 cursor-pointer"
-              >
-                {emoji}
-              </button>
-            ))}
+          <PopoverContent
+            side="top"
+            align="start"
+            collisionPadding={16}
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            className="w-auto p-1 shadow-lg border-zinc-200/90 rounded-full flex items-center gap-0.5 bg-white/95 backdrop-blur-sm"
+          >
+            {POPULAR_EMOJIS.map((emoji) => {
+              const isSelected = reactionActors?.[emoji] && currentUserId
+                ? Boolean(reactionActors[emoji][currentUserId])
+                : currentUserName
+                  ? Boolean(reactions[emoji]?.includes(currentUserName))
+                  : false;
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    onToggleReaction(emoji);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "size-7 flex items-center justify-center rounded-full text-[15px] transition-all hover:scale-125 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
+                    isSelected ? "bg-blue-50 ring-1 ring-blue-300" : "hover:bg-zinc-100"
+                  )}
+                >
+                  {emoji}
+                </button>
+              );
+            })}
           </PopoverContent>
         </Popover>
       )}
@@ -135,6 +162,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
   currentUserName,
   currentUserId,
   userRole = "reviewer",
+  participants,
 }: {
   draftScope: string;
   onOpenSource?: (issueId: string) => void;
@@ -142,6 +170,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
   currentUserName?: string;
   currentUserId?: string;
   userRole?: "owner" | "admin" | "reviewer" | "client" | "approver" | "guest";
+  participants?: Participant[];
   issues: Issue[];
   selectedIssueId: string | null;
   hoveredIssueId?: string | null;
@@ -182,6 +211,8 @@ const FeedbackPanel = memo(function FeedbackPanel({
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [picker, setPicker] = useState<"mention" | "emoji" | null>(null);
+  const [activeMention, setActiveMention] = useState<ActiveMentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [preview, setPreview] = useState<CommentAttachment | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const replyInput = useRef<HTMLTextAreaElement>(null);
@@ -189,6 +220,21 @@ const FeedbackPanel = memo(function FeedbackPanel({
   const thread = useRef<HTMLDivElement>(null);
   const previousThread = useRef<{ id?: string; count: number }>({ count: 0 });
   const lastSent = useRef<Draft | null>(null);
+  const mentionUsers = useMemo(
+    () => buildMentionUsers({ participants, issues }),
+    [participants, issues]
+  );
+  const mentionNames = useMemo(() => mentionUsers.map((u) => u.name), [mentionUsers]);
+  const filteredMentions = useMemo(() => {
+    const q = activeMention?.query.trim().toLowerCase() || "";
+    if (!q) return mentionUsers;
+    return mentionUsers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        (u.email && u.email.toLowerCase().includes(q)) ||
+        (u.role && u.role.toLowerCase().includes(q))
+    );
+  }, [mentionUsers, activeMention]);
   const resolved = useMemo(() => issues.filter((issue) => issue.status === "done").length, [issues]);
   const filtered = useMemo(() => findFeedback(issues, filter, query, sort), [issues, filter, query, sort]);
   const active = issues.find((issue) => issue.id === selectedIssueId);
@@ -202,6 +248,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
     setEditing((previous) => (previous?.kind === "issue" && previous.id === selectedIssueId ? previous : null));
     setSelected([]);
     setSelecting(false);
+    setActiveMention(null);
   }, [selectedIssueId]);
 
   useEffect(() => {
@@ -275,10 +322,27 @@ const FeedbackPanel = memo(function FeedbackPanel({
       text: previous.text.slice(0, start) + text + previous.text.slice(end),
     }));
     setPicker(null);
+    setActiveMention(null);
     requestAnimationFrame(() => {
       replyInput.current?.focus();
       replyInput.current?.setSelectionRange(start + text.length, start + text.length);
     });
+  }
+
+  function selectMentionUser(name: string) {
+    if (!active || readOnly) return;
+    if (activeMention) {
+      const { nextText, nextCaret } = applyMentionReplacement(draft.text, activeMention, name);
+      updateDraft(active.id, (previous) => ({ ...previous, text: nextText }));
+      setActiveMention(null);
+      setPicker(null);
+      requestAnimationFrame(() => {
+        replyInput.current?.focus();
+        replyInput.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+    } else {
+      insertText(`@${name} `);
+    }
   }
 
   async function handleFileUpload(files: File[]) {
@@ -356,6 +420,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
     updateDraft(issueId, () => EMPTY_DRAFT);
     setError("");
     setPicker(null);
+    setActiveMention(null);
     requestAnimationFrame(() => replyInput.current?.focus());
     setIsSubmittingReply(true);
     try {
@@ -745,7 +810,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
                 />
               ) : (
                 <>
-                  <p className="feedback-message">{active.title}</p>
+                  <p className="feedback-message">{renderRichTextWithMentions(active.title, mentionNames)}</p>
                   <ReactionChips
                     reactions={active.reactions}
                     reactionActors={active.reactionActors}
@@ -877,7 +942,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
                       />
                     ) : (
                       <>
-                        {reply.body && <p>{reply.body}</p>}
+                        {reply.body && <p>{renderRichTextWithMentions(reply.body, mentionNames)}</p>}
                         {reply.attachments?.map((attachment) => (
                           <button
                             type="button"
@@ -909,7 +974,7 @@ const FeedbackPanel = memo(function FeedbackPanel({
               <div className="feedback-readonly">Read-only milestone · Cannot edit historical versions</div>
             ) : (
               <form
-                className={cn("feedback-composer", isDragOver && "feedback-composer-dragover")}
+                className={cn("feedback-composer relative", isDragOver && "feedback-composer-dragover")}
                 onDragOver={(event) => {
                   if (event.dataTransfer.types.includes("Files")) {
                     event.preventDefault();
@@ -932,18 +997,89 @@ const FeedbackPanel = memo(function FeedbackPanel({
                   sendReply();
                 }}
               >
+                {activeMention && filteredMentions.length > 0 && (
+                  <div
+                    className="absolute bottom-full left-3 right-3 z-50 mb-1.5 max-h-44 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)]"
+                    role="listbox"
+                    aria-label="Mention suggestions"
+                  >
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      Mention someone
+                    </div>
+                    {filteredMentions.map((person, idx) => (
+                      <button
+                        key={person.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === mentionIndex}
+                        className={cn(
+                          "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] font-medium transition-colors",
+                          idx === mentionIndex
+                            ? "bg-blue-50 text-[#087BFF]"
+                            : "text-zinc-700 hover:bg-zinc-100"
+                        )}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectMentionUser(person.name);
+                        }}
+                      >
+                        <Avatar name={person.name} />
+                        <span className="truncate flex-1 font-semibold">{person.name}</span>
+                        {person.role && (
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+                            {person.role}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   ref={replyInput}
                   aria-label="Reply to thread"
-                  placeholder="Write a reply… (Ctrl+V to paste screenshot)"
+                  placeholder="Write a reply… Type @ to mention (Ctrl+V to paste screenshot)"
                   rows={2}
                   maxLength={4000}
                   value={draft.text}
                   onPaste={handlePaste}
-                  onChange={(event) =>
-                    updateDraft(active.id, (previous) => ({ ...previous, text: event.target.value }))
-                  }
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    const caret = event.target.selectionStart ?? nextVal.length;
+                    updateDraft(active.id, (previous) => ({ ...previous, text: nextVal }));
+                    const detected = detectActiveMention(nextVal, caret);
+                    setActiveMention(detected);
+                    setMentionIndex(0);
+                  }}
+                  onClick={(event) => {
+                    const caret = event.currentTarget.selectionStart ?? draft.text.length;
+                    setActiveMention(detectActiveMention(draft.text, caret));
+                  }}
                   onKeyDown={(event) => {
+                    if (activeMention && filteredMentions.length > 0) {
+                      if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        setMentionIndex((prev) => (prev + 1) % filteredMentions.length);
+                        return;
+                      }
+                      if (event.key === "ArrowUp") {
+                        event.preventDefault();
+                        setMentionIndex((prev) => (prev - 1 + filteredMentions.length) % filteredMentions.length);
+                        return;
+                      }
+                      if (event.key === "Enter" || event.key === "Tab") {
+                        event.preventDefault();
+                        const chosenPerson = filteredMentions[mentionIndex] ?? filteredMentions[0];
+                        if (chosenPerson) {
+                          selectMentionUser(chosenPerson.name);
+                        }
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setActiveMention(null);
+                        return;
+                      }
+                    }
                     if (!event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
                       event.preventDefault();
                       event.stopPropagation();
@@ -1013,21 +1149,31 @@ const FeedbackPanel = memo(function FeedbackPanel({
                     <PopoverContent
                       side="top"
                       align="start"
-                      className="w-40 p-1"
+                      className="w-52 p-1 max-h-56 overflow-y-auto"
                       onEscapeKeyDown={() => {
                         restoreReplyFocus.current = true;
                       }}
                       onCloseAutoFocus={onPickerCloseAutoFocus}
                     >
-                      {PARTICIPANTS.map((person) => (
+                      <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                        Mention someone
+                      </div>
+                      {mentionUsers.map((person) => (
                         <button
                           type="button"
-                          className="mention-option"
+                          className="mention-option w-full justify-between"
                           key={person.id}
-                          onClick={() => insertText(`@${person.name} `)}
+                          onClick={() => selectMentionUser(person.name)}
                         >
-                          <Avatar name={person.name} />
-                          {person.name}
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Avatar name={person.name} />
+                            <span className="truncate">{person.name}</span>
+                          </span>
+                          {person.role && (
+                            <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 shrink-0">
+                              {person.role}
+                            </span>
+                          )}
                         </button>
                       ))}
                     </PopoverContent>

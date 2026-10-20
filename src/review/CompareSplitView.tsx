@@ -246,40 +246,25 @@ export default function CompareSplitView({
   // Synchronized scroll targets for Left, Right, and Inspector ProxyPreviews
   const [leftSyncTarget, setLeftSyncTarget] = useState<{ ratio: number; scrollY?: number; seq: number } | null>(null);
   const [rightSyncTarget, setRightSyncTarget] = useState<{ ratio: number; scrollY?: number; seq: number } | null>(null);
-  const [inspectorSyncTarget, setInspectorSyncTarget] = useState<{
-    ratio: number;
-    scrollY?: number;
-    seq: number;
-  } | null>(null);
   const syncSeqRef = useRef(1);
 
   const leftPaneRef = useRef<HTMLDivElement>(null);
   const rightPaneRef = useRef<HTMLDivElement>(null);
-  const inspectorPaneRef = useRef<HTMLDivElement>(null);
 
-  // Dynamically measure pane sizes so the website preview fills the entire pane (never tiny)
-  const [splitPaneSize, setSplitPaneSize] = useState({ width: 700, height: 760 });
-  const [inspectorPaneSize, setInspectorPaneSize] = useState({ width: 960, height: 760 });
+  // Dynamically measure right pane size so the website preview fills the entire pane in both modes
+  const [rightPaneSize, setRightPaneSize] = useState({ width: 720, height: 760 });
 
   useEffect(() => {
-    const target = mode === "split" ? rightPaneRef.current : inspectorPaneRef.current;
+    const target = rightPaneRef.current;
     if (!target) return;
     const measure = () => {
       const rect = target.getBoundingClientRect();
       if (rect.width > 100 && rect.height > 100) {
-        if (mode === "split") {
-          setSplitPaneSize((prev) =>
-            Math.abs(prev.width - rect.width) < 2 && Math.abs(prev.height - rect.height) < 2
-              ? prev
-              : { width: Math.round(rect.width), height: Math.round(rect.height) }
-          );
-        } else {
-          setInspectorPaneSize((prev) =>
-            Math.abs(prev.width - rect.width) < 2 && Math.abs(prev.height - rect.height) < 2
-              ? prev
-              : { width: Math.round(rect.width), height: Math.round(rect.height) }
-          );
-        }
+        setRightPaneSize((prev) =>
+          Math.abs(prev.width - rect.width) < 2 && Math.abs(prev.height - rect.height) < 2
+            ? prev
+            : { width: Math.round(rect.width), height: Math.round(rect.height) }
+        );
       }
     };
     measure();
@@ -507,11 +492,9 @@ export default function CompareSplitView({
   function scrollToPercentY(yPct: number) {
     const clampedRatio = Math.max(0, Math.min(1, (yPct - 18) / 80));
     const seq = ++syncSeqRef.current;
-    if (mode === "split") {
-      setRightSyncTarget({ ratio: clampedRatio, seq });
-      if (syncScroll) setLeftSyncTarget({ ratio: clampedRatio, seq });
-    } else {
-      setInspectorSyncTarget({ ratio: clampedRatio, seq });
+    setRightSyncTarget({ ratio: clampedRatio, seq });
+    if (mode === "split" && syncScroll) {
+      setLeftSyncTarget({ ratio: clampedRatio, seq });
     }
   }
 
@@ -538,15 +521,10 @@ export default function CompareSplitView({
   }
 
   // Compute responsive targetWidth / availableWidth / height so the preview fills 100% of its pane
-  const splitTargetWidth = 1120;
-  const splitAvailWidth = Math.max(480, splitPaneSize.width - 12);
-  const splitScale = Math.min(1, splitAvailWidth / splitTargetWidth);
-  const splitTargetHeight = Math.max(480, Math.round((splitPaneSize.height - 12) / splitScale));
-
-  const inspectorTargetWidth = 1200;
-  const inspectorAvailWidth = Math.max(600, inspectorPaneSize.width - 16);
-  const inspectorScale = Math.min(1, inspectorAvailWidth / inspectorTargetWidth);
-  const inspectorTargetHeight = Math.max(520, Math.round((inspectorPaneSize.height - 16) / inspectorScale));
+  const paneTargetWidth = mode === "split" ? 1120 : 1200;
+  const paneAvailWidth = Math.max(480, rightPaneSize.width - 12);
+  const paneScale = Math.min(1, paneAvailWidth / paneTargetWidth);
+  const paneTargetHeight = Math.max(480, Math.round((rightPaneSize.height - 12) / paneScale));
 
   const visibleRightIssues = useMemo(() => {
     if (showPinsLayer && showMarkupsLayer) return rightIssues;
@@ -696,81 +674,453 @@ export default function CompareSplitView({
         </div>
       </header>
 
-      {/* Main Content Area */}
-      {mode === "split" ? (
-        <div className="compare-split-body">
-          {/* Left Comparison Pane */}
-          <section className="compare-pane is-left" aria-label="Left comparison pane">
-            <div className="compare-pane-subbar">
-              <div className="compare-pane-badge-wrap">
-                <span className="compare-pane-role">BASE</span>
-                <span className="compare-pane-badge">
-                  {leftId === "before"
-                    ? "Original Unedited Page"
-                    : formatVersionLabel(versions.find((v) => v.id === leftId) || versions[0])}
-                </span>
+      {/* Unified Workspace: keeps ProxyPreview instances mounted across tab & version switches (0ms switching) */}
+      <div className={`compare-unified-body is-${mode}`}>
+        {/* 1. Change Inspector Sidebar (visible in All Changes mode) */}
+        <aside
+          className="compare-proposals-sidebar"
+          hidden={mode !== "proposals"}
+          aria-label="All review changes list"
+        >
+          <div className="compare-sidebar-header">
+            <div className="compare-sidebar-title-row">
+              <div>
+                <h3>Change Inspector</h3>
+                <p>Click any item below to locate & highlight it on the live page</p>
               </div>
-              <span className="compare-pane-counts">
+              <div className="compare-preview-toggle" role="group" aria-label="Website preview state">
+                <button
+                  type="button"
+                  className={`compare-mini-tab ${previewShowAfter ? "is-active" : ""}`}
+                  onClick={() => setPreviewShowAfter(true)}
+                >
+                  After
+                </button>
+                <button
+                  type="button"
+                  className={`compare-mini-tab ${!previewShowAfter ? "is-active" : ""}`}
+                  onClick={() => setPreviewShowAfter(false)}
+                >
+                  Before
+                </button>
+              </div>
+            </div>
+
+            {/* Category Summary & Filter Bar */}
+            <div className="compare-filter-bar" role="tablist" aria-label="Filter change categories">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={diffFilter === "all"}
+                className={`compare-filter-pill ${diffFilter === "all" ? "is-active" : ""}`}
+                onClick={() => setDiffFilter("all")}
+              >
+                <span>All</span>
+                <span className="compare-filter-count">{totalChangesCount}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={diffFilter === "feedback"}
+                className={`compare-filter-pill ${diffFilter === "feedback" ? "is-active" : ""}`}
+                onClick={() => setDiffFilter("feedback")}
+              >
+                <MessageSquare size={13} />
+                <span>Feedback</span>
+                <span className="compare-filter-count">{issueDiffs.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={diffFilter === "markups"}
+                className={`compare-filter-pill ${diffFilter === "markups" ? "is-active" : ""}`}
+                onClick={() => setDiffFilter("markups")}
+              >
+                <Pencil size={13} />
+                <span>Markups</span>
+                <span className="compare-filter-count">{markupDiffs.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={diffFilter === "text"}
+                className={`compare-filter-pill ${diffFilter === "text" ? "is-active" : ""}`}
+                onClick={() => setDiffFilter("text")}
+              >
+                <FileText size={13} />
+                <span>Copy Diffs</span>
+                <span className="compare-filter-count">{pageTextEdits.length}</span>
+              </button>
+            </div>
+          </div>
+
+          {totalChangesCount > 0 ? (
+            <div className="compare-diff-list">
+              {/* SECTION 1: Copy / Text Diffs (Structured Before vs After + Word Highlight) */}
+              {(diffFilter === "all" || diffFilter === "text") && pageTextEdits.length > 0 && (
+                <div className="compare-diff-section">
+                  {diffFilter === "all" && (
+                    <div className="compare-section-heading">
+                      <FileText size={13} />
+                      <span>Copy & Text Changes ({pageTextEdits.length})</span>
+                    </div>
+                  )}
+                  {pageTextEdits.map((edit, idx) => {
+                    const isSelected = activeDiffKey === `text-${edit.id}`;
+                    const diffTokens = computeWordDiff(edit.before_text, edit.after_text);
+                    return (
+                      <div
+                        key={edit.id}
+                        role="button"
+                        tabIndex={0}
+                        className={`compare-diff-card is-text-card ${isSelected ? "is-selected" : ""}`}
+                        onClick={() => handleSelectTextDiff(edit)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleSelectTextDiff(edit);
+                          }
+                        }}
+                      >
+                        <div className="compare-diff-card-top">
+                          <div className="compare-diff-card-title">
+                            <span className="compare-diff-index is-text">T{idx + 1}</span>
+                            <span className="compare-diff-element">{describeSelector(edit.selector)}</span>
+                            <span className="compare-status-badge is-text">Copy Diff</span>
+                          </div>
+                          <span className="compare-diff-locate">
+                            <Crosshair size={13} />
+                            <span>{isSelected ? "Highlighted" : "Locate"}</span>
+                          </span>
+                        </div>
+
+                        {/* Structured Two-Row Before / After Comparison Box */}
+                        <div className="compare-split-diff-box" aria-label="Before and after text comparison">
+                          <div className="compare-diff-row is-before">
+                            <span className="compare-diff-gutter" title="Original text">
+                              −
+                            </span>
+                            <div className="compare-diff-row-content">
+                              {diffTokens
+                                .filter((t) => t.type !== "ins")
+                                .map((token, tokenIdx) =>
+                                  token.type === "del" ? (
+                                    <del key={tokenIdx} className="diff-word-del">
+                                      {token.text}
+                                    </del>
+                                  ) : (
+                                    <span key={tokenIdx}>{token.text}</span>
+                                  )
+                                )}
+                            </div>
+                          </div>
+                          <div className="compare-diff-row is-after">
+                            <span className="compare-diff-gutter" title="Updated text">
+                              +
+                            </span>
+                            <div className="compare-diff-row-content">
+                              {diffTokens
+                                .filter((t) => t.type !== "del")
+                                .map((token, tokenIdx) =>
+                                  token.type === "ins" ? (
+                                    <ins key={tokenIdx} className="diff-word-ins">
+                                      {token.text}
+                                    </ins>
+                                  ) : (
+                                    <span key={tokenIdx}>{token.text}</span>
+                                  )
+                                )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* SECTION 2: Feedback & Pin Diffs */}
+              {(diffFilter === "all" || diffFilter === "feedback") && issueDiffs.length > 0 && (
+                <div className="compare-diff-section">
+                  {diffFilter === "all" && (
+                    <div className="compare-section-heading">
+                      <MessageSquare size={13} />
+                      <span>Feedback Pins & Threads ({issueDiffs.length})</span>
+                    </div>
+                  )}
+                  {issueDiffs.map((entry) => {
+                    const isSelected = activeDiffKey === entry.id || selectedCompareIssueId === entry.issue.id;
+                    const { issue, beforeIssue, changeKind } = entry;
+                    const isArea = Boolean(issue.area);
+                    const lastReply =
+                      issue.comments && issue.comments.length > 0
+                        ? issue.comments[issue.comments.length - 1]
+                        : null;
+
+                    return (
+                      <div
+                        key={entry.id}
+                        role="button"
+                        tabIndex={0}
+                        className={`compare-diff-card ${isSelected ? "is-selected" : ""}`}
+                        onClick={() => handleSelectIssueDiff(entry)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleSelectIssueDiff(entry);
+                          }
+                        }}
+                      >
+                        <div className="compare-diff-card-top">
+                          <div className="compare-diff-card-title">
+                            <span className={`compare-diff-index ${issue.status === "done" ? "is-done" : "is-pin"}`}>
+                              {issue.code}
+                            </span>
+                            <span className="compare-diff-element">
+                              {isArea ? describeMarkupKind(issue.area!.kind) : "Feedback Pin"}
+                            </span>
+                            <span className={`compare-status-badge is-${changeKind}`}>
+                              {changeKind === "resolved" ? (
+                                <>
+                                  <Check size={11} />
+                                  <span>Resolved</span>
+                                </>
+                              ) : changeKind === "moved" ? (
+                                <>
+                                  <Move size={11} />
+                                  <span>Moved</span>
+                                </>
+                              ) : issue.status === "in-progress" ? (
+                                <span>In Progress</span>
+                              ) : (
+                                <span>Open</span>
+                              )}
+                            </span>
+                          </div>
+                          <span className="compare-diff-locate">
+                            <Crosshair size={13} />
+                            <span>{isSelected ? "Focused" : "Locate"}</span>
+                          </span>
+                        </div>
+
+                        <div className="compare-issue-quote">
+                          <p className="compare-issue-title">{issue.title || "Untitled feedback"}</p>
+                          {lastReply && (
+                            <p className="compare-issue-reply-preview">
+                              <strong>{lastReply.author}:</strong> {lastReply.body}
+                            </p>
+                          )}
+                        </div>
+
+                        {(changeKind === "moved" || isArea) && (
+                          <div className="compare-change-callout">
+                            {changeKind === "moved" && beforeIssue?.anchor && issue.anchor && (
+                              <span>
+                                Pin moved from ({Math.round(beforeIssue.anchor.x)}%, {Math.round(beforeIssue.anchor.y)}
+                                %) → ({Math.round(issue.anchor.x)}%, {Math.round(issue.anchor.y)}%)
+                              </span>
+                            )}
+                            {isArea && issue.area && (
+                              <span>
+                                Highlighted region: {Math.max(1, Math.round(issue.area.w))}% ×{" "}
+                                {Math.max(1, Math.round(issue.area.h))}% at ({Math.round(issue.area.x)}%,{" "}
+                                {Math.round(issue.area.y)}%)
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="compare-card-footer">
+                          <div className="compare-issue-meta">
+                            <span className="compare-author-chip">{issue.author}</span>
+                            <span>·</span>
+                            <span>{issue.comments?.length || 0} replies</span>
+                            {issue.anchor && (
+                              <>
+                                <span>·</span>
+                                <span>
+                                  Pin ({Math.round(issue.anchor.x)}%, {Math.round(issue.anchor.y)}%)
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            className="compare-open-thread-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenIssue(issue);
+                            }}
+                          >
+                            <span>Open Thread</span>
+                            <ExternalLink size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* SECTION 3: Visual Markup Diffs */}
+              {(diffFilter === "all" || diffFilter === "markups") && markupDiffs.length > 0 && (
+                <div className="compare-diff-section">
+                  {diffFilter === "all" && (
+                    <div className="compare-section-heading">
+                      <Pencil size={13} />
+                      <span>Visual Markups & Drawings ({markupDiffs.length})</span>
+                    </div>
+                  )}
+                  {markupDiffs.map((entry, idx) => {
+                    const isSelected =
+                      activeDiffKey === entry.id || selectedCompareMarkupId === entry.annotation.id;
+                    const { annotation, linkedIssue } = entry;
+                    return (
+                      <button
+                        type="button"
+                        key={entry.id}
+                        className={`compare-diff-card is-markup-card ${isSelected ? "is-selected" : ""}`}
+                        onClick={() => handleSelectMarkupDiff(entry)}
+                      >
+                        <div className="compare-diff-card-top">
+                          <div className="compare-diff-card-title">
+                            <span
+                              className="compare-diff-index is-markup"
+                              style={{
+                                backgroundColor: `${annotation.color || "#087BFF"}18`,
+                                color: annotation.color || "#087BFF",
+                                borderColor: `${annotation.color || "#087BFF"}40`,
+                              }}
+                            >
+                              <MarkupKindIcon kind={annotation.kind} />
+                            </span>
+                            <span className="compare-diff-element">{describeMarkupKind(annotation.kind)}</span>
+                            <span
+                              className="compare-color-dot"
+                              style={{ backgroundColor: annotation.color || "#087BFF" }}
+                              title={`Stroke color: ${annotation.color || "#087BFF"}`}
+                            />
+                            <span className="compare-status-badge is-added">
+                              {linkedIssue ? `Linked to ${linkedIssue.code}` : `Markup #${idx + 1}`}
+                            </span>
+                          </div>
+                          <span className="compare-diff-locate">
+                            <Crosshair size={13} />
+                            <span>{isSelected ? "Focused" : "Locate"}</span>
+                          </span>
+                        </div>
+
+                        {linkedIssue && (
+                          <p className="compare-markup-linked-note">{linkedIssue.title}</p>
+                        )}
+
+                        <div className="compare-markup-coords">
+                          <span>
+                            Position: <strong>{Math.round(annotation.x)}%</strong>,{" "}
+                            <strong>{Math.round(annotation.y)}%</strong>
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Area: <strong>{Math.max(1, Math.round(annotation.w))}%</strong> ×{" "}
+                            <strong>{Math.max(1, Math.round(annotation.h))}%</strong>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="compare-diff-empty">
+              <Sparkles size={32} className="mx-auto mb-3 text-blue-500 opacity-80" />
+              <h4>No differences recorded yet</h4>
+              <p>
+                Drop feedback pins (<strong>C</strong>), draw visual markups (<strong>M</strong>), or edit live website
+                text (<strong>T</strong>) to inspect all changes here.
+              </p>
+            </div>
+          )}
+        </aside>
+
+        {/* 2. Left Comparison Pane (visible in Side-by-Side mode; stays mounted so switching tabs is 0ms) */}
+        <section
+          className="compare-pane is-left"
+          hidden={mode !== "split"}
+          aria-label="Left comparison pane"
+        >
+          <div className="compare-pane-subbar">
+            <div className="compare-pane-badge-wrap">
+              <span className="compare-pane-role">BASE</span>
+              <span className="compare-pane-badge">
                 {leftId === "before"
-                  ? "Clean baseline"
-                  : `${leftIssues.length} pins · ${leftAnnotations.length} markups · ${leftTextEdits.length} copy edits`}
+                  ? "Original Unedited Page"
+                  : formatVersionLabel(versions.find((v) => v.id === leftId) || versions[0])}
               </span>
             </div>
-            <div ref={leftPaneRef} className="compare-pane-viewport">
-              <ProxyPreview
-                key={`compare-left-${leftId}`}
-                mode="inspect"
-                activeTool="select"
-                projectId={projectId}
-                websiteUrl={websiteUrl}
-                name={projectName}
-                pagePath={route}
-                onNavigate={onNavigate}
-                selectedIssueId={selectedCompareIssueId}
-                focusRequest={0}
-                textEdits={leftTextEdits}
-                width={splitTargetWidth}
-                availableWidth={splitAvailWidth}
-                height={splitTargetHeight}
-                compactPadding={true}
-                onScrollPositionChange={handleLeftPreviewScroll}
-                syncScrollTarget={leftSyncTarget}
-              >
-                {leftId !== "before" && showMarkupsLayer && (
-                  <AnnotationLayer
-                    tool="select"
-                    markup="rectangle"
-                    scope={leftScope}
-                    readOnly={true}
-                    value={leftAnnotations}
-                    onChange={NOOP_CHANGE}
-                    selectedIssueId={selectedCompareIssueId}
-                    onSelectionChange={() => {}}
-                    onComment={NOOP_COMMENT}
-                  />
-                )}
-                {leftId !== "before" && (showPinsLayer || showMarkupsLayer) && (
-                  <CommentLayer
-                    placing={false}
-                    drawing={false}
-                    issues={visibleLeftIssues}
-                    selectedId={selectedCompareIssueId}
-                    onPlace={() => {}}
-                    onSelect={(id: string | null) => {
-                      setSelectedCompareIssueId(id);
-                    }}
-                    onOpenIssue={(id: string) => {
-                      const target = leftIssues.find((i) => i.id === id);
-                      if (target) onOpenIssue(target);
-                    }}
-                  />
-                )}
-              </ProxyPreview>
-            </div>
-          </section>
+            <span className="compare-pane-counts">
+              {leftId === "before"
+                ? "Clean baseline"
+                : `${leftIssues.length} pins · ${leftAnnotations.length} markups · ${leftTextEdits.length} copy edits`}
+            </span>
+          </div>
+          <div ref={leftPaneRef} className="compare-pane-viewport">
+            <ProxyPreview
+              key={`compare-left-${projectId}`}
+              mode="inspect"
+              activeTool="select"
+              projectId={projectId}
+              websiteUrl={websiteUrl}
+              name={projectName}
+              pagePath={route}
+              onNavigate={onNavigate}
+              selectedIssueId={selectedCompareIssueId}
+              focusRequest={0}
+              textEdits={leftTextEdits}
+              width={paneTargetWidth}
+              availableWidth={paneAvailWidth}
+              height={paneTargetHeight}
+              compactPadding={true}
+              onScrollPositionChange={handleLeftPreviewScroll}
+              syncScrollTarget={leftSyncTarget}
+            >
+              {leftId !== "before" && showMarkupsLayer && (
+                <AnnotationLayer
+                  tool="select"
+                  markup="rectangle"
+                  scope={leftScope}
+                  readOnly={true}
+                  value={leftAnnotations}
+                  onChange={NOOP_CHANGE}
+                  selectedIssueId={selectedCompareIssueId}
+                  onSelectionChange={() => {}}
+                  onComment={NOOP_COMMENT}
+                />
+              )}
+              {leftId !== "before" && (showPinsLayer || showMarkupsLayer) && (
+                <CommentLayer
+                  placing={false}
+                  drawing={false}
+                  issues={visibleLeftIssues}
+                  selectedId={selectedCompareIssueId}
+                  onPlace={() => {}}
+                  onSelect={(id: string | null) => {
+                    setSelectedCompareIssueId(id);
+                  }}
+                  onOpenIssue={(id: string) => {
+                    const target = leftIssues.find((i) => i.id === id);
+                    if (target) onOpenIssue(target);
+                  }}
+                />
+              )}
+            </ProxyPreview>
+          </div>
+        </section>
 
-          {/* Right Comparison Pane */}
-          <section className="compare-pane is-right" aria-label="Right comparison pane">
+        {/* 3. Right Comparison / Inspector Pane (ALWAYS mounted in both Side-by-Side & All Changes modes) */}
+        <section className="compare-pane is-right" aria-label="Right comparison pane">
+          {mode === "split" && (
             <div className="compare-pane-subbar">
               <div className="compare-pane-badge-wrap">
                 <span className="compare-pane-role is-target">COMPARE</span>
@@ -782,488 +1132,63 @@ export default function CompareSplitView({
                 {issueDiffs.length} pins · {markupDiffs.length} markups · {pageTextEdits.length} copy edits
               </span>
             </div>
-            <div ref={rightPaneRef} className="compare-pane-viewport">
-              <ProxyPreview
-                key={`compare-right-${rightId}`}
-                mode="inspect"
-                activeTool="select"
-                projectId={projectId}
-                websiteUrl={websiteUrl}
-                name={projectName}
-                pagePath={route}
-                onNavigate={onNavigate}
-                selectedIssueId={selectedCompareIssueId}
-                focusRequest={0}
-                textEdits={rightTextEdits}
-                highlightSelectors={highlightSelectors}
-                activeHighlightSelector={activeTextEdit?.selector || null}
-                highlightScrollSeq={scrollSeq}
-                width={splitTargetWidth}
-                availableWidth={splitAvailWidth}
-                height={splitTargetHeight}
-                compactPadding={true}
-                onScrollPositionChange={handleRightPreviewScroll}
-                syncScrollTarget={rightSyncTarget}
-              >
-                {showMarkupsLayer && (
-                  <AnnotationLayer
-                    tool="select"
-                    markup="rectangle"
-                    scope={rightScope}
-                    readOnly={true}
-                    value={rightAnnotations}
-                    onChange={NOOP_CHANGE}
-                    selectedIssueId={selectedCompareIssueId}
-                    onSelectionChange={() => {}}
-                    onComment={NOOP_COMMENT}
-                  />
-                )}
-                {(showPinsLayer || showMarkupsLayer) && (
-                  <CommentLayer
-                    placing={false}
-                    drawing={false}
-                    issues={visibleRightIssues}
-                    selectedId={selectedCompareIssueId}
-                    onPlace={() => {}}
-                    onSelect={(id: string | null) => {
-                      setSelectedCompareIssueId(id);
-                    }}
-                    onOpenIssue={(id: string) => {
-                      const target = rightIssues.find((i) => i.id === id);
-                      if (target) onOpenIssue(target);
-                    }}
-                  />
-                )}
-              </ProxyPreview>
-            </div>
-          </section>
-        </div>
-      ) : (
-        /* Unified All-Changes Diff Inspector (Structured Diff Cards + Live Large Canvas) */
-        <div className="compare-proposals-workspace">
-          {/* Left Sidebar: All Changes Diff Inspector */}
-          <aside className="compare-proposals-sidebar" aria-label="All review changes list">
-            <div className="compare-sidebar-header">
-              <div className="compare-sidebar-title-row">
-                <div>
-                  <h3>Change Inspector</h3>
-                  <p>Click any item below to locate & highlight it on the live page</p>
-                </div>
-                <div className="compare-preview-toggle" role="group" aria-label="Website preview state">
-                  <button
-                    type="button"
-                    className={`compare-mini-tab ${previewShowAfter ? "is-active" : ""}`}
-                    onClick={() => setPreviewShowAfter(true)}
-                  >
-                    After
-                  </button>
-                  <button
-                    type="button"
-                    className={`compare-mini-tab ${!previewShowAfter ? "is-active" : ""}`}
-                    onClick={() => setPreviewShowAfter(false)}
-                  >
-                    Before
-                  </button>
-                </div>
-              </div>
-
-              {/* Category Summary & Filter Bar */}
-              <div className="compare-filter-bar" role="tablist" aria-label="Filter change categories">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={diffFilter === "all"}
-                  className={`compare-filter-pill ${diffFilter === "all" ? "is-active" : ""}`}
-                  onClick={() => setDiffFilter("all")}
-                >
-                  <span>All</span>
-                  <span className="compare-filter-count">{totalChangesCount}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={diffFilter === "feedback"}
-                  className={`compare-filter-pill ${diffFilter === "feedback" ? "is-active" : ""}`}
-                  onClick={() => setDiffFilter("feedback")}
-                >
-                  <MessageSquare size={13} />
-                  <span>Feedback</span>
-                  <span className="compare-filter-count">{issueDiffs.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={diffFilter === "markups"}
-                  className={`compare-filter-pill ${diffFilter === "markups" ? "is-active" : ""}`}
-                  onClick={() => setDiffFilter("markups")}
-                >
-                  <Pencil size={13} />
-                  <span>Markups</span>
-                  <span className="compare-filter-count">{markupDiffs.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={diffFilter === "text"}
-                  className={`compare-filter-pill ${diffFilter === "text" ? "is-active" : ""}`}
-                  onClick={() => setDiffFilter("text")}
-                >
-                  <FileText size={13} />
-                  <span>Copy Diffs</span>
-                  <span className="compare-filter-count">{pageTextEdits.length}</span>
-                </button>
-              </div>
-            </div>
-
-            {totalChangesCount > 0 ? (
-              <div className="compare-diff-list">
-                {/* SECTION 1: Copy / Text Diffs (Structured Before vs After + Word Highlight) */}
-                {(diffFilter === "all" || diffFilter === "text") && pageTextEdits.length > 0 && (
-                  <div className="compare-diff-section">
-                    {diffFilter === "all" && (
-                      <div className="compare-section-heading">
-                        <FileText size={13} />
-                        <span>Copy & Text Changes ({pageTextEdits.length})</span>
-                      </div>
-                    )}
-                    {pageTextEdits.map((edit, idx) => {
-                      const isSelected = activeDiffKey === `text-${edit.id}`;
-                      const diffTokens = computeWordDiff(edit.before_text, edit.after_text);
-                      return (
-                        <div
-                          key={edit.id}
-                          role="button"
-                          tabIndex={0}
-                          className={`compare-diff-card is-text-card ${isSelected ? "is-selected" : ""}`}
-                          onClick={() => handleSelectTextDiff(edit)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              handleSelectTextDiff(edit);
-                            }
-                          }}
-                        >
-                          <div className="compare-diff-card-top">
-                            <div className="compare-diff-card-title">
-                              <span className="compare-diff-index is-text">T{idx + 1}</span>
-                              <span className="compare-diff-element">{describeSelector(edit.selector)}</span>
-                              <span className="compare-status-badge is-text">Copy Diff</span>
-                            </div>
-                            <span className="compare-diff-locate">
-                              <Crosshair size={13} />
-                              <span>{isSelected ? "Highlighted" : "Locate"}</span>
-                            </span>
-                          </div>
-
-                          {/* Structured Two-Row Before / After Comparison Box */}
-                          <div className="compare-split-diff-box" aria-label="Before and after text comparison">
-                            <div className="compare-diff-row is-before">
-                              <span className="compare-diff-gutter" title="Original text">
-                                −
-                              </span>
-                              <div className="compare-diff-row-content">
-                                {diffTokens
-                                  .filter((t) => t.type !== "ins")
-                                  .map((token, tokenIdx) =>
-                                    token.type === "del" ? (
-                                      <del key={tokenIdx} className="diff-word-del">
-                                        {token.text}
-                                      </del>
-                                    ) : (
-                                      <span key={tokenIdx}>{token.text}</span>
-                                    )
-                                  )}
-                              </div>
-                            </div>
-                            <div className="compare-diff-row is-after">
-                              <span className="compare-diff-gutter" title="Updated text">
-                                +
-                              </span>
-                              <div className="compare-diff-row-content">
-                                {diffTokens
-                                  .filter((t) => t.type !== "del")
-                                  .map((token, tokenIdx) =>
-                                    token.type === "ins" ? (
-                                      <ins key={tokenIdx} className="diff-word-ins">
-                                        {token.text}
-                                      </ins>
-                                    ) : (
-                                      <span key={tokenIdx}>{token.text}</span>
-                                    )
-                                  )}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* SECTION 2: Feedback & Pin Diffs */}
-                {(diffFilter === "all" || diffFilter === "feedback") && issueDiffs.length > 0 && (
-                  <div className="compare-diff-section">
-                    {diffFilter === "all" && (
-                      <div className="compare-section-heading">
-                        <MessageSquare size={13} />
-                        <span>Feedback Pins & Threads ({issueDiffs.length})</span>
-                      </div>
-                    )}
-                    {issueDiffs.map((entry) => {
-                      const isSelected = activeDiffKey === entry.id || selectedCompareIssueId === entry.issue.id;
-                      const { issue, beforeIssue, changeKind } = entry;
-                      const isArea = Boolean(issue.area);
-                      const lastReply =
-                        issue.comments && issue.comments.length > 0
-                          ? issue.comments[issue.comments.length - 1]
-                          : null;
-
-                      return (
-                        <div
-                          key={entry.id}
-                          role="button"
-                          tabIndex={0}
-                          className={`compare-diff-card ${isSelected ? "is-selected" : ""}`}
-                          onClick={() => handleSelectIssueDiff(entry)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              handleSelectIssueDiff(entry);
-                            }
-                          }}
-                        >
-                          <div className="compare-diff-card-top">
-                            <div className="compare-diff-card-title">
-                              <span className={`compare-diff-index ${issue.status === "done" ? "is-done" : "is-pin"}`}>
-                                {issue.code}
-                              </span>
-                              <span className="compare-diff-element">
-                                {isArea ? describeMarkupKind(issue.area!.kind) : "Feedback Pin"}
-                              </span>
-                              <span className={`compare-status-badge is-${changeKind}`}>
-                                {changeKind === "resolved" ? (
-                                  <>
-                                    <Check size={11} />
-                                    <span>Resolved</span>
-                                  </>
-                                ) : changeKind === "moved" ? (
-                                  <>
-                                    <Move size={11} />
-                                    <span>Moved</span>
-                                  </>
-                                ) : issue.status === "in-progress" ? (
-                                  <span>In Progress</span>
-                                ) : (
-                                  <span>Open</span>
-                                )}
-                              </span>
-                            </div>
-                            <span className="compare-diff-locate">
-                              <Crosshair size={13} />
-                              <span>{isSelected ? "Focused" : "Locate"}</span>
-                            </span>
-                          </div>
-
-                          <div className="compare-issue-quote">
-                            <p className="compare-issue-title">{issue.title || "Untitled feedback"}</p>
-                            {lastReply && (
-                              <p className="compare-issue-reply-preview">
-                                <strong>{lastReply.author}:</strong> {lastReply.body}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Change detail callout if moved or has region */}
-                          {(changeKind === "moved" || isArea) && (
-                            <div className="compare-change-callout">
-                              {changeKind === "moved" && beforeIssue?.anchor && issue.anchor && (
-                                <span>
-                                  Pin moved from ({Math.round(beforeIssue.anchor.x)}%, {Math.round(beforeIssue.anchor.y)}
-                                  %) → ({Math.round(issue.anchor.x)}%, {Math.round(issue.anchor.y)}%)
-                                </span>
-                              )}
-                              {isArea && issue.area && (
-                                <span>
-                                  Highlighted region: {Math.max(1, Math.round(issue.area.w))}% ×{" "}
-                                  {Math.max(1, Math.round(issue.area.h))}% at ({Math.round(issue.area.x)}%,{" "}
-                                  {Math.round(issue.area.y)}%)
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          <div className="compare-card-footer">
-                            <div className="compare-issue-meta">
-                              <span className="compare-author-chip">{issue.author}</span>
-                              <span>·</span>
-                              <span>{issue.comments?.length || 0} replies</span>
-                              {issue.anchor && (
-                                <>
-                                  <span>·</span>
-                                  <span>
-                                    Pin ({Math.round(issue.anchor.x)}%, {Math.round(issue.anchor.y)}%)
-                                  </span>
-                                </>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              className="compare-open-thread-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenIssue(issue);
-                              }}
-                            >
-                              <span>Open Thread</span>
-                              <ExternalLink size={12} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* SECTION 3: Visual Markup Diffs */}
-                {(diffFilter === "all" || diffFilter === "markups") && markupDiffs.length > 0 && (
-                  <div className="compare-diff-section">
-                    {diffFilter === "all" && (
-                      <div className="compare-section-heading">
-                        <Pencil size={13} />
-                        <span>Visual Markups & Drawings ({markupDiffs.length})</span>
-                      </div>
-                    )}
-                    {markupDiffs.map((entry, idx) => {
-                      const isSelected =
-                        activeDiffKey === entry.id || selectedCompareMarkupId === entry.annotation.id;
-                      const { annotation, linkedIssue } = entry;
-                      return (
-                        <button
-                          type="button"
-                          key={entry.id}
-                          className={`compare-diff-card is-markup-card ${isSelected ? "is-selected" : ""}`}
-                          onClick={() => handleSelectMarkupDiff(entry)}
-                        >
-                          <div className="compare-diff-card-top">
-                            <div className="compare-diff-card-title">
-                              <span
-                                className="compare-diff-index is-markup"
-                                style={{
-                                  backgroundColor: `${annotation.color || "#087BFF"}18`,
-                                  color: annotation.color || "#087BFF",
-                                  borderColor: `${annotation.color || "#087BFF"}40`,
-                                }}
-                              >
-                                <MarkupKindIcon kind={annotation.kind} />
-                              </span>
-                              <span className="compare-diff-element">{describeMarkupKind(annotation.kind)}</span>
-                              <span
-                                className="compare-color-dot"
-                                style={{ backgroundColor: annotation.color || "#087BFF" }}
-                                title={`Stroke color: ${annotation.color || "#087BFF"}`}
-                              />
-                              <span className="compare-status-badge is-added">
-                                {linkedIssue ? `Linked to ${linkedIssue.code}` : `Markup #${idx + 1}`}
-                              </span>
-                            </div>
-                            <span className="compare-diff-locate">
-                              <Crosshair size={13} />
-                              <span>{isSelected ? "Focused" : "Locate"}</span>
-                            </span>
-                          </div>
-
-                          {linkedIssue && (
-                            <p className="compare-markup-linked-note">{linkedIssue.title}</p>
-                          )}
-
-                          <div className="compare-markup-coords">
-                            <span>
-                              Position: <strong>{Math.round(annotation.x)}%</strong>,{" "}
-                              <strong>{Math.round(annotation.y)}%</strong>
-                            </span>
-                            <span>·</span>
-                            <span>
-                              Area: <strong>{Math.max(1, Math.round(annotation.w))}%</strong> ×{" "}
-                              <strong>{Math.max(1, Math.round(annotation.h))}%</strong>
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="compare-diff-empty">
-                <Sparkles size={32} className="mx-auto mb-3 text-blue-500 opacity-80" />
-                <h4>No differences recorded yet</h4>
-                <p>
-                  Drop feedback pins (<strong>C</strong>), draw visual markups (<strong>M</strong>), or edit live website
-                  text (<strong>T</strong>) to inspect all changes here.
-                </p>
-              </div>
-            )}
-          </aside>
-
-          {/* Right Live Website Canvas with All Layers (Large Full-Height Preview) */}
-          <section className="compare-proposals-canvas" aria-label="Website preview highlighting changes">
-            <div ref={inspectorPaneRef} className="compare-pane-viewport">
-              <ProxyPreview
-                key={`compare-proposals-preview-${previewShowAfter ? rightId : leftId}`}
-                mode="inspect"
-                activeTool="select"
-                projectId={projectId}
-                websiteUrl={websiteUrl}
-                name={projectName}
-                pagePath={route}
-                onNavigate={onNavigate}
-                selectedIssueId={selectedCompareIssueId}
-                focusRequest={0}
-                textEdits={previewShowAfter ? pageTextEdits : leftTextEdits}
-                highlightSelectors={highlightSelectors}
-                activeHighlightSelector={activeTextEdit?.selector || null}
-                highlightScrollSeq={scrollSeq}
-                width={inspectorTargetWidth}
-                availableWidth={inspectorAvailWidth}
-                height={inspectorTargetHeight}
-                compactPadding={true}
-                syncScrollTarget={inspectorSyncTarget}
-              >
-                {previewShowAfter && showMarkupsLayer && (
-                  <AnnotationLayer
-                    tool="select"
-                    markup="rectangle"
-                    scope={rightScope}
-                    readOnly={true}
-                    value={rightAnnotations}
-                    onChange={NOOP_CHANGE}
-                    selectedIssueId={selectedCompareIssueId}
-                    onSelectionChange={() => {}}
-                    onComment={NOOP_COMMENT}
-                  />
-                )}
-                {previewShowAfter && (showPinsLayer || showMarkupsLayer) && (
-                  <CommentLayer
-                    placing={false}
-                    drawing={false}
-                    issues={visibleRightIssues}
-                    selectedId={selectedCompareIssueId}
-                    onPlace={() => {}}
-                    onSelect={(id: string | null) => {
-                      setSelectedCompareIssueId(id);
-                    }}
-                    onOpenIssue={(id: string) => {
-                      const target = rightIssues.find((i) => i.id === id);
-                      if (target) onOpenIssue(target);
-                    }}
-                  />
-                )}
-              </ProxyPreview>
-            </div>
-          </section>
-        </div>
-      )}
+          )}
+          <div ref={rightPaneRef} className="compare-pane-viewport">
+            <ProxyPreview
+              key={`compare-right-${projectId}`}
+              mode="inspect"
+              activeTool="select"
+              projectId={projectId}
+              websiteUrl={websiteUrl}
+              name={projectName}
+              pagePath={route}
+              onNavigate={onNavigate}
+              selectedIssueId={selectedCompareIssueId}
+              focusRequest={0}
+              textEdits={mode === "proposals" && !previewShowAfter ? leftTextEdits : rightTextEdits}
+              highlightSelectors={highlightSelectors}
+              activeHighlightSelector={activeTextEdit?.selector || null}
+              highlightScrollSeq={scrollSeq}
+              width={paneTargetWidth}
+              availableWidth={paneAvailWidth}
+              height={paneTargetHeight}
+              compactPadding={true}
+              onScrollPositionChange={handleRightPreviewScroll}
+              syncScrollTarget={rightSyncTarget}
+            >
+              {(mode === "split" || previewShowAfter) && showMarkupsLayer && (
+                <AnnotationLayer
+                  tool="select"
+                  markup="rectangle"
+                  scope={rightScope}
+                  readOnly={true}
+                  value={rightAnnotations}
+                  onChange={NOOP_CHANGE}
+                  selectedIssueId={selectedCompareIssueId}
+                  onSelectionChange={() => {}}
+                  onComment={NOOP_COMMENT}
+                />
+              )}
+              {(mode === "split" || previewShowAfter) && (showPinsLayer || showMarkupsLayer) && (
+                <CommentLayer
+                  placing={false}
+                  drawing={false}
+                  issues={visibleRightIssues}
+                  selectedId={selectedCompareIssueId}
+                  onPlace={() => {}}
+                  onSelect={(id: string | null) => {
+                    setSelectedCompareIssueId(id);
+                  }}
+                  onOpenIssue={(id: string) => {
+                    const target = rightIssues.find((i) => i.id === id);
+                    if (target) onOpenIssue(target);
+                  }}
+                />
+              )}
+            </ProxyPreview>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

@@ -465,15 +465,23 @@ export function previewBridge(config) {
   textObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   let reportedLoaded = false;
   const markLoaded = () => {
-    if (reportedLoaded) return;
+    if (reportedLoaded) {
+      reportGeometry();
+      applySharedTextEdits();
+      return;
+    }
     reportedLoaded = true;
     report('LOADED', upstreamUrl());
     reportGeometry();
+    applySharedTextEdits();
   };
   report('HELLO');
   if (document.readyState === 'interactive' || document.readyState === 'complete') {
     markLoaded();
   } else {
+    requestAnimationFrame(() => {
+      if (document.body) markLoaded();
+    });
     document.addEventListener('DOMContentLoaded', markLoaded, { once: true });
   }
   window.addEventListener('load', markLoaded, { once: true });

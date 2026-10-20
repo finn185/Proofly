@@ -4,7 +4,49 @@ export type AppMode = "browse" | "inspect";
 
 export type PanelTab = "feedback" | "changes" | "versions" | "pages" | "activity";
 
-export type ToolId = "select" | "comment" | "markup" | "edit-text";
+export type ToolId = "select" | "select-element" | "comment" | "markup" | "edit-text";
+
+export interface ElementContext {
+  /** Primary CSS selector to locate the element */
+  selector: string;
+  /** Fallback ancestor selector (e.g. menu trigger or parent container) when target is inside a dynamic/closed dropdown */
+  containerSelector?: string;
+  /** HTML tag name in lowercase, e.g. 'a', 'button', 'img', 'h2' */
+  tagName: string;
+  /** Human-readable label for the element, e.g. 'Link "Gift cards"' or 'Button "Add to cart"' */
+  label: string;
+  /** Visible text content inside the element (trimmed, up to 300 chars) */
+  text?: string;
+  /** DOM hierarchy breadcrumb with meaningful names, e.g. 'header > nav > "Accessories" > a ("Gift cards")' */
+  breadcrumb: string;
+  /** Sanitized outerHTML snippet (up to 400 chars) for AI coding agent context */
+  htmlSnippet?: string;
+  /** Key HTML attributes */
+  attributes?: {
+    id?: string;
+    className?: string;
+    href?: string;
+    src?: string;
+    alt?: string;
+    role?: string;
+    ariaLabel?: string;
+    dataTestId?: string;
+  };
+  /** Key computed styles at capture time */
+  computedStyles?: {
+    fontSize?: string;
+    fontWeight?: string;
+    color?: string;
+    backgroundColor?: string;
+    padding?: string;
+    borderRadius?: string;
+    dimensions?: string;
+  };
+  /** Whether the element was inside a dynamic/floating overlay, dropdown, menu, dialog, or popover */
+  isDynamic?: boolean;
+  /** Label of the dynamic parent trigger/container if applicable (e.g., 'Accessories') */
+  dynamicParentLabel?: string;
+}
 
 export type MarkupToolId =
   | "arrow"
@@ -126,7 +168,8 @@ export interface Issue {
   title: string;
   description?: string;
   elementSelector?: string;
-  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string; reactions?: Record<string, string[]>; reactionActors?: Record<string, Record<string, string>> };
+  elementContext?: ElementContext;
+  clientDeviceInfo?: { browser?: string; os?: string; viewport?: string; elementSelector?: string; elementContext?: ElementContext; reactions?: Record<string, string[]>; reactionActors?: Record<string, Record<string, string>> };
   assignee?: { id: string; name: string; avatarColor?: string };
   tags?: string[];
   devNotes?: string;

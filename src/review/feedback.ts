@@ -1,6 +1,6 @@
 import type { Comment, Issue } from "./types";
 
-export type IssuePatch = Partial<Pick<Issue, "title" | "status" | "priority" | "category" | "anchor" | "area" | "editedAt" | "reactions">>;
+export type IssuePatch = Partial<Pick<Issue, "title" | "status" | "priority" | "category" | "anchor" | "area" | "elementSelector" | "elementContext" | "editedAt" | "reactions">>;
 export type ReplyPatch = Partial<Pick<Comment, "body" | "attachments" | "reactions">>;
 export type FeedbackFilter = "all" | "open" | "resolved";
 
@@ -19,7 +19,7 @@ export function findFeedback(issues: Issue[], filter: FeedbackFilter, query: str
   const words = normalizeSearch(query).split(/\s+/).filter(Boolean);
   return issues.filter((issue) => {
     if (filter === "open" && !isOpenFeedback(issue) || filter === "resolved" && isOpenFeedback(issue)) return false;
-    const text = normalizeSearch([issue.code, issue.title, issue.author, issue.pagePath, ...issue.comments.map((reply) => reply.body)].join(" "));
+    const text = normalizeSearch([issue.code, issue.title, issue.author, issue.pagePath, issue.elementContext?.label || "", issue.elementContext?.text || "", issue.elementContext?.breadcrumb || "", issue.elementSelector || "", ...issue.comments.map((reply) => reply.body)].join(" "));
     return words.every((word) => text.includes(word));
   }).sort((a, b) => sort === "newest" ? b.createdAtTimestamp - a.createdAtTimestamp : a.createdAtTimestamp - b.createdAtTimestamp);
 }

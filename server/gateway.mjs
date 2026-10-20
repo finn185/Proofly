@@ -7,12 +7,41 @@ import { fetchPublic } from './upstream.mjs';
 import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs';
 
 const SESSION_TTL = 20 * 60_000;
+const UPSTREAM_CACHE_TTL = 10 * 60_000;
 const API = '/api/preview-sessions';
 const COLLAB_API = '/api/collab';
 const COLLAB_STORE_FILE = path.resolve(process.cwd(), 'node_modules/.cache/proofly-collab-store.json');
 
 const collabRooms = new Map();
+const upstreamEntryCache = new Map();
+const upstreamResourceCache = new Map();
 let collabSaveTimer = null;
+
+async function fetchUpstreamCached(websiteUrl, options) {
+  const now = Date.now();
+  const cached = upstreamEntryCache.get(websiteUrl);
+  if (cached?.result && cached.expiresAt > now) {
+    return cached.result;
+  }
+  if (cached?.promise) {
+    return cached.promise;
+  }
+  const promise = fetchPublic(websiteUrl, options)
+    .then((res) => {
+      if (res && res.status < 400) {
+        upstreamEntryCache.set(websiteUrl, { result: res, expiresAt: Date.now() + UPSTREAM_CACHE_TTL });
+      } else {
+        upstreamEntryCache.delete(websiteUrl);
+      }
+      return res;
+    })
+    .catch((err) => {
+      upstreamEntryCache.delete(websiteUrl);
+      throw err;
+    });
+  upstreamEntryCache.set(websiteUrl, { promise, expiresAt: now + 30_000 });
+  return promise;
+}
 
 function loadCollabStore() {
   try {
@@ -180,7 +209,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
 
   async function prepare(session) {
     try {
-      const result = await fetchPublic(session.websiteUrl, { allowRedirect: wwwRedirect });
+      const result = await fetchUpstreamCached(session.websiteUrl, { allowRedirect: wwwRedirect });
       if (result.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website returned HTTP ${result.status}. The page may require login or block automated access.`, 502);
       if (!/^text\/html\b/i.test(result.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL must point to a public HTML page.');
       session.origin = result.url.origin;
@@ -197,6 +226,12 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         + (error instanceof ProxyError ? '' : ` (${error?.message ?? error})`));
     }
   }
+
+  // Pre-warm common demo & test URLs in the background so first visit is 0ms
+  setTimeout(() => {
+    void fetchUpstreamCached('https://storefront.saleor.io/', { allowRedirect: wwwRedirect }).catch(() => {});
+    void fetchUpstreamCached('https://example.com/', { allowRedirect: wwwRedirect }).catch(() => {});
+  }, 50).unref?.();
 
   async function servePreview(request, response) {
     const rawHost = request.headers.host ?? '';
@@ -280,14 +315,25 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       };
       if (!resource && path + url.search === session.entry.split('#')[0] && session.initialHtml) {
         const initialHtml = session.initialHtml;
-        // `x-proofly-probe` is the app checking the response before mounting the
-        // iframe; it must not consume the cached document the iframe still needs.
-        if (request.method === 'GET' && request.headers['x-proofly-probe'] !== '1') session.initialHtml = null;
         response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
         response.end(request.method === 'HEAD' ? undefined : initialHtml);
         return;
       }
-      const result = await fetchPublic(target, { method: request.method, allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) });
+      const now = Date.now();
+      let result;
+      const cachedRes = request.method === 'GET' ? upstreamResourceCache.get(target) : null;
+      if (cachedRes && cachedRes.expiresAt > now) {
+        result = cachedRes.result;
+      } else {
+        result = await fetchPublic(target, { method: request.method, allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) });
+        if (request.method === 'GET' && result.status === 200 && result.body && result.body.byteLength < 2_500_000) {
+          if (upstreamResourceCache.size > 250) {
+            const oldestKey = upstreamResourceCache.keys().next().value;
+            if (oldestKey) upstreamResourceCache.delete(oldestKey);
+          }
+          upstreamResourceCache.set(target, { result, expiresAt: now + UPSTREAM_CACHE_TTL });
+        }
+      }
       if (result.url.href !== target) {
         response.writeHead(302, { ...securityHeaders, location: result.url.origin === session.origin
           ? session.previewOrigin + result.url.pathname + result.url.search
@@ -487,8 +533,17 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
         requests: 0, window: Date.now(), active: 0, diagnostics: [],
       };
       sessions.set(id, session);
-      sendApiJson(201, { id, status: session.status, expiresAt: session.expiresAt });
-      void prepare(session);
+      const preparePromise = prepare(session);
+      await Promise.race([preparePromise, new Promise((resolve) => setTimeout(resolve, 8000))]);
+      sendApiJson(201, {
+        id,
+        status: session.status,
+        error: session.error,
+        expiresAt: session.expiresAt,
+        ...(session.status === 'PREVIEW_AVAILABLE'
+          ? { previewUrl: session.previewOrigin + session.entry, nonce: session.nonce }
+          : {}),
+      });
     } else {
       const id = new RegExp(`^${API}/([a-f0-9]{40})$`).exec(path)?.[1];
       const session = sessions.get(id);

@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import type { CommentAttachment, Issue, IssueStatus } from "@/review/types";
-import { PREVIEW_API, prewarmPreviewSession, previewAncestors, readPreviewResponse } from "@/review/previewSession";
+import { PREVIEW_API, preparePreviewSession, prewarmPreviewSession, previewAncestors, readPreviewResponse, releasePreviewSession } from "@/review/previewSession";
 import { supabase } from "@/lib/supabase";
 import { liveRefresh } from "@/lib/liveRefresh";
 import { openRealtimeChannel } from "@/lib/realtimeChannel";
-import { applyReviewOperations, issueOperations } from "@/review/collaboration";
+import {
+  applyOptimisticReactionToIssues,
+  applyReviewOperations,
+  applyReviewReaction,
+  guestReviewerIdentity,
+  issueOperations,
+  setCollaborationScope,
+} from "@/review/collaboration";
 import {
   DEMO_PROJECT_ID,
   DEMO_SALEOR_PROJECT,
@@ -301,6 +308,8 @@ export function mapDbProject(db: any): Project {
 
 export function mapDbIssue(row: any): Issue {
   const issueReactions = row.client_device_info?.reactions || row.reactions || undefined;
+  const elementContext = row.element_context || row.client_device_info?.elementContext || row.anchor_data?.elementContext || undefined;
+  const elementSelector = row.element_selector || row.client_device_info?.elementSelector || elementContext?.selector || undefined;
   return {
     id: row.id,
     projectId: row.project_id,
@@ -319,12 +328,14 @@ export function mapDbIssue(row: any): Issue {
     createdAtTimestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
     anchor: row.anchor_data || undefined,
     area: row.area_data || undefined,
+    elementSelector,
+    elementContext,
     clientDeviceInfo: row.client_device_info || undefined,
     tags: row.tags || [],
     devNotes: row.dev_notes || undefined,
     assignee: row.assignee_id ? { id: row.assignee_id, name: row.assignee?.name || row.assignee_id } : undefined,
     editedAt: row.updated_at && row.updated_at !== row.created_at ? dateLabel(new Date(row.updated_at).getTime()) : undefined,
-    anchorLabel: row.area_data ? "Area" : "Pin",
+    anchorLabel: elementContext?.label || (row.area_data ? "Area" : "Pin"),
     reactions: issueReactions,
     reactionActors: row.client_device_info?.reactionActors,
     comments: Array.isArray(row.comments)
@@ -568,6 +579,7 @@ export async function createProject(input: {
 
   const id = crypto.randomUUID();
   const token = crypto.randomUUID().replace(/-/g, "");
+  void prewarmPreviewSession(id, url);
 
   const envelope = buildCheckEnvelope({
     isPrivate: false,
@@ -774,7 +786,16 @@ export async function syncIssueToSupabase(issue: Issue): Promise<any> {
       author_id: user?.id || null,
       anchor_data: issue.anchor || null,
       area_data: issue.area || null,
-      client_device_info: issue.clientDeviceInfo || null,
+      client_device_info:
+        issue.clientDeviceInfo || issue.elementContext || issue.elementSelector
+          ? {
+              ...(issue.clientDeviceInfo || {}),
+              ...(issue.elementContext ? { elementContext: issue.elementContext } : {}),
+              ...(issue.elementSelector || issue.elementContext?.selector
+                ? { elementSelector: issue.elementSelector || issue.elementContext?.selector }
+                : {}),
+            }
+          : null,
     })
     .select("*")
     .single();
@@ -918,6 +939,121 @@ export async function addIssueComment(
   );
   window.dispatchEvent(new Event(EVENT));
   return newComment;
+}
+
+export async function editIssueComment(
+  issueId: string,
+  commentId: string,
+  patch: { body?: string; attachments?: CommentAttachment[] }
+): Promise<boolean> {
+  const targetIssue = feedback().find((i) => i.id === issueId);
+  const existingComment = targetIssue?.comments?.find((c) => c.id === commentId);
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(
+      feedback().map((i) => {
+        if (i.id !== issueId) return i;
+        return {
+          ...i,
+          editedAt: "Just now",
+          comments: (i.comments || []).map((c) => {
+            if (c.id !== commentId) return c;
+            return {
+              ...c,
+              ...(patch.body !== undefined ? { body: patch.body } : {}),
+              ...(patch.attachments !== undefined ? { attachments: patch.attachments } : {}),
+              editedAt: "Just now",
+            };
+          }),
+        };
+      })
+    )
+  );
+  window.dispatchEvent(new Event(EVENT));
+  try {
+    await updateCommentInSupabase(commentId, {
+      body: patch.body,
+      attachments: patch.attachments ?? existingComment?.attachments,
+      reactions: existingComment?.reactions,
+    });
+  } catch (err) {
+    if (targetIssue?.projectId !== DEMO_PROJECT_ID) {
+      throw err;
+    }
+  }
+  return true;
+}
+
+export async function deleteIssueComment(issueId: string, commentId: string): Promise<boolean> {
+  const targetIssue = feedback().find((i) => i.id === issueId);
+  localStorage.setItem(
+    FEEDBACK,
+    JSON.stringify(
+      feedback().map((i) => {
+        if (i.id !== issueId) return i;
+        return {
+          ...i,
+          editedAt: "Just now",
+          comments: (i.comments || []).filter((c) => c.id !== commentId),
+        };
+      })
+    )
+  );
+  window.dispatchEvent(new Event(EVENT));
+  try {
+    await deleteCommentFromSupabase(commentId);
+  } catch (err) {
+    if (targetIssue?.projectId !== DEMO_PROJECT_ID) {
+      throw err;
+    }
+  }
+  return true;
+}
+
+export async function toggleIssueReaction(
+  issueId: string,
+  replyId: string | undefined,
+  emoji: string,
+  reviewer: string,
+  actorId?: string
+): Promise<void> {
+  const all = feedback();
+  const targetIssue = all.find((i) => i.id === issueId);
+  if (!targetIssue) return;
+  const actor = actorId || guestReviewerIdentity();
+  const targetContainer = replyId
+    ? targetIssue.comments.find((c) => c.id === replyId)
+    : targetIssue;
+  if (!targetContainer) return;
+
+  const hasReacted = targetContainer.reactionActors?.[emoji]
+    ? Boolean(targetContainer.reactionActors[emoji][actor])
+    : Boolean(targetContainer.reactions?.[emoji]?.includes(reviewer));
+  const added = !hasReacted;
+
+  const nextAll = applyOptimisticReactionToIssues(all, {
+    targetId: replyId || issueId,
+    reply: Boolean(replyId),
+    emoji,
+    reviewer,
+    added,
+    actor,
+  });
+
+  localStorage.setItem(FEEDBACK, JSON.stringify(nextAll));
+  window.dispatchEvent(new Event(EVENT));
+
+  if (targetIssue.projectId) {
+    setCollaborationScope(targetIssue.projectId, targetIssue.versionId || "");
+  }
+  await applyReviewReaction({
+    targetId: replyId || issueId,
+    reply: Boolean(replyId),
+    emoji,
+    reviewer,
+    added,
+    actor,
+  }).catch(() => {});
 }
 
 export async function deleteIssue(id: string): Promise<void> {
@@ -1200,13 +1336,21 @@ export function useWorkspace() {
   useEffect(() => {
     const unsubscribe = subscribeWorkspaceRealtime();
     void prewarmPreviewSession(DEMO_PROJECT_ID, DEMO_SALEOR_PROJECT.websiteUrl);
+    for (const p of projects().filter((x) => !x.archived).slice(0, 6)) {
+      void prewarmPreviewSession(p.id, p.websiteUrl);
+    }
 
-    const refresh = () =>
+    const refresh = () => {
+      const currentProjects = projects();
+      for (const p of currentProjects.filter((x) => !x.archived).slice(0, 6)) {
+        void prewarmPreviewSession(p.id, p.websiteUrl);
+      }
       setValue({
-        projects: projects(),
+        projects: currentProjects,
         issues: feedback(),
         members: members(),
       });
+    };
     window.addEventListener(EVENT, refresh);
     window.addEventListener("storage", refresh);
     return () => {
@@ -1239,6 +1383,7 @@ async function probe(p: Project) {
   if (running.has(key)) return;
   running.add(key);
   let session = "";
+  let keepSession = false;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 35000);
   const complete = (status: LiveState, checkMessage: string) => {
@@ -1247,6 +1392,7 @@ async function probe(p: Project) {
     }
   };
   try {
+    const ancestorOrigins = previewAncestors();
     const created = await readPreviewResponse(
       await fetch(PREVIEW_API, {
         method: "POST",
@@ -1255,18 +1401,32 @@ async function probe(p: Project) {
           projectId: p.id,
           websiteUrl: p.websiteUrl,
           appOrigin: location.origin,
-          ancestorOrigins: previewAncestors(),
+          ancestorOrigins,
         }),
         signal: controller.signal,
       })
     );
     if (!/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Invalid response from the preview gateway.");
     session = created.id;
+    if (created.status === "PREVIEW_AVAILABLE" && created.previewUrl && created.nonce) {
+      keepSession = true;
+      const ready = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, null);
+      releasePreviewSession(p.id, p.websiteUrl, ready);
+      void prewarmPreviewSession(p.id, p.websiteUrl);
+      complete("READY", "Your website supports live review.");
+      return;
+    }
     while (!controller.signal.aborted) {
       const data = await readPreviewResponse(
         await fetch(`${PREVIEW_API}/${session}`, { signal: controller.signal, cache: "no-store" })
       );
       if (data.status === "PREVIEW_AVAILABLE") {
+        keepSession = true;
+        if (data.previewUrl && data.nonce) {
+          const ready = await preparePreviewSession(data, session, ancestorOrigins, controller.signal, null);
+          releasePreviewSession(p.id, p.websiteUrl, ready);
+          void prewarmPreviewSession(p.id, p.websiteUrl);
+        }
         complete("READY", "Your website supports live review.");
         return;
       }
@@ -1277,7 +1437,7 @@ async function probe(p: Project) {
         );
         return;
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      await new Promise((resolve) => window.setTimeout(resolve, 150));
     }
   } catch (error) {
     complete(
@@ -1291,7 +1451,7 @@ async function probe(p: Project) {
   } finally {
     clearTimeout(timeout);
     running.delete(key);
-    if (session) void fetch(`${PREVIEW_API}/${session}`, { method: "DELETE" }).catch(() => {});
+    if (session && !keepSession) void fetch(`${PREVIEW_API}/${session}`, { method: "DELETE" }).catch(() => {});
   }
 }
 

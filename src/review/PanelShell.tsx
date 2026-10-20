@@ -4,26 +4,35 @@ import { ArrowLeft, X } from "lucide-react";
 interface PanelShellProps {
   className?: string;
   title: string;
-  description: string;
+  description?: string;
   count?: number;
   onClose?: () => void;
   onBack?: () => void;
   children: ReactNode;
 }
 
-export default function PanelShell({ className, title, description, count, onClose, onBack, children }: PanelShellProps) {
+export default function PanelShell({ className, title, count, onClose, onBack, children }: PanelShellProps) {
   return (
     <section className={`review-panel ${className ?? ""}`} aria-label={title}>
-      <header className="review-panel-header">
-        {onBack && <button type="button" className="panel-icon-button" onClick={onBack} aria-label="Back to list"><ArrowLeft className="size-4" /></button>}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-sm font-semibold text-zinc-900">{title}</h2>
-            {count !== undefined && <span className="panel-count">{count}</span>}
-          </div>
-          <p className="mt-1 truncate text-[11px] text-zinc-500">{description}</p>
-        </div>
-        {onClose && <button type="button" className="panel-icon-button" onClick={onClose} aria-label="Close panel" title="Close panel"><X className="size-4" /></button>}
+      <header className="feedback-header border-b border-zinc-100 pb-2.5">
+        {onBack && (
+          <button type="button" className="panel-icon-button" onClick={onBack} aria-label="Back to list">
+            <ArrowLeft className="size-4" />
+          </button>
+        )}
+        <h2>{title}</h2>
+        {count !== undefined && <span className="panel-count">{count}</span>}
+        {onClose && (
+          <button
+            type="button"
+            className="panel-icon-button ml-auto"
+            onClick={onClose}
+            aria-label="Close panel"
+            title="Close panel"
+          >
+            <X size={16} />
+          </button>
+        )}
       </header>
       {children}
     </section>

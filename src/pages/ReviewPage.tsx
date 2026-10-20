@@ -1368,6 +1368,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       onSelect={selectCanvasIssue} onOpenIssue={openIssue} pagePath={route}
       onDraftChange={updateCommentDraft} onDraftCancel={discardComment}
       onDraftDismiss={dismissComment} onDraftSubmit={submitComment}
+      participants={participants}
+      authorName={authorName}
+      authorAvatar={profile?.avatar_url || undefined}
     />}
   </>;
 
@@ -1483,7 +1486,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
-            {compare ? (
+            {compare && (
               <CompareSplitView
                 selection={compare}
                 versions={versions}
@@ -1503,35 +1506,38 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                   setCompare(null);
                 }}
               />
-            ) : isHistory || versionStore.invalidLink ? (
-              <VersionHistoryView version={selectedVersion} captures={versionStore.captures} loading={versionStore.loading}
-                error={versionStore.error || (versionStore.invalidLink ? "You do not have access to this version." : null)} onVersions={() => setActivePanel("versions")} />
-            ) : project.websiteUrl ? (
-              <ProxyPreview key={`${project.id}:${selectedVersionId}`} mode={mode} activeTool={mode === "browse" || !canComment ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={handlePreviewNavigate} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
-                textEdits={pageTextEdits} onTextEdit={saveTextEdit}
-                width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
-                {reviewLayers}
-              </ProxyPreview>
-            ) : (
-              <div className="flex flex-col items-center justify-center h-full text-slate-500 gap-4 p-8 text-center bg-slate-50">
-                <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#087BFF] shadow-sm">
-                  <Globe size={32} />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-slate-800">No Website to Review</h3>
-                  <p className="text-sm text-slate-500 mt-1 max-w-md">
-                    Please select or create a project with a valid website URL to begin live interactive review and markup.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={openNewProject}
-                  className="px-5 py-2.5 text-sm font-semibold text-white bg-[#087BFF] hover:bg-[#0052CC] rounded-xl shadow-md shadow-[#087BFF]/20 transition-all hover:shadow-lg active:scale-95"
-                >
-                  Create Project
-                </button>
-              </div>
             )}
+            <div hidden={Boolean(compare)} className="h-full w-full">
+              {versionStore.invalidLink ? (
+                <VersionHistoryView version={selectedVersion} captures={versionStore.captures} loading={versionStore.loading}
+                  error={versionStore.error || "You do not have access to this version."} onVersions={() => setActivePanel("versions")} />
+              ) : project.websiteUrl ? (
+                <ProxyPreview key={`${project.id}:${project.websiteUrl}`} mode={mode} activeTool={mode === "browse" || !canComment ? null : activeTool} focusRequest={issueFocusRequest} pagePath={route} onNavigate={handlePreviewNavigate} selectedIssueId={selectedIssueId} projectId={project.id} websiteUrl={project.websiteUrl} name={project.name}
+                  textEdits={pageTextEdits} onTextEdit={saveTextEdit}
+                  width={canvasTargetWidth} availableWidth={customCanvasWidth} height={Math.max(320, (canvasHeight - 24) / customCanvasRatio)}>
+                  {reviewLayers}
+                </ProxyPreview>
+              ) : (
+                <div className="flex flex-col items-center justify-center h-full text-slate-500 gap-4 p-8 text-center bg-slate-50">
+                  <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-[#087BFF] shadow-sm">
+                    <Globe size={32} />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-800">No Website to Review</h3>
+                    <p className="text-sm text-slate-500 mt-1 max-w-md">
+                      Please select or create a project with a valid website URL to begin live interactive review and markup.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openNewProject}
+                    className="px-5 py-2.5 text-sm font-semibold text-white bg-[#087BFF] hover:bg-[#0052CC] rounded-xl shadow-md shadow-[#087BFF]/20 transition-all hover:shadow-lg active:scale-95"
+                  >
+                    Create Project
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
 
@@ -1564,6 +1570,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
                     }}
                     onDeleteIssue={handleDeleteIssue}
                     issues={issuesForVersion}
+                    participants={participants}
                     selectedIssueId={selectedIssueId}
                     hoveredIssueId={hoveredIssueId}
                     onHoverIssue={setHoveredIssueId}
@@ -1626,7 +1633,6 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           </div>}
           {collaboration.loadError && <div className="feedback-storage-error" role="alert">Could not load shared changes: {collaboration.loadError} <button type="button" onClick={() => void refreshReview()}>Retry</button></div>}
 
-          {!isHistory && <div className="version-live-label">V{selectedVersion?.ordinal} · Live now</div>}
           {!isHistory && selectedVersion?.observation?.status === "DRIFT" && (
             <div className="version-observation has-drift">
               <span>Website changed since V{selectedVersion.ordinal}. Create a new version before approval.</span>

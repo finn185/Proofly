@@ -1,10 +1,17 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
-import { Send, X, CornerDownLeft, Crop, Paperclip, Loader2 } from "lucide-react";
+import { Send, X, CornerDownLeft, Crop, Paperclip, Loader2, AtSign, Smile } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import { FigmaPin, FigmaDraftPin } from "./FigmaPin";
 import { PARTICIPANTS } from "./mockData";
-import type { Issue, IssueArea, CommentAttachment } from "./types";
+import type { Issue, IssueArea, CommentAttachment, Participant } from "./types";
+import {
+  applyMentionReplacement,
+  buildMentionUsers,
+  detectActiveMention,
+  type ActiveMentionQuery,
+} from "./mentions";
 import { uploadImage } from "@/lib/upload";
 import { resizeIssueArea, type Corner } from "./geometry";
 import { IssueQuickActions } from "./IssueActions";
@@ -48,6 +55,9 @@ export const CommentLayer = memo(function CommentLayer({
   onDraftCancel,
   onDraftDismiss,
   onDraftSubmit,
+  participants,
+  authorName,
+  authorAvatar,
 }: {
   placing: boolean;
   drawing?: boolean;
@@ -68,6 +78,9 @@ export const CommentLayer = memo(function CommentLayer({
   onDraftCancel?: () => void;
   onDraftDismiss?: () => void;
   onDraftSubmit?: (textOverride?: string, attachmentsOverride?: CommentAttachment[]) => void;
+  participants?: Participant[];
+  authorName?: string;
+  authorAvatar?: string;
 }) {
   const documentHeight = useDocumentHeight();
   const legacyHeight = useLegacyDocumentHeight();
@@ -665,6 +678,10 @@ export const CommentLayer = memo(function CommentLayer({
               onCancel={onDraftCancel}
               onDismiss={onDraftDismiss}
               onSubmit={onDraftSubmit}
+              participants={participants}
+              issues={issues}
+              authorName={authorName}
+              authorAvatar={authorAvatar}
             />
           )}
         </>
@@ -720,6 +737,10 @@ export function CommentComposer({
   onCancel,
   onDismiss,
   onSubmit,
+  participants,
+  issues,
+  authorName,
+  authorAvatar,
 }: {
   draft: CommentDraft;
   layerRef: RefObject<HTMLDivElement>;
@@ -728,34 +749,94 @@ export function CommentComposer({
   onCancel: () => void;
   onDismiss: () => void;
   onSubmit: (textOverride?: string, attachmentsOverride?: CommentAttachment[]) => void;
+  participants?: Participant[];
+  issues?: Issue[];
+  authorName?: string;
+  authorAvatar?: string;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lan = PARTICIPANTS.find((p) => p.name === "Lan");
+  const displayAvatar = authorAvatar || lan?.avatar;
+  const displayInitial = (authorName || "Lan").slice(0, 1).toUpperCase();
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
   const [localText, setLocalText] = useState(draft.text);
+  const [picker, setPicker] = useState<"mention" | "emoji" | null>(null);
+  const [activeMention, setActiveMention] = useState<ActiveMentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const syncTimerRef = useRef<number | null>(null);
 
   const attachments = draft.attachments || [];
+  const mentionUsers = useMemo(
+    () => buildMentionUsers({ participants, issues }),
+    [participants, issues]
+  );
+  const filteredMentions = useMemo(() => {
+    const q = activeMention?.query.trim().toLowerCase() || "";
+    if (!q) return mentionUsers;
+    return mentionUsers.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        (u.email && u.email.toLowerCase().includes(q)) ||
+        (u.role && u.role.toLowerCase().includes(q))
+    );
+  }, [mentionUsers, activeMention]);
 
   useEffect(() => {
     setLocalText(draft.text);
+    setActiveMention(null);
   }, [draft.x, draft.y, draft.annotationId]);
 
   useEffect(() => () => {
     if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
   }, []);
 
-  function handleTextChange(nextText: string) {
+  function handleTextChange(nextText: string, caret?: number) {
     setLocalText(nextText);
+    if (typeof caret === "number") {
+      const detected = detectActiveMention(nextText, caret);
+      setActiveMention(detected);
+      setMentionIndex(0);
+    } else {
+      setActiveMention(null);
+    }
     if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
       onChange(nextText, attachments);
     }, 150);
+  }
+
+  function insertTextAtCursor(snippet: string) {
+    const start = input.current?.selectionStart ?? localText.length;
+    const end = input.current?.selectionEnd ?? start;
+    const nextText = localText.slice(0, start) + snippet + localText.slice(end);
+    const nextCaret = start + snippet.length;
+    handleTextChange(nextText);
+    setPicker(null);
+    setActiveMention(null);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(nextCaret, nextCaret);
+    });
+  }
+
+  function selectMentionUser(name: string) {
+    if (activeMention) {
+      const { nextText, nextCaret } = applyMentionReplacement(localText, activeMention, name);
+      handleTextChange(nextText);
+      setActiveMention(null);
+      setPicker(null);
+      requestAnimationFrame(() => {
+        input.current?.focus();
+        input.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+    } else {
+      insertTextAtCursor(`@${name} `);
+    }
   }
 
   function flushDraftAndDismiss() {
@@ -926,15 +1007,15 @@ export function CommentComposer({
 
       <header className="flex items-center justify-between pb-2 border-b border-zinc-100">
         <div className="flex items-center gap-2">
-          {lan?.avatar ? (
+          {displayAvatar ? (
             <img
-              src={lan.avatar}
-              alt="Lan"
+              src={displayAvatar}
+              alt={authorName || "Reviewer"}
               className="size-6 rounded-full object-cover ring-1 ring-zinc-200"
             />
           ) : (
             <span className="size-6 rounded-full bg-indigo-600 text-white font-bold text-[10px] grid place-items-center">
-              L
+              {displayInitial}
             </span>
           )}
           <div>
@@ -965,38 +1046,114 @@ export function CommentComposer({
         </button>
       </header>
 
-      <textarea
-        ref={input}
-        aria-label="Comment content"
-        placeholder={
-          draft.area
-            ? "Leave feedback on this selected area... (paste images with Ctrl+V)"
-            : "Leave your comment at this point... (paste images with Ctrl+V)"
-        }
-        maxLength={2000}
-        rows={3}
-        value={localText}
-        onChange={(event) => handleTextChange(event.target.value)}
-        onPaste={(event) => {
-          const items = Array.from(event.clipboardData?.items || []);
-          const imageFiles = items
-            .filter((item) => item.type.startsWith("image/"))
-            .map((item) => item.getAsFile())
-            .filter((file): file is File => Boolean(file));
-          if (imageFiles.length > 0) {
-            event.preventDefault();
-            void handleFiles(imageFiles);
+      <div className="relative mt-2.5">
+        {activeMention && filteredMentions.length > 0 && (
+          <div
+            role="listbox"
+            aria-label="Mention suggestions"
+            className="mb-1.5 max-h-40 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 shadow-lg"
+          >
+            <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Tag teammate
+            </div>
+            {filteredMentions.map((person, idx) => (
+              <button
+                type="button"
+                key={person.id}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  selectMentionUser(person.name);
+                }}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                  idx === mentionIndex
+                    ? "bg-blue-50 text-[#087BFF] font-semibold"
+                    : "text-zinc-700 hover:bg-zinc-100"
+                }`}
+              >
+                {person.avatar ? (
+                  <img
+                    src={person.avatar}
+                    alt={person.name}
+                    className="size-5 rounded-full object-cover flex-shrink-0"
+                  />
+                ) : (
+                  <span
+                    className="size-5 rounded-full text-white text-[10px] font-bold grid place-items-center flex-shrink-0"
+                    style={{ backgroundColor: person.color || "#087BFF" }}
+                  >
+                    {person.name.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="truncate flex-1">{person.name}</span>
+                {person.role && (
+                  <span className="text-[10px] text-zinc-400 capitalize">{person.role}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <textarea
+          ref={input}
+          aria-label="Comment content"
+          placeholder={
+            draft.area
+              ? "Leave feedback on this area... (@ to tag, Ctrl+V to paste image)"
+              : "Leave a comment... (@ to tag someone, Ctrl+V to paste image)"
           }
-        }}
-        className="w-full mt-2.5 p-2 text-xs text-zinc-800 placeholder:text-zinc-400 bg-zinc-50/70 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#087BFF] focus:ring-2 focus:ring-[#087BFF]/20 focus:bg-white resize-none transition-all"
-        onKeyDown={(event) => {
-          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            handleFormSubmit();
-          }
-        }}
-      />
+          maxLength={2000}
+          rows={3}
+          value={localText}
+          onChange={(event) => handleTextChange(event.target.value, event.target.selectionStart ?? undefined)}
+          onClick={(event) => {
+            const caret = event.currentTarget.selectionStart ?? localText.length;
+            setActiveMention(detectActiveMention(localText, caret));
+          }}
+          onPaste={(event) => {
+            const items = Array.from(event.clipboardData?.items || []);
+            const imageFiles = items
+              .filter((item) => item.type.startsWith("image/"))
+              .map((item) => item.getAsFile())
+              .filter((file): file is File => Boolean(file));
+            if (imageFiles.length > 0) {
+              event.preventDefault();
+              void handleFiles(imageFiles);
+            }
+          }}
+          className="w-full p-2 text-xs text-zinc-800 placeholder:text-zinc-400 bg-zinc-50/70 border border-zinc-200 rounded-lg focus:outline-none focus:border-[#087BFF] focus:ring-2 focus:ring-[#087BFF]/20 focus:bg-white resize-none transition-all"
+          onKeyDown={(event) => {
+            if (activeMention && filteredMentions.length > 0) {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setMentionIndex((prev) => (prev + 1) % filteredMentions.length);
+                return;
+              }
+              if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setMentionIndex((prev) => (prev - 1 + filteredMentions.length) % filteredMentions.length);
+                return;
+              }
+              if ((event.key === "Enter" && !event.ctrlKey && !event.metaKey) || event.key === "Tab") {
+                event.preventDefault();
+                const picked = filteredMentions[mentionIndex] || filteredMentions[0];
+                if (picked) selectMentionUser(picked.name);
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setActiveMention(null);
+                return;
+              }
+            }
+            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              handleFormSubmit();
+            }
+          }}
+        />
+      </div>
 
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2">
@@ -1028,18 +1185,103 @@ export function CommentComposer({
       )}
 
       <footer className="flex items-center justify-between mt-2.5 pt-1.5 border-t border-zinc-100 text-[10px]">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
             title="Attach images (or paste with Ctrl+V)"
-            className="size-6 rounded text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Attach images"
+            className="size-6 rounded text-zinc-500 hover:text-[#087BFF] hover:bg-blue-50 flex items-center justify-center transition-colors cursor-pointer"
           >
             <Paperclip size={13} />
           </button>
-          <span className="text-zinc-400 flex items-center gap-1 font-mono">
-            <CornerDownLeft size={11} /> ⌘/Ctrl + Enter
+
+          <Popover open={picker === "mention"} onOpenChange={(open) => setPicker(open ? "mention" : null)}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                title="Tag someone (@mention)"
+                aria-label="Tag someone"
+                className="size-6 rounded text-zinc-500 hover:text-[#087BFF] hover:bg-blue-50 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <AtSign size={13} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              align="start"
+              collisionPadding={16}
+              onOpenAutoFocus={(e) => e.preventDefault()}
+              className="w-48 p-1 bg-white shadow-lg border-zinc-200 max-h-52 overflow-y-auto z-[70]"
+            >
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                Mention person
+              </div>
+              {mentionUsers.map((person) => (
+                <button
+                  type="button"
+                  key={person.id}
+                  onClick={() => selectMentionUser(person.name)}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-zinc-700 hover:bg-blue-50 hover:text-[#087BFF] transition-colors cursor-pointer"
+                >
+                  {person.avatar ? (
+                    <img
+                      src={person.avatar}
+                      alt={person.name}
+                      className="size-5 rounded-full object-cover flex-shrink-0"
+                    />
+                  ) : (
+                    <span
+                      className="size-5 rounded-full text-white text-[10px] font-bold grid place-items-center flex-shrink-0"
+                      style={{ backgroundColor: person.color || "#087BFF" }}
+                    >
+                      {person.name.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span className="truncate flex-1 font-medium">{person.name}</span>
+                  {person.role && (
+                    <span className="text-[10px] text-zinc-400 capitalize">{person.role}</span>
+                  )}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+
+          <Popover open={picker === "emoji"} onOpenChange={(open) => setPicker(open ? "emoji" : null)}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                title="Insert emoji"
+                aria-label="Insert emoji"
+                className="size-6 rounded text-zinc-500 hover:text-[#087BFF] hover:bg-blue-50 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <Smile size={13} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              align="start"
+              collisionPadding={16}
+              onOpenAutoFocus={(e) => e.preventDefault()}
+              className="w-auto p-1 bg-white shadow-lg border-zinc-200 rounded-full flex items-center gap-0.5 z-[70]"
+            >
+              {["👍", "❤️", "😊", "🎉", "🚀", "👀", "🔥", "✅"].map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => insertTextAtCursor(emoji)}
+                  className="size-7 rounded-full hover:bg-zinc-100 flex items-center justify-center text-sm transition-transform hover:scale-125 cursor-pointer"
+                  aria-label={`Insert ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+
+          <span className="text-zinc-400 hidden sm:flex items-center gap-0.5 font-mono ml-1">
+            <CornerDownLeft size={10} /> ⌘/Ctrl+Enter
           </span>
         </div>
         <div className="flex items-center gap-1.5">

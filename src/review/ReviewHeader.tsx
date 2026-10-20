@@ -12,7 +12,6 @@ import {
   MousePointer2,
   Undo2,
   Redo2,
-  HelpCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
@@ -211,12 +210,6 @@ const ReviewHeader = memo(function ReviewHeader(props: ReviewHeaderProps) {
           <Link to="/" aria-label="Proofly home"><ProoflyLogo size="sm" /></Link>
           <span className="text-zinc-300" aria-hidden="true">/</span>
           <span className="max-w-[16rem] sm:max-w-[22rem] md:max-w-[28rem] truncate text-sm font-semibold" title={props.projectName}>{props.projectName}</span>
-          {props.isDemo && (
-            <span className="hidden lg:inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Live Sandbox
-            </span>
-          )}
         </div> : <ProjectControls
           projectName={props.projectName}
           onResetToDemo={props.onResetToDemo}
@@ -279,22 +272,6 @@ const ReviewHeader = memo(function ReviewHeader(props: ReviewHeaderProps) {
               </TooltipTrigger>
               <TooltipContent>Redo (Ctrl+Shift+Z / Ctrl+Y)</TooltipContent>
             </Tooltip>
-
-            {props.onOpenShortcuts && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={props.onOpenShortcuts}
-                    className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 shadow-2xs hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
-                    aria-label="Keyboard Shortcuts (?)"
-                  >
-                    <HelpCircle className="size-3.5" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>Keyboard Shortcuts (?)</TooltipContent>
-              </Tooltip>
-            )}
           </div>
 
           <PeopleControl participants={props.participants} collaborationStatus={props.collaborationStatus} isSaving={props.isSaving} />

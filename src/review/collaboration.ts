@@ -579,12 +579,19 @@ export const sameValue = (a: unknown, b: unknown): boolean => {
 };
 
 export function issueRow(issue: Issue): Row {
+  const clientDeviceInfo = (issue.clientDeviceInfo || issue.elementContext || issue.elementSelector)
+    ? {
+        ...(issue.clientDeviceInfo || {}),
+        ...(issue.elementContext ? { elementContext: issue.elementContext } : {}),
+        ...(issue.elementSelector || issue.elementContext?.selector ? { elementSelector: issue.elementSelector || issue.elementContext?.selector } : {}),
+      }
+    : null;
   return {
     project_id: issue.projectId, version_id: issue.versionId,
     code: issue.code, title: issue.title, description: issue.description || null,
     page_path: issue.pagePath, status: issue.status, priority: issue.priority, category: issue.category,
     type: issue.type || "Bug", author: issue.author, anchor_data: issue.anchor || null, area_data: issue.area || null,
-    client_device_info: issue.clientDeviceInfo || null, tags: issue.tags || [],
+    client_device_info: clientDeviceInfo, tags: issue.tags || [],
     dev_notes: issue.devNotes || null, assignee_id: issue.assignee?.id || null,
   };
 }

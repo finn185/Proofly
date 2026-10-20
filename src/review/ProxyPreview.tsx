@@ -4,7 +4,7 @@ import ReviewSurface from "./ReviewSurface";
 import { PREVIEW_CANVAS_POINTER_DOWN } from "./useCanvasDeselect";
 import { DocumentCoordinates, LegacyDocumentHeight, DOCUMENT_VIEW_CHANGED } from "./documentCoordinates";
 import type { AppMode, TextEdit, TextEditDraft, ToolId } from "./types";
-import { PREVIEW_API as API, consumePrewarmedPreviewSession, isExpiredSession, previewAncestors, preparePreviewSession, readPreviewResponse as readResponse, type PreviewSession as Session } from "./previewSession";
+import { PREVIEW_API as API, consumeOrAwaitPrewarmedSession, consumePrewarmedPreviewSession, isExpiredSession, previewAncestors, preparePreviewSession, prewarmPreviewSession, readPreviewResponse as readResponse, releasePreviewSession, type PreviewSession as Session } from "./previewSession";
 
 interface Props {
   mode?: AppMode;
@@ -38,8 +38,8 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   scrollCallbackRef.current = onScrollPositionChange;
   const lastSyncSeqRef = useRef(0);
   const [attempt, setAttempt] = useState(0);
-  const [session, setSession] = useState<Session | null>(null);
-  const [phase, setPhase] = useState<Phase>("connecting");
+  const [session, setSession] = useState<Session | null>(() => consumePrewarmedPreviewSession(projectId, websiteUrl, null));
+  const [phase, setPhase] = useState<Phase>(() => (session ? "live" : "connecting"));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [failedTextEdit, setFailedTextEdit] = useState<{ text: string; message: string } | null>(null);
@@ -47,6 +47,12 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   editCallback.current = onTextEdit;
   const sharedEdits = useRef(textEdits);
   sharedEdits.current = textEdits;
+  const highlightSelectorsRef = useRef(highlightSelectors);
+  highlightSelectorsRef.current = highlightSelectors;
+  const activeHighlightRef = useRef(activeHighlightSelector);
+  activeHighlightRef.current = activeHighlightSelector;
+  const highlightScrollSeqRef = useRef(highlightScrollSeq);
+  highlightScrollSeqRef.current = highlightScrollSeq;
   const [geometry, setGeometry] = useState({ x: 0, y: 0, width, height, viewportWidth: width, viewportHeight: height });
   const [isDraggingScrollbar, setIsDraggingScrollbar] = useState(false);
   const scrollbarDragStart = useRef<{ startY: number; startScrollY: number } | null>(null);
@@ -214,43 +220,65 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   useEffect(() => {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(new Error("Website response timed out. Please try reconnecting.")), 35_000);
-    let id: string | undefined;
+    let activeSession: Session | null = null;
     let disposed = false;
-    setSession(null); setPhase("connecting"); setError(""); setNotice("");
+    setError(""); setNotice("");
     currentPath.current = null;
     async function connect() {
       try {
         if (attempt === 0) {
-          const prewarmed = consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath.current);
+          if (session && session.expiresAt > Date.now() + 30_000) {
+            activeSession = session;
+            setPhase("live");
+            void prewarmPreviewSession(projectId, websiteUrl);
+            return;
+          }
+          const prewarmed = await consumeOrAwaitPrewarmedSession(projectId, websiteUrl, resumePath.current);
           if (prewarmed && !disposed) {
-            id = prewarmed.id;
+            activeSession = prewarmed;
             setSession(prewarmed);
-            setPhase("loading");
+            setPhase("live");
+            void prewarmPreviewSession(projectId, websiteUrl);
             return;
           }
         }
+        setSession(null);
+        setPhase("connecting");
         const ancestorOrigins = previewAncestors();
         const created = await readResponse(await fetch(API, {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ projectId, websiteUrl, appOrigin: window.location.origin, ancestorOrigins }), signal: controller.signal,
         }));
         if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Gateway returned an invalid session ID.");
-        id = created.id;
-        if (disposed) {
-          void fetch(`${API}/${created.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+        if (disposed) return;
+
+        if (created.status === "PREVIEW_AVAILABLE" && created.previewUrl && created.nonce) {
+          const next = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, resumePath.current);
+          if (!disposed) {
+            activeSession = next;
+            setSession(next);
+            setPhase("live");
+            void prewarmPreviewSession(projectId, websiteUrl);
+          }
           return;
         }
+
         while (!controller.signal.aborted) {
-          const data = await readResponse(await fetch(`${API}/${id}`, { signal: controller.signal, cache: "no-store" }));
+          const data = await readResponse(await fetch(`${API}/${created.id}`, { signal: controller.signal, cache: "no-store" }));
           if (data.status === "PREVIEW_AVAILABLE") {
             const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, resumePath.current);
-            if (!disposed) { setSession(next); setPhase("loading"); }
+            if (!disposed) {
+              activeSession = next;
+              setSession(next);
+              setPhase("live");
+              void prewarmPreviewSession(projectId, websiteUrl);
+            }
             return;
           }
           if (data.status !== "PROBING") throw new Error(data.error?.message ?? "This website is not compatible with preview mode.");
           await new Promise<void>((resolve) => {
             const finish = () => { clearTimeout(timer); controller.signal.removeEventListener("abort", finish); resolve(); };
-            const timer = window.setTimeout(finish, 200);
+            const timer = window.setTimeout(finish, 80);
             controller.signal.addEventListener("abort", finish, { once: true });
           });
         }
@@ -265,7 +293,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     void connect();
     return () => {
       disposed = true; clearTimeout(timeout); controller.abort();
-      if (id) void fetch(`${API}/${id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+      if (activeSession) releasePreviewSession(projectId, websiteUrl, activeSession);
     };
   }, [projectId, websiteUrl, attempt, recoverSession]);
 
@@ -336,17 +364,29 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       // A full page navigation restarts the bridge's per-document counter.
       if (message.type === "HELLO") {
         lastSequence = 0;
-        // The bridge is reachable; allow slow blocking scripts to finish parsing
-        // instead of treating resource loading as a failed iframe handshake.
-        waitForPage(60_000);
+        pending = false;
+        clearTimeout(timer);
+        setPhase("live");
         pingFrame();
+        send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+        if (highlightSelectorsRef.current) {
+          send("HIGHLIGHT_TEXT_EDITS", {
+            enabled: highlightSelectorsRef.current.length > 0,
+            selectors: highlightSelectorsRef.current,
+            activeSelector: activeHighlightRef.current,
+            scrollSeq: highlightScrollSeqRef.current,
+          });
+        }
       }
       if (message.seq <= lastSequence) return;
       lastSequence = message.seq;
       heardFromFrame = true;
       connected = true;
-      if (message.type === "NAVIGATING") { setPhase("loading"); waitForPage(); }
+      if (message.type === "NAVIGATING") { waitForPage(); }
       if (message.type === "GEOMETRY") {
+        pending = false;
+        clearTimeout(timer);
+        setPhase("live");
         const g = message.geometry;
         if (g && [g.x, g.y, g.width, g.height, g.viewportWidth, g.viewportHeight].every(n => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 10_000_000)
           && g.width > 0 && g.height > 0 && g.viewportWidth > 0 && g.viewportHeight > 0) {
@@ -384,6 +424,15 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         clearTimeout(timer);
         pending = false;
         setPhase("live");
+        send("SYNC_TEXT_EDITS", { edits: sharedEdits.current });
+        if (highlightSelectorsRef.current) {
+          send("HIGHLIGHT_TEXT_EDITS", {
+            enabled: highlightSelectorsRef.current.length > 0,
+            selectors: highlightSelectorsRef.current,
+            activeSelector: activeHighlightRef.current,
+            scrollSeq: highlightScrollSeqRef.current,
+          });
+        }
       }
       if (message.type === "BLOCKED") setNotice(message.detail);
     }

@@ -254,15 +254,26 @@
   color: #087bff;
 }
 
-/* 2. Side-by-Side Split Canvas (Full-size responsive panes) */
-.compare-split-body {
+/* 2. Unified Workspace (Side-by-Side & All Changes without unmounting iframes) */
+.compare-unified-body {
   display: grid;
-  grid-template-columns: 1fr 1fr;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   background-color: #e4e4e7;
   gap: 1px;
+}
+
+.compare-unified-body.is-split {
+  grid-template-columns: 1fr 1fr;
+}
+
+.compare-unified-body.is-proposals {
+  grid-template-columns: 470px 1fr;
+}
+
+.compare-unified-body > [hidden] {
+  display: none !important;
 }
 
 .compare-pane {
