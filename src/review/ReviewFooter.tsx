@@ -25,6 +25,10 @@ export default function ReviewFooter(props: {
     openingCompare.current = true;
     props.onCompareSelect(selection);
   };
+
+  const otherVersion = props.versions.find(version => version.id !== props.selectedVersionId);
+  const leftDefault = props.versions.length > 1 ? (otherVersion?.id || props.versions[0]?.id || "before") : "before";
+
   return (
     <footer className="editing-footer" aria-label="Review control bar">
       <div className="footer-context">
@@ -48,18 +52,18 @@ export default function ReviewFooter(props: {
             align="start"
             side="top"
             sideOffset={14}
-            onCloseAutoFocus={(event) => {
+            onCloseAutoFocus={(event: Event) => {
               if (openingCompare.current) {
                 event.preventDefault();
                 openingCompare.current = false;
               }
             }}
           >
-            <DropdownMenuItem disabled={props.versions.length < 2} onSelect={() => openCompare({ kind: "versions", left: props.selectedVersionId, right: props.versions.find(version => version.id !== props.selectedVersionId)?.id || "" })}>
-              Feedback by Version
+            <DropdownMenuItem onSelect={() => openCompare({ kind: "versions", left: leftDefault, right: props.selectedVersionId })}>
+              Side-by-Side Split Canvas
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openCompare({ kind: "proposal", left: "Before", right: "After" })}>
-              Before / After · Proposals
+            <DropdownMenuItem onSelect={() => openCompare({ kind: "proposal", left: "before", right: props.selectedVersionId })}>
+              Before / After · Text Proposals
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

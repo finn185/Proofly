@@ -24,7 +24,7 @@ import { canvasFeedback, changeReply, deleteFeedback, isOpenFeedback, updateFeed
 import ReviewNotice from "@/review/ReviewNotice";
 import { useReviewNotices } from "@/review/useReviewNotices";
 import { useCanvasDeselect } from "@/review/useCanvasDeselect";
-import CompareDialog from "@/review/CompareDialog";
+import CompareSplitView from "@/review/CompareSplitView";
 import { TooltipProvider } from "@/components/ui/menu";
 import ReviewHeader from "@/review/ReviewHeader";
 import ReviewFooter from "@/review/ReviewFooter";
@@ -1240,7 +1240,26 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
         {/* Content area */}
         <div className={cn("relative flex-1 overflow-hidden", activePanel && "feedback-workspace")} id="canvas-area">
           <div className="absolute inset-0 overflow-y-auto overflow-x-hidden bg-white" data-demo-scroll style={{ scrollbarGutter: "stable" }}>
-            {isHistory || versionStore.invalidLink ? (
+            {compare ? (
+              <CompareSplitView
+                selection={compare}
+                versions={versions}
+                currentVersionId={selectedVersionId}
+                issues={issuesForProject}
+                textEdits={textEdits}
+                projectId={project.id}
+                websiteUrl={project.websiteUrl}
+                projectName={project.name}
+                route={route}
+                onNavigate={(path) => setRoute(path as DemoRoute)}
+                onClose={() => setCompare(null)}
+                onOpenIssue={(issue) => {
+                  handleSelectVersion(issue.versionId);
+                  openIssue(issue.id);
+                  setCompare(null);
+                }}
+              />
+            ) : isHistory || versionStore.invalidLink ? (
               <VersionHistoryView version={selectedVersion} captures={versionStore.captures} loading={versionStore.loading}
                 error={versionStore.error || (versionStore.invalidLink ? "You do not have access to this version." : null)} onVersions={() => setActivePanel("versions")} />
             ) : project.websiteUrl ? (
@@ -1276,10 +1295,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
             )}
           </div>
 
-          {/* Compare overlay */}
-          {compare && (
-            <CompareDialog selection={compare} versions={versions} issues={issuesForProject} changes={textEdits.map(edit => ({ id: edit.id, title: edit.selector, kind: "text", status: "submitted", versionId: edit.version_key, pagePath: edit.page_path, before: edit.before_text, after: edit.after_text }))} onClose={() => setCompare(null)} onOpenIssue={(issue) => { handleSelectVersion(issue.versionId); openIssue(issue.id); setCompare(null); }} />
-          )}
+
 
           {/* Vertical Tabs Dock & Sliding Panel */}
           <div className="review-dock pointer-events-none absolute inset-y-0 right-3 flex items-center gap-2 py-3 z-30">
