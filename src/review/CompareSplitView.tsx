@@ -1,5 +1,15 @@
 import { useState, useRef, useEffect, useMemo } from "react";
-import { GitCompareArrows, Link2, Unlink2, X, MessageSquare, ArrowRight, Check, Eye } from "lucide-react";
+import {
+  GitCompareArrows,
+  Link2,
+  Unlink2,
+  X,
+  MessageSquare,
+  Check,
+  LayoutGrid,
+  FileEdit,
+  ChevronDown,
+} from "lucide-react";
 import { ESCAPE_PRIORITY, useEscapeDismiss } from "@/lib/useEscapeDismiss";
 import ProxyPreview from "./ProxyPreview";
 import { CommentLayer } from "./CommentLayer";
@@ -129,13 +139,16 @@ export default function CompareSplitView({
   const rightDoneCount = rightIssues.filter((i) => i.status === "done").length;
 
   return (
-    <div className="compare-split-container" role="region" aria-label="Side-by-side compare view">
-      {/* Top Compare Bar */}
+    <div className="compare-split-container" role="region" aria-label="So sánh phiên bản song song">
+      {/* Top Compare Bar - Modernized & Human-Friendly */}
       <header className="compare-split-header">
+        {/* Left: Mode Title & View Tabs */}
         <div className="compare-header-left">
           <div className="compare-brand-badge">
-            <GitCompareArrows size={18} />
-            <span>Side-by-Side Compare</span>
+            <div className="compare-brand-icon">
+              <GitCompareArrows size={16} />
+            </div>
+            <span className="compare-brand-text">So sánh phiên bản</span>
           </div>
 
           <div className="compare-mode-tabs" role="tablist">
@@ -146,8 +159,8 @@ export default function CompareSplitView({
               className={`compare-mode-tab ${mode === "split" ? "is-active" : ""}`}
               onClick={() => setMode("split")}
             >
-              <Eye size={14} />
-              <span>Split Canvas</span>
+              <LayoutGrid size={14} />
+              <span>Giao diện song song</span>
             </button>
             <button
               type="button"
@@ -156,70 +169,91 @@ export default function CompareSplitView({
               className={`compare-mode-tab ${mode === "proposals" ? "is-active" : ""}`}
               onClick={() => setMode("proposals")}
             >
-              <ArrowRight size={14} />
-              <span>Text Proposals Diff ({textEdits.length})</span>
+              <FileEdit size={14} />
+              <span>Văn bản sửa đổi {textEdits.length > 0 && <span className="compare-tab-count">{textEdits.length}</span>}</span>
             </button>
           </div>
         </div>
 
-        {/* Center: Version Selectors & Sync Button */}
+        {/* Center: Clean Comparison Selector Widget */}
         <div className="compare-header-center">
-          <div className="compare-version-picker is-left">
-            <label htmlFor="compare-left-select">Left</label>
-            <select
-              id="compare-left-select"
-              value={leftId}
-              onChange={(e) => setLeftId(e.target.value)}
-            >
-              <option value="before">Before (Original Clean Site)</option>
-              {versions.map((v) => (
-                <option key={v.id} value={v.id} disabled={v.id === rightId}>
-                  V{v.ordinal} — {v.title} {v.isCurrent ? "(Current)" : ""}
-                </option>
-              ))}
-            </select>
+          <div className="compare-selector-widget">
+            {/* Left Selection */}
+            <div className="compare-pill is-left">
+              <span className="compare-dot is-blue" />
+              <span className="compare-pill-label">Bên trái:</span>
+              <div className="compare-select-wrapper">
+                <select
+                  id="compare-left-select"
+                  aria-label="Chọn phiên bản bên trái"
+                  value={leftId}
+                  onChange={(e) => setLeftId(e.target.value)}
+                >
+                  <option value="before">Bản gốc (Chưa chỉnh sửa)</option>
+                  {versions.map((v) => (
+                    <option key={v.id} value={v.id} disabled={v.id === rightId}>
+                      V{v.ordinal} — {v.title} {v.isCurrent ? "(Hiện tại)" : ""}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={13} className="compare-select-arrow" />
+              </div>
+            </div>
+
+            <div className="compare-vs-divider">
+              <span>⟷</span>
+            </div>
+
+            {/* Right Selection */}
+            <div className="compare-pill is-right">
+              <span className="compare-dot is-purple" />
+              <span className="compare-pill-label">Bên phải:</span>
+              <div className="compare-select-wrapper">
+                <select
+                  id="compare-right-select"
+                  aria-label="Chọn phiên bản bên phải"
+                  value={rightId}
+                  onChange={(e) => setRightId(e.target.value)}
+                >
+                  {versions.map((v) => (
+                    <option key={v.id} value={v.id} disabled={v.id === leftId}>
+                      V{v.ordinal} — {v.title} {v.isCurrent ? "(Hiện tại)" : ""}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={13} className="compare-select-arrow" />
+              </div>
+            </div>
+
+            {/* Sync Scroll Switch Button */}
+            {mode === "split" && (
+              <>
+                <div className="compare-pill-separator" />
+                <button
+                  type="button"
+                  className={`compare-sync-toggle ${syncScroll ? "is-active" : ""}`}
+                  onClick={() => setSyncScroll((val) => !val)}
+                  title={syncScroll ? "Đang bật cuộn đồng bộ 2 màn hình" : "Cuộn riêng biệt từng màn hình"}
+                >
+                  {syncScroll ? <Link2 size={13} /> : <Unlink2 size={13} />}
+                  <span>{syncScroll ? "Cuộn đồng bộ" : "Cuộn riêng lẻ"}</span>
+                </button>
+              </>
+            )}
           </div>
-
-          <span className="compare-vs-badge">VS</span>
-
-          <div className="compare-version-picker is-right">
-            <label htmlFor="compare-right-select">Right</label>
-            <select
-              id="compare-right-select"
-              value={rightId}
-              onChange={(e) => setRightId(e.target.value)}
-            >
-              {versions.map((v) => (
-                <option key={v.id} value={v.id} disabled={v.id === leftId}>
-                  V{v.ordinal} — {v.title} {v.isCurrent ? "(Current)" : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {mode === "split" && (
-            <button
-              type="button"
-              className={`compare-sync-btn ${syncScroll ? "is-active" : ""}`}
-              onClick={() => setSyncScroll((val) => !val)}
-              title={syncScroll ? "Synchronized scrolling is enabled" : "Independent scrolling"}
-            >
-              {syncScroll ? <Link2 size={14} /> : <Unlink2 size={14} />}
-              <span>Sync Scroll: {syncScroll ? "ON" : "OFF"}</span>
-            </button>
-          )}
         </div>
 
-        {/* Right: Exit Compare */}
+        {/* Right: Exit Action Button */}
         <div className="compare-header-right">
           <button
             type="button"
             className="compare-exit-btn"
             onClick={onClose}
-            aria-label="Exit compare mode"
+            aria-label="Thoát chế độ so sánh"
+            title="Thoát chế độ so sánh (Phím Esc)"
           >
             <X size={15} />
-            <span>Exit Compare</span>
+            <span>Thoát</span>
             <kbd>Esc</kbd>
           </button>
         </div>
@@ -228,30 +262,32 @@ export default function CompareSplitView({
       {/* Main Content Area */}
       {mode === "split" ? (
         <div className="compare-split-body">
-          {/* Left Pane */}
-          <section className="compare-pane is-left" aria-label="Left Version Comparison Pane">
+          {/* Left Comparison Pane */}
+          <section className="compare-pane is-left" aria-label="Màn hình so sánh bên trái">
             <div className="compare-pane-header">
               <div className="compare-pane-title">
-                <span className="compare-pane-dot" />
-                <span>
+                <span className="compare-dot is-blue" />
+                <span className="compare-pane-name">
                   {leftId === "before"
-                    ? "Before · Original Website (Clean Baseline)"
-                    : `V${leftVersion?.ordinal || "1"} — ${leftVersion?.title || "Version 1"}`}
+                    ? "Bản gốc website (Chưa chỉnh sửa / Baseline)"
+                    : `V${leftVersion?.ordinal || "1"} — ${leftVersion?.title || "Phiên bản 1"}`}
                 </span>
               </div>
               <div className="compare-pane-badges">
                 {leftId !== "before" ? (
                   <>
-                    <span className="compare-badge is-open">
-                      {leftIssues.length - leftDoneCount} open
+                    <span className="compare-stat-badge is-open">
+                      {leftIssues.length - leftDoneCount} góp ý mở
                     </span>
-                    <span className="compare-badge is-done">
-                      <Check size={11} className="inline mr-1" />
-                      {leftDoneCount} resolved
-                    </span>
+                    {leftDoneCount > 0 && (
+                      <span className="compare-stat-badge is-done">
+                        <Check size={11} className="inline mr-1" />
+                        {leftDoneCount} đã xử lý
+                      </span>
+                    )}
                   </>
                 ) : (
-                  <span className="compare-badge">Baseline</span>
+                  <span className="compare-stat-badge is-neutral">Bản gốc sạch</span>
                 )}
               </div>
             </div>
@@ -296,35 +332,37 @@ export default function CompareSplitView({
             </div>
           </section>
 
-          {/* Center Visual Divider */}
+          {/* Center Visual Divider Handle */}
           <div className="compare-split-divider" aria-hidden="true">
             <div className="compare-divider-handle">
-              <GitCompareArrows size={14} />
+              <span>⟷</span>
             </div>
           </div>
 
-          {/* Right Pane */}
-          <section className="compare-pane is-right" aria-label="Right Version Comparison Pane">
+          {/* Right Comparison Pane */}
+          <section className="compare-pane is-right" aria-label="Màn hình so sánh bên phải">
             <div className="compare-pane-header">
               <div className="compare-pane-title">
-                <span className="compare-pane-dot" />
-                <span>
-                  V{rightVersion?.ordinal || "2"} — {rightVersion?.title || "Current Review"}
+                <span className="compare-dot is-purple" />
+                <span className="compare-pane-name">
+                  V{rightVersion?.ordinal || "1"} — {rightVersion?.title || "Bản đang xem xét"}
                 </span>
                 {rightVersion?.isCurrent && (
-                  <span className="text-[10px] font-bold text-violet-700 bg-violet-100 px-2 py-0.5 rounded-full">
-                    Current
+                  <span className="compare-tag-current">
+                    Đang xem
                   </span>
                 )}
               </div>
               <div className="compare-pane-badges">
-                <span className="compare-badge is-open">
-                  {rightIssues.length - rightDoneCount} open
+                <span className="compare-stat-badge is-open">
+                  {rightIssues.length - rightDoneCount} góp ý mở
                 </span>
-                <span className="compare-badge is-done">
-                  <Check size={11} className="inline mr-1" />
-                  {rightDoneCount} resolved
-                </span>
+                {rightDoneCount > 0 && (
+                  <span className="compare-stat-badge is-done">
+                    <Check size={11} className="inline mr-1" />
+                    {rightDoneCount} đã xử lý
+                  </span>
+                )}
               </div>
             </div>
 
@@ -367,13 +405,15 @@ export default function CompareSplitView({
           </section>
         </div>
       ) : (
-        /* Text Proposals Diff View */
+        /* Text Proposals Diff View - Cleaned up */
         <div className="compare-proposals-container">
           <div className="compare-proposals-header">
-            <h3>Before / After Text Proposals</h3>
-            <p>
-              Compare inline text edits proposed across reviews on page <code>{route}</code>.
-            </p>
+            <div>
+              <h3>Đối chiếu các đoạn văn bản đã sửa</h3>
+              <p>
+                So sánh nội dung văn bản gốc với nội dung được đề xuất sửa đổi trên trang <code>{route}</code>.
+              </p>
+            </div>
           </div>
 
           {textEdits.length > 0 ? (
@@ -381,20 +421,20 @@ export default function CompareSplitView({
               {textEdits.map((edit) => (
                 <article key={edit.id} className="compare-proposal-diff-card">
                   <header className="compare-diff-card-header">
-                    <span>
-                      Selector: <code>{edit.selector}</code>
+                    <span className="compare-diff-selector">
+                      Vị trí: <code>{edit.selector}</code>
                     </span>
-                    <span className="text-slate-500 font-normal">
-                      Page: <strong>{edit.page_path}</strong>
+                    <span className="compare-diff-page">
+                      Trang: <strong>{edit.page_path}</strong>
                     </span>
                   </header>
                   <div className="compare-diff-columns">
                     <div className="compare-diff-col is-before">
-                      <label>Before (Original Text)</label>
+                      <div className="compare-diff-col-tag">Văn bản gốc (Trước)</div>
                       <p>{edit.before_text}</p>
                     </div>
                     <div className="compare-diff-col is-after">
-                      <label>After (Proposed Edit)</label>
+                      <div className="compare-diff-col-tag">Nội dung đề xuất mới (Sau)</div>
                       <p>{edit.after_text}</p>
                     </div>
                   </div>
@@ -403,10 +443,10 @@ export default function CompareSplitView({
             </div>
           ) : (
             <div className="compare-diff-empty">
-              <MessageSquare size={36} className="mx-auto mb-3 opacity-30" />
-              <p>No inline text proposals saved yet on this page.</p>
-              <p className="text-xs text-slate-400 mt-1">
-                Use the "Edit Copy" tool on the canvas to propose text changes.
+              <MessageSquare size={40} className="mx-auto mb-3 opacity-30 text-slate-400" />
+              <h4>Chưa có đề xuất sửa văn bản nào</h4>
+              <p>
+                Để sửa trực tiếp văn bản trên trang web, hãy chuyển sang chế độ xem web và chọn công cụ <strong>"Edit Copy"</strong> trên thanh công cụ dưới.
               </p>
             </div>
           )}
