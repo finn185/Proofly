@@ -185,6 +185,7 @@ export default memo(function AnnotationLayer({
   value: storedValue,
   onChange: saveChanges,
   selectedIssueId,
+  highlightedId = null,
   onSelectionChange,
   draftAnnotationId,
 }: {
@@ -198,6 +199,7 @@ export default memo(function AnnotationLayer({
   value: Annotation[];
   onChange: (next: Annotation[], label: string, before?: Annotation[]) => void;
   selectedIssueId: string | null;
+  highlightedId?: string | null;
   onSelectionChange: (id: string | null) => void;
   draftAnnotationId?: string;
 }) {
@@ -271,9 +273,9 @@ export default memo(function AnnotationLayer({
       moveRaf.current = null;
       pendingMove.current = null;
     };
-  }, [scope, tool, readOnly, cancelGesture, displayScale]);
+  }, [scope, tool, markup, readOnly, cancelGesture, displayScale]);
 
-  useEffect(() => setSelected(null), [scope, readOnly, tool]);
+  useEffect(() => setSelected(null), [scope, readOnly, tool, markup]);
 
   const canSelect = !readOnly && tool === "select";
   const canDraw = !readOnly && tool === "markup";
@@ -355,6 +357,9 @@ export default memo(function AnnotationLayer({
 
   function start(event: PointerEvent, annotation?: Annotation, mode: Gesture["mode"] = "draw") {
     if (event.button !== 0 || !canEdit || annotation && !canSelect) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
     event.preventDefault();
     event.stopPropagation();
 
@@ -635,7 +640,9 @@ export default memo(function AnnotationLayer({
       onPointerDown={(event) => start(event)}
     >
       {visible.map((annotation) => {
-        const isSelected = selected === annotation.id && canEdit;
+        const isEditingSelected = selected === annotation.id && canEdit;
+        const isHighlighted = Boolean(highlightedId && highlightedId === annotation.id);
+        const isSelected = isEditingSelected || isHighlighted;
         const strokeColor = annotation.color || color || "#087BFF";
         const isMovingThis = isGesturing && gesture.current?.id === annotation.id && gesture.current?.mode === "move";
         const penPath = annotation.kind === "pen" ? annotation.points
@@ -647,8 +654,8 @@ export default memo(function AnnotationLayer({
             data-annotation
             data-annotation-id={annotation.id}
             className={`annotation annotation-${annotation.kind} ${isSelected ? "is-selected" : ""} ${
-              isMovingThis ? "is-moving" : ""
-            }`}
+              isHighlighted ? "is-compare-highlighted" : ""
+            } ${isMovingThis ? "is-moving" : ""}`}
             style={{
               left: `${annotation.x}%`,
               top: `${annotation.y}%`,
@@ -665,13 +672,15 @@ export default memo(function AnnotationLayer({
                   style={{
                     position: "absolute",
                     inset: 0,
-                    border: `2px solid ${strokeColor}`,
+                    border: `${isHighlighted ? "3px" : "2px"} solid ${strokeColor}`,
                     borderRadius: "10px",
                     boxSizing: "border-box",
                     pointerEvents: "none",
-                    boxShadow: isSelected
-                      ? `0 0 0 3.5px ${strokeColor}33, 0 4px 16px rgba(0, 0, 0, 0.1)`
-                      : "0 1px 3px rgba(0, 0, 0, 0.05)",
+                    boxShadow: isHighlighted
+                      ? `0 0 0 5px ${strokeColor}45, 0 8px 24px rgba(0, 0, 0, 0.2)`
+                      : isSelected
+                        ? `0 0 0 3.5px ${strokeColor}33, 0 4px 16px rgba(0, 0, 0, 0.1)`
+                        : "0 1px 3px rgba(0, 0, 0, 0.05)",
                   }}
                 />
                 {canSelect && (
@@ -717,13 +726,15 @@ export default memo(function AnnotationLayer({
                   style={{
                     position: "absolute",
                     inset: 0,
-                    border: `2px solid ${strokeColor}`,
+                    border: `${isHighlighted ? "3px" : "2px"} solid ${strokeColor}`,
                     borderRadius: "50%",
                     boxSizing: "border-box",
                     pointerEvents: "none",
-                    boxShadow: isSelected
-                      ? `0 0 0 3.5px ${strokeColor}33, 0 4px 16px rgba(0, 0, 0, 0.1)`
-                      : "0 1px 3px rgba(0, 0, 0, 0.05)",
+                    boxShadow: isHighlighted
+                      ? `0 0 0 5px ${strokeColor}45, 0 8px 24px rgba(0, 0, 0, 0.2)`
+                      : isSelected
+                        ? `0 0 0 3.5px ${strokeColor}33, 0 4px 16px rgba(0, 0, 0, 0.1)`
+                        : "0 1px 3px rgba(0, 0, 0, 0.05)",
                   }}
                 />
                 {canSelect && (
@@ -776,9 +787,15 @@ export default memo(function AnnotationLayer({
                 style={{
                   position: "absolute",
                   inset: 0,
-                  backgroundColor: `${strokeColor}33`,
+                  backgroundColor: isHighlighted ? `${strokeColor}55` : `${strokeColor}33`,
+                  border: isSelected ? `2px solid ${strokeColor}` : undefined,
                   borderRadius: "8px",
                   boxSizing: "border-box",
+                  boxShadow: isHighlighted
+                    ? `0 0 0 5px ${strokeColor}40, 0 6px 20px rgba(0, 0, 0, 0.16)`
+                    : isSelected
+                      ? `0 0 0 3px ${strokeColor}33`
+                      : undefined,
                   pointerEvents: canSelect ? "auto" : "none",
                   cursor: "grab",
                 }}
@@ -789,12 +806,25 @@ export default memo(function AnnotationLayer({
 
             {/* Pen with transparent hit stroke */}
             {annotation.kind === "pen" && (
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" }}>
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  pointerEvents: "none",
+                  overflow: "visible",
+                  filter: isHighlighted ? `drop-shadow(0 0 6px ${strokeColor})` : undefined,
+                }}
+              >
                 <polyline
                   points={penPath}
                   stroke={strokeColor}
                   fill="none"
-                  strokeWidth="2.5"
+                  strokeWidth={isHighlighted ? "3.5" : "2.5"}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -816,7 +846,7 @@ export default memo(function AnnotationLayer({
               </svg>
             )}
 
-            {isSelected && !isGesturing && (
+            {isEditingSelected && !isGesturing && (
               <>
                 <CanvasToolbar annotation={annotation} layerRef={layer}>
                   <button

@@ -205,13 +205,16 @@ textarea:focus-visible { outline: 2px solid #087BFF; outline-offset: 2px; }
   box-sizing: border-box;
   flex-shrink: 0;
 }
-.editing-tool:focus {
+.editing-tool:focus,
+.editing-tool:focus-visible {
   outline: none !important;
   box-shadow: none !important;
 }
-.editing-tool:focus-visible {
-  outline: 2px solid #087BFF !important;
-  outline-offset: -1px !important;
+.editing-tool:not(.is-active):focus,
+.editing-tool:not(.is-active):focus-visible {
+  border-color: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 .editing-tool:hover {
   color: #0055F4;
@@ -221,7 +224,7 @@ textarea:focus-visible { outline: 2px solid #087BFF; outline-offset: 2px; }
   color: #087BFF;
   background: #EAF4FF;
   border-color: #087BFF;
-  box-shadow: 0 1px 3px rgba(8, 123, 255, 0.15);
+  box-shadow: 0 1px 3px rgba(8, 123, 255, 0.15) !important;
 }
 .editing-tool:disabled {
   opacity: .35;

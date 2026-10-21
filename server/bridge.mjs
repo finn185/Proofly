@@ -58,8 +58,12 @@ export function previewBridge(config) {
     return p.startsWith('/') ? p : '/' + p;
   };
   let sequence = 0;
+  const createDocumentId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(16)).join('-');
+  let documentId = createDocumentId();
   let currentUrl = config.documentUrl;
   let navigating = false;
+  let navigatingTo = '';
+  const prefetchedHrefs = new Set();
   let browseEnabled = true;
   let textEditEnabled = false;
   let elementSelectEnabled = false;
@@ -110,7 +114,9 @@ export function previewBridge(config) {
       }
     }
     if (type === 'NAVIGATED' || type === 'LOADED') {
-      navigating = false;
+      // Hydration/history updates from the outgoing document are not a
+      // completed navigation. Only the new document may announce its URL.
+      if (navigating) return;
       hideNavProgress();
       const url = new NativeURL(detail);
       const cleanPath = stripSessionPrefix(url.pathname);
@@ -118,8 +124,14 @@ export function previewBridge(config) {
     }
     parent.postMessage({
       protocol: 'proofly-preview-v1', sessionId: config.sessionId, nonce: config.nonce,
-      seq: ++sequence, type, detail: String(detail).slice(0, 300), ...payload,
+      documentId, seq: ++sequence, type, detail: String(detail).slice(0, 300), ...payload,
     }, '*');
+  };
+  const navigateToUrl = (targetHref) => {
+    if (navigating && navigatingTo === targetHref) return;
+    navigatingTo = targetHref;
+    report('NAVIGATING', targetHref);
+    location.href = targetHref;
   };
   const sessionPath = (url) => {
     const samePreviewOrigin = url.origin === previewUrl.origin || url.origin === location.origin;
@@ -189,16 +201,20 @@ export function previewBridge(config) {
         );
         if (isPrefetch) {
           parsedUrl.searchParams.delete('_rsc');
-          if (parsedUrl.pathname !== location.pathname) {
-            void originalFetch(parsedUrl.href, { method: 'GET', headers: { 'x-proofly-prefetch': '1' }, credentials: 'omit' }).catch(() => {});
-          }
-          return Promise.reject(new TypeError('Prefetch skipped in preview'));
+          return originalFetch(parsedUrl.href, {
+            method: 'GET',
+            signal: options.signal,
+            credentials: 'omit',
+          }).catch(() => {
+            const fallback = new Response('', { headers: { 'content-type': 'text/html' } });
+            Object.defineProperty(fallback, 'url', { value: parsedUrl.href });
+            return fallback;
+          });
         }
         if (canNavigateNow()) {
           parsedUrl.searchParams.delete('_rsc');
           if (parsedUrl.pathname !== location.pathname || parsedUrl.search !== location.search) {
-            report('NAVIGATING', parsedUrl.href);
-            location.href = parsedUrl.href;
+            navigateToUrl(parsedUrl.href);
           }
         }
         return new Promise(() => {});
@@ -293,8 +309,7 @@ export function previewBridge(config) {
         const target = new NativeURL(rewrite(url), location.href);
         const path = sessionPath(target);
         if (path === null || path.startsWith(resourcePrefix)) throw new Error('blocked');
-        report('NAVIGATING');
-        location.href = target.href;
+        navigateToUrl(target.href);
       } catch {
         report('BLOCKED', 'Popups and external links are disabled in preview.');
       }
@@ -322,8 +337,7 @@ export function previewBridge(config) {
             return;
           }
           if (canNav && method === 'pushState' && !isSamePage) {
-            report('NAVIGATING', targetUrl.href);
-            location.href = targetUrl.href;
+            navigateToUrl(targetUrl.href);
             return;
           }
           let result;
@@ -332,8 +346,7 @@ export function previewBridge(config) {
           } catch {
             try { result = original(data, unused); } catch {}
             if (canNav && !isSamePage) {
-              report('NAVIGATING', targetUrl.href);
-              location.href = targetUrl.href;
+              navigateToUrl(targetUrl.href);
               return result;
             }
           }
@@ -401,7 +414,6 @@ export function previewBridge(config) {
   document.addEventListener('click', (event) => {
     const targetEl = event.target instanceof Element ? event.target : null;
     const anchor = targetEl ? targetEl.closest('a') : null;
-    const roleLink = !anchor && targetEl ? targetEl.closest('[role="link"]') : null;
     if (!canNavigateNow(event)) {
       if (anchor) {
         event.preventDefault();
@@ -412,49 +424,9 @@ export function previewBridge(config) {
       }
       return;
     }
-    if (!anchor) {
-      if (roleLink && event.button === 0 && !event.metaKey && !event.ctrlKey) {
-        const label = (roleLink.textContent || '').trim();
-        if (label) {
-          const trigBtn = roleLink.closest('button');
-          if (trigBtn) {
-            try {
-              trigBtn.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse' }));
-              trigBtn.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
-            } catch {}
-          }
-          const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-          setTimeout(() => {
-            if (navigating) return;
-            const candidates = [...document.querySelectorAll('header a[href], nav a[href], [role="navigation"] a[href]')];
-            const match = candidates.find((a) => {
-              const t = (a.textContent || '').trim().toLowerCase();
-              const h = (originalGetAttribute.call(a, 'href') || a.getAttribute('href') || '').toLowerCase();
-              return t === `view all ${label.toLowerCase()}` || h.endsWith(`/categories/${slug}`) || h.endsWith(`/${slug}`);
-            });
-            let raw = match ? (originalGetAttribute.call(match, 'href') ?? match.getAttribute('href') ?? '').trim() : '';
-            if (!raw && slug) {
-              const cleanCur = stripSessionPrefix(location.pathname);
-              const prefixMatch = /^(\/[a-z]{2}\/[a-z0-9-]+)(?:\/|$)/i.exec(cleanCur);
-              if (prefixMatch) {
-                raw = `${prefixMatch[1]}/categories/${slug}`;
-              }
-            }
-            if (raw) {
-              try {
-                const dest = new NativeURL(rewrite(raw), location.href);
-                const sp = sessionPath(dest);
-                if (sp !== null && !sp.startsWith(resourcePrefix) && (dest.pathname !== location.pathname || dest.search !== location.search)) {
-                  report('NAVIGATING', dest.href);
-                  location.href = dest.href;
-                }
-              } catch {}
-            }
-          }, 80);
-        }
-      }
-      return;
-    }
+    // Non-anchor controls belong to the website router. Never guess a URL from
+    // their visible label (which may be translated or edited during review).
+    if (!anchor) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -479,8 +451,7 @@ export function previewBridge(config) {
       event.stopPropagation();
       event.stopImmediatePropagation();
       if (url.pathname !== location.pathname || url.search !== location.search) {
-        report('NAVIGATING', url.href);
-        location.href = url.href;
+        navigateToUrl(url.href);
       } else if (url.hash !== location.hash) {
         location.hash = url.hash;
       }
@@ -491,7 +462,6 @@ export function previewBridge(config) {
       report('BLOCKED', 'This link points outside the previewed website.');
     }
   }, true);
-  const prefetchedHrefs = new Set();
   document.addEventListener('pointerover', (event) => {
     if (!canNavigateNow(event)) return;
     const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
@@ -552,8 +522,7 @@ export function previewBridge(config) {
     if (message.type === 'NAVIGATE' && typeof message.path === 'string' && message.path.startsWith('/') && !message.path.startsWith('//')) {
       const destination = new NativeURL(message.path, config.upstreamOrigin);
       if (destination.origin === config.upstreamOrigin && !destination.pathname.startsWith('/__proofly__/')) {
-        report('NAVIGATING');
-        location.href = rewrite(destination.href);
+        navigateToUrl(rewrite(destination.href));
       }
     }
     if (message.type === 'SET_BROWSE_MODE') {
@@ -576,13 +545,36 @@ export function previewBridge(config) {
     }
     if (message.type === 'HIGHLIGHT_TEXT_EDITS') {
       const nextScrollSeq = Number.isFinite(message.scrollSeq) ? message.scrollSeq : 0;
-      const shouldScroll = nextScrollSeq !== highlightEditsState.scrollSeq;
+      const shouldScroll = nextScrollSeq > 0 && nextScrollSeq !== highlightEditsState.scrollSeq;
+      const rawEdits = Array.isArray(message.edits)
+        ? message.edits
+            .filter(
+              (edit) =>
+                edit &&
+                typeof edit.selector === 'string' &&
+                edit.selector.length <= 2000
+            )
+            .map((edit) => ({
+              id: typeof edit.id === 'string' ? edit.id : '',
+              selector: edit.selector,
+              before_text: typeof edit.before_text === 'string' ? edit.before_text : '',
+              after_text: typeof edit.after_text === 'string' ? edit.after_text : '',
+            }))
+        : [];
+      const rawSelectors = Array.isArray(message.selectors)
+        ? message.selectors.filter((s) => typeof s === 'string' && s.length <= 2000)
+        : rawEdits.map((e) => e.selector);
       highlightEditsState = {
         enabled: Boolean(message.enabled),
-        selectors: Array.isArray(message.selectors) ? message.selectors.filter(s => typeof s === 'string' && s.length <= 2000) : [],
+        selectors: rawSelectors,
+        edits: rawEdits,
         activeSelector: typeof message.activeSelector === 'string' ? message.activeSelector : null,
+        activeEditId: typeof message.activeEditId === 'string' ? message.activeEditId : null,
         scrollSeq: nextScrollSeq,
       };
+      if (shouldScroll) {
+        pendingHighlightScroll = true;
+      }
       applyEditHighlights(shouldScroll);
     }
     if (message.type === 'SYNC_TEXT_EDITS' && Array.isArray(message.edits) && message.edits.length <= 500) {
@@ -606,28 +598,232 @@ export function previewBridge(config) {
   let hoveredTextEl = null;
   let editingBaseline = null;
   let sharedTextEdits = [];
+  // Shared edits rewrite server-rendered text. Applying them before the page's own
+  // framework has hydrated makes React reject the markup (error #418) and throw the
+  // whole server render away, so they wait until the page has finished loading.
+  let textEditsReleased = false;
   const appliedTextEdits = new Map();
   const pendingEdits = new Map();
-  let highlightEditsState = { enabled: false, selectors: [], activeSelector: null, scrollSeq: 0 };
+  let highlightEditsState = {
+    enabled: false,
+    selectors: [],
+    edits: [],
+    activeSelector: null,
+    activeEditId: null,
+    scrollSeq: 0,
+  };
+  let pendingHighlightScroll = false;
+  let highlightedDomEntries = [];
+
+  function normalizeEditText(str) {
+    return typeof str === 'string' ? str.replace(/\s+/g, ' ').trim() : '';
+  }
+
+  function resolveTextEditElement(selector, beforeText, afterText) {
+    const normBefore = normalizeEditText(beforeText);
+    const normAfter = normalizeEditText(afterText);
+    const hasExpectedText = Boolean(normBefore || normAfter);
+    const matchesExpectedText = (node) => {
+      if (!(node instanceof Element) || isProoflyUiNode(node)) return false;
+      if (!hasExpectedText) return true;
+      const raw = node.textContent || '';
+      if (raw === beforeText || raw === afterText) return true;
+      const norm = normalizeEditText(raw);
+      return Boolean((normBefore && norm === normBefore) || (normAfter && norm === normAfter));
+    };
+
+    if (typeof selector === 'string' && selector) {
+      const applied = appliedTextEdits.get(selector);
+      if (applied?.el && applied.el.isConnected && !isProoflyUiNode(applied.el)) {
+        return applied.el;
+      }
+
+      // 1. Direct CSS selector match
+      try {
+        const direct = document.querySelector(selector);
+        if (direct && !isProoflyUiNode(direct)) {
+          if (!hasExpectedText || matchesExpectedText(direct)) {
+            return direct;
+          }
+        }
+      } catch {}
+
+      // 2. Landmark-anchored selector fallback (handles body > div:nth-of-type(N) shifts from portals/overlays)
+      const landmarkMatch = selector.match(
+        /\b((?:main|header|footer|nav|article|section|aside|form)(?::nth-of-type\(\d+\))?(?:\s*>\s*.+)?)$/i
+      );
+      if (landmarkMatch && landmarkMatch[1] && landmarkMatch[1] !== selector) {
+        try {
+          const candidates = document.querySelectorAll(landmarkMatch[1]);
+          for (const cand of candidates) {
+            if (matchesExpectedText(cand)) return cand;
+          }
+          if (candidates.length === 1 && !isProoflyUiNode(candidates[0]) && findTextTarget(candidates[0])) {
+            return candidates[0];
+          }
+        } catch {}
+      }
+
+      // 3. Relaxed body > div > ... descendant selector fallback
+      if (selector.includes('body:nth-of-type(1) > div:nth-of-type(')) {
+        const relaxed = selector.replace(/body:nth-of-type\(1\)\s*>\s*div:nth-of-type\(\d+\)\s*>\s*/i, 'body ');
+        try {
+          const candidates = document.querySelectorAll(relaxed);
+          for (const cand of candidates) {
+            if (matchesExpectedText(cand)) return cand;
+          }
+          if (candidates.length === 1 && !isProoflyUiNode(candidates[0]) && findTextTarget(candidates[0])) {
+            return candidates[0];
+          }
+        } catch {}
+      }
+    }
+
+    // 4. Leaf tag + exact text match fallback
+    if (hasExpectedText) {
+      let leafTag = '';
+      if (typeof selector === 'string' && selector) {
+        const parts = selector.split('>').map((s) => s.trim());
+        const last = parts[parts.length - 1] || '';
+        const m = last.match(/^([a-z0-9-]+)/i);
+        if (m) leafTag = m[1].toLowerCase();
+      }
+      const defaultTags = 'h1,h2,h3,h4,h5,h6,p,span,a,button,li,label,strong,em,b,i,blockquote,td,th';
+      const queries = leafTag && leafTag !== '*' ? [leafTag, defaultTags] : [defaultTags];
+      for (const query of queries) {
+        try {
+          const nodes = document.querySelectorAll(query);
+          let best = null;
+          for (const node of nodes) {
+            if (!matchesExpectedText(node)) continue;
+            if (!best || node.childElementCount < best.childElementCount) {
+              best = node;
+              if (node.childElementCount === 0) break;
+            }
+          }
+          if (best) return best;
+        } catch {}
+      }
+    }
+
+    return null;
+  }
 
   function ensureHighlightStyles() {
     if (document.getElementById('__proofly_diff_styles__')) return;
     const style = document.createElement('style');
     style.id = '__proofly_diff_styles__';
+    style.setAttribute('data-proofly-ui', 'true');
     style.textContent = `
       [data-proofly-diff-idx] {
-        outline: 1.5px dashed #a1a1aa !important;
+        outline: 2px dashed #8b5cf6 !important;
         outline-offset: 4px !important;
         border-radius: 4px !important;
-        transition: outline 0.15s ease, background-color 0.15s ease !important;
+        background-color: rgba(139, 92, 246, 0.14) !important;
+        transition: outline 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease !important;
       }
       [data-proofly-diff-active="true"] {
-        outline: 2px solid #18181b !important;
+        outline: 2.5px solid #f59e0b !important;
         outline-offset: 5px !important;
-        background-color: rgba(254, 240, 138, 0.45) !important;
+        background-color: rgba(250, 204, 21, 0.34) !important;
+        box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.28) !important;
+      }
+      @keyframes __proofly_diff_pulse__ {
+        0%, 100% { box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.26), 0 6px 20px rgba(124, 58, 237, 0.22); }
+        50% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0.38), 0 8px 24px rgba(124, 58, 237, 0.32); }
       }
     `;
     (document.head || document.documentElement).appendChild(style);
+  }
+
+  function ensureTextDiffOverlaysContainer() {
+    let container = document.getElementById('__proofly_text_diff_overlays__');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = '__proofly_text_diff_overlays__';
+      container.setAttribute('data-proofly-ui', 'true');
+      container.style.cssText =
+        'position:fixed;inset:0;pointer-events:none;z-index:2147483643;overflow:hidden;display:none;';
+      document.documentElement.appendChild(container);
+    }
+    return container;
+  }
+
+  function renderTextDiffOverlays() {
+    const container = ensureTextDiffOverlaysContainer();
+    if (!highlightEditsState.enabled || !highlightedDomEntries.length) {
+      container.style.display = 'none';
+      container.textContent = '';
+      return;
+    }
+
+    container.style.display = 'block';
+    container.textContent = '';
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1200;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+
+    for (const entry of highlightedDomEntries) {
+      const { el, idx, isActive } = entry;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) continue;
+      if (rect.bottom < -20 || rect.top > vh + 20 || rect.right < -20 || rect.left > vw + 20) continue;
+
+      const box = document.createElement('div');
+      box.setAttribute('data-proofly-ui', 'true');
+      const pad = isActive ? 5 : 3;
+      box.style.cssText = [
+        'position:fixed',
+        'pointer-events:none',
+        'box-sizing:border-box',
+        'border-radius:6px',
+        `left:${Math.round(rect.left - pad)}px`,
+        `top:${Math.round(rect.top - pad)}px`,
+        `width:${Math.round(rect.width + pad * 2)}px`,
+        `height:${Math.round(rect.height + pad * 2)}px`,
+        isActive
+          ? 'border:2.5px solid #7c3aed;background:rgba(250,204,21,0.22);animation:__proofly_diff_pulse__ 1.8s ease-in-out infinite;z-index:2;'
+          : 'border:1.5px dashed #8b5cf6;background:rgba(139,92,246,0.08);z-index:1;',
+      ].join(';');
+      container.appendChild(box);
+
+      const badge = document.createElement('div');
+      badge.setAttribute('data-proofly-ui', 'true');
+      badge.textContent = isActive ? `T${idx} · Highlighted` : `T${idx}`;
+      const badgeTop = rect.top >= 28 ? rect.top - 24 : Math.min(vh - 24, rect.bottom + 6);
+      const badgeLeft = Math.max(6, Math.min(vw - 150, rect.left - pad));
+      badge.style.cssText = [
+        'position:fixed',
+        'pointer-events:none',
+        'display:inline-flex',
+        'align-items:center',
+        'gap:4px',
+        `left:${Math.round(badgeLeft)}px`,
+        `top:${Math.round(badgeTop)}px`,
+        isActive ? 'padding:3px 8px' : 'padding:2px 6px',
+        'border-radius:999px',
+        isActive
+          ? 'font:700 11px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#7c3aed;color:#ffffff;box-shadow:0 3px 10px rgba(124,58,237,0.38);z-index:3;'
+          : 'font:700 10px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#6d28d9;color:#ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.18);opacity:0.92;z-index:2;',
+      ].join(';');
+      container.appendChild(badge);
+    }
+  }
+
+  function scrollElementIntoCenter(el) {
+    if (!el || !el.isConnected) return;
+    const rect = el.getBoundingClientRect();
+    const { scrollY } = getScrollOffsets();
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 700;
+    const targetY = Math.max(0, Math.round(scrollY + rect.top - vh / 2 + rect.height / 2));
+    window.scrollTo({ top: targetY, behavior: 'instant' });
+    if (document.documentElement) document.documentElement.scrollTop = targetY;
+    if (document.body) document.body.scrollTop = targetY;
+    const container = document.querySelector('main, #root, #app, [data-scroll-container], [class*="scroll"]');
+    if (container && container.scrollHeight > container.clientHeight) {
+      container.scrollTop = targetY;
+    }
+    reportGeometry();
   }
 
   function applyEditHighlights(shouldScroll = false) {
@@ -635,38 +831,69 @@ export function previewBridge(config) {
       el.removeAttribute('data-proofly-diff-idx');
       el.removeAttribute('data-proofly-diff-active');
     }
-    if (!highlightEditsState.enabled || !highlightEditsState.selectors.length) return;
+    highlightedDomEntries = [];
+
+    const items =
+      highlightEditsState.edits && highlightEditsState.edits.length > 0
+        ? highlightEditsState.edits
+        : highlightEditsState.selectors.map((selector) => {
+            const match = sharedTextEdits.find((e) => e.selector === selector);
+            return {
+              id: match?.id || '',
+              selector,
+              before_text: match?.before_text || '',
+              after_text: match?.after_text || '',
+            };
+          });
+
+    if (!highlightEditsState.enabled || !items.length) {
+      renderTextDiffOverlays();
+      return;
+    }
+
     ensureHighlightStyles();
-    highlightEditsState.selectors.forEach((selector, idx) => {
-      let el;
-      try { el = document.querySelector(selector); } catch { return; }
+    let scrolledToActive = false;
+
+    items.forEach((item, idx) => {
+      const el = resolveTextEditElement(item.selector, item.before_text, item.after_text);
       if (!el) return;
+      const isActive =
+        Boolean(highlightEditsState.activeEditId && item.id === highlightEditsState.activeEditId) ||
+        Boolean(highlightEditsState.activeSelector && item.selector === highlightEditsState.activeSelector);
       el.setAttribute('data-proofly-diff-idx', String(idx + 1));
-      if (selector === highlightEditsState.activeSelector) {
+      if (isActive) {
         el.setAttribute('data-proofly-diff-active', 'true');
-        if (shouldScroll) {
-          const rect = el.getBoundingClientRect();
-          const scrollTop = window.scrollY || document.documentElement?.scrollTop || document.body?.scrollTop || 0;
-          const targetY = Math.max(0, scrollTop + rect.top - (window.innerHeight / 2) + (rect.height / 2));
-          window.scrollTo({ top: targetY, behavior: 'smooth' });
-          if (document.documentElement) document.documentElement.scrollTop = targetY;
-          scheduleGeometry();
+        if (shouldScroll || pendingHighlightScroll) {
+          scrollElementIntoCenter(el);
+          scrolledToActive = true;
         }
       }
+      highlightedDomEntries.push({ el, idx: idx + 1, isActive });
     });
+
+    if (scrolledToActive) {
+      pendingHighlightScroll = false;
+    }
+    renderTextDiffOverlays();
   }
 
   function textSelector(el) {
     const parts = [];
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
-      const siblings = [...(node.parentElement?.children || [])].filter(child => child.localName === node.localName);
+      const siblings = [...(node.parentElement?.children || [])].filter(
+        (child) => child.localName === node.localName && !isProoflyUiNode(child)
+      );
       parts.unshift(node.localName + ':nth-of-type(' + (siblings.indexOf(node) + 1) + ')');
     }
     return 'html > ' + parts.join(' > ');
   }
 
   function applySharedTextEdits() {
-    const selectors = new Set(sharedTextEdits.map(edit => edit.selector));
+    if (!textEditsReleased) {
+      if (highlightEditsState.enabled) applyEditHighlights(pendingHighlightScroll);
+      return;
+    }
+    const selectors = new Set(sharedTextEdits.map((edit) => edit.selector));
     for (const [selector, previous] of appliedTextEdits) {
       if (!selectors.has(selector) && !pendingEdits.has(selector) && previous.el !== activeEditingEl) {
         if (previous.el.textContent === previous.after) previous.el.textContent = previous.before;
@@ -683,15 +910,24 @@ export function previewBridge(config) {
           continue;
         }
       }
-      let el;
-      try { el = document.querySelector(edit.selector); } catch { continue; }
+      const el = resolveTextEditElement(edit.selector, edit.before_text, edit.after_text);
       if (!el || el === activeEditingEl || !findTextTarget(el)) continue;
       const previous = appliedTextEdits.get(edit.selector);
-      // A selector alone cannot prove that a changed upstream element is the same target.
-      if (el.textContent !== edit.before_text && !(previous?.el === el && el.textContent === previous.after)) continue;
+      const normCurrent = normalizeEditText(el.textContent);
+      const normBefore = normalizeEditText(edit.before_text);
+      const normAfter = normalizeEditText(edit.after_text);
+      if (
+        normCurrent !== normBefore &&
+        normCurrent !== normAfter &&
+        !(previous?.el === el && normCurrent === normalizeEditText(previous.after))
+      ) {
+        continue;
+      }
       if (el.textContent !== edit.after_text) el.textContent = edit.after_text;
       appliedTextEdits.set(edit.selector, { el, before: edit.before_text, after: edit.after_text, id: edit.id });
-      if (highlightEditsState.enabled) applyEditHighlights(false);
+    }
+    if (highlightEditsState.enabled) {
+      applyEditHighlights(pendingHighlightScroll);
     }
     scheduleGeometry();
   }
@@ -705,7 +941,7 @@ export function previewBridge(config) {
 
     const textTag = target.closest('h1, h2, h3, h4, h5, h6, p, span, a, button, li, label, strong, em, b, i, blockquote, td, th');
     const candidate = textTag || target;
-    if (candidate === document.body || candidate === document.documentElement) return null;
+    if (candidate === document.body || candidate === document.documentElement || isGiantLayoutWrapper(candidate)) return null;
 
     if (!candidate.childElementCount && candidate.textContent && candidate.textContent.trim().length > 0 && candidate.textContent.length <= 10000) {
       return candidate;
@@ -749,7 +985,10 @@ export function previewBridge(config) {
     el.style.removeProperty('outline');
     el.style.removeProperty('outline-offset');
     el.style.removeProperty('cursor');
+    if (hoveredTextEl === el) hoveredTextEl = null;
     if (activeEditingEl === el) activeEditingEl = null;
+    try { el.blur(); } catch {}
+    report('TEXT_EDIT_BLURRED');
 
     if (!cancel && baseline && baseline.before !== after) {
       if (after.length <= 10000) report('TEXT_EDIT_COMMITTED', '', { edit: { ...baseline, after } });
@@ -818,6 +1057,8 @@ export function previewBridge(config) {
     } else {
       if (activeEditingEl) {
         finishEditing(activeEditingEl);
+      } else {
+        report('TEXT_EDIT_BLURRED');
       }
       if (e.target instanceof Element && e.target.closest('a')) {
         e.preventDefault();
@@ -830,11 +1071,15 @@ export function previewBridge(config) {
     if (!textEditEnabled || !activeEditingEl) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       finishEditing(activeEditingEl, true);
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       finishEditing(activeEditingEl, false);
       return;
     }
@@ -857,6 +1102,7 @@ export function previewBridge(config) {
     const isToolKey = !e.ctrlKey && !e.metaKey && !e.altKey && SHORTCUT_KEYS.has(lower);
     if (isCtrlCombo || isSpace || isToolKey) {
       e.preventDefault();
+      e.stopPropagation();
       report('KEY_EVENT', e.key, {
         eventType: 'keydown',
         key: e.key,
@@ -868,7 +1114,7 @@ export function previewBridge(config) {
         repeat: Boolean(e.repeat),
       });
     }
-  }, false);
+  }, true);
 
   document.addEventListener('keyup', (e) => {
     if (activeEditingEl) return;
@@ -884,13 +1130,19 @@ export function previewBridge(config) {
         repeat: false,
       });
     }
-  }, false);
+  }, true);
 
   document.addEventListener('focusout', (e) => {
     if (activeEditingEl && e.target === activeEditingEl) {
       finishEditing(activeEditingEl);
     }
   }, true);
+
+  window.addEventListener('blur', () => {
+    if (activeEditingEl) {
+      finishEditing(activeEditingEl);
+    }
+  });
 
   // =========================================================================
   // Element Select & Dynamic UI Element Context Engine
@@ -1264,8 +1516,8 @@ export function previewBridge(config) {
       badge.id = '__proofly_element_inspector_badge__';
       badge.setAttribute('data-proofly-ui', 'true');
       badge.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;display:none;align-items:center;gap:5px;padding:3px 7px;border-radius:5px;font:600 11px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;background:#087BFF;box-shadow:0 3px 10px rgba(8,123,255,0.28),0 1px 2px rgba(0,0,0,0.16);white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis;';
-      (document.body || document.documentElement).appendChild(box);
-      (document.body || document.documentElement).appendChild(badge);
+      document.documentElement.appendChild(box);
+      document.documentElement.appendChild(badge);
     }
     return {
       box,
@@ -1284,8 +1536,8 @@ export function previewBridge(config) {
       badge.id = '__proofly_focused_element_badge__';
       badge.setAttribute('data-proofly-ui', 'true');
       badge.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483645;display:none;align-items:center;gap:5px;padding:3px 7px;border-radius:5px;font:600 11px/1.25 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;background:#087BFF;box-shadow:0 3px 10px rgba(0,0,0,0.2);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;';
-      (document.body || document.documentElement).appendChild(box);
-      (document.body || document.documentElement).appendChild(badge);
+      document.documentElement.appendChild(box);
+      document.documentElement.appendChild(badge);
     }
     return {
       box,
@@ -1431,12 +1683,8 @@ export function previewBridge(config) {
 
     if (shouldScroll) {
       const rect = el.getBoundingClientRect();
-      const { scrollY } = getScrollOffsets();
       if (rect.top < 48 || rect.bottom > window.innerHeight - 64) {
-        const targetY = Math.max(0, scrollY + rect.top - window.innerHeight / 2 + rect.height / 2);
-        window.scrollTo({ top: targetY, behavior: 'smooth' });
-        if (document.documentElement) document.documentElement.scrollTop = targetY;
-        scheduleGeometry();
+        scrollElementIntoCenter(el);
       }
     }
 
@@ -1468,6 +1716,7 @@ export function previewBridge(config) {
       overlayRaf = 0;
       if (elementSelectEnabled) renderInspectorOverlay();
       if (focusedIssueState.elementContext) renderFocusedIssueOverlay(false);
+      if (highlightEditsState.enabled) renderTextDiffOverlays();
     });
   }
 
@@ -1478,6 +1727,8 @@ export function previewBridge(config) {
     elementSelectEnabled = enabled;
     if (!enabled) {
       hoveredSelectableEl = null;
+      selectedDomEl = null;
+      childHistoryStack = [];
       pendingSelectedPayload = null;
       freezeDynamicMenu = false;
       pinnedMenuTrigger = null;
@@ -1719,5 +1970,26 @@ export function previewBridge(config) {
     document.addEventListener('DOMContentLoaded', markLoaded, { once: true });
   }
   window.addEventListener('load', markLoaded, { once: true });
+  const releaseTextEdits = () => {
+    if (textEditsReleased) return;
+    textEditsReleased = true;
+    applySharedTextEdits();
+  };
+  // Let hydration that starts on `load` finish first; never wait longer than a few seconds.
+  const releaseAfterSettle = () => setTimeout(releaseTextEdits, 600);
+  if (document.readyState === 'complete') releaseAfterSettle();
+  else window.addEventListener('load', releaseAfterSettle, { once: true });
+  setTimeout(releaseTextEdits, 8000);
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    // Back/forward can restore the same JS realm from the browser cache.
+    // Give that activation a new identity so the host accepts it again.
+    documentId = createDocumentId();
+    sequence = 0;
+    navigating = false;
+    report('HELLO');
+    report('LOADED', upstreamUrl());
+    scheduleGeometry();
+  });
   reportGeometry();
 }

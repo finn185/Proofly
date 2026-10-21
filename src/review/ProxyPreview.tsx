@@ -25,15 +25,17 @@ interface Props {
   onElementSelect?: (payload: { elementContext: ElementContext; anchor: DocumentPoint; area: IssueArea }) => void;
   focusedElementContext?: ElementContext | null;
   highlightSelectors?: string[];
+  highlightEdits?: TextEdit[];
   activeHighlightSelector?: string | null;
+  activeHighlightEditId?: string | null;
   highlightScrollSeq?: number;
   onScrollPositionChange?: (scrollY: number, maxScroll: number) => void;
-  syncScrollTarget?: { ratio: number; scrollY?: number; seq: number } | null;
+  syncScrollTarget?: { ratio: number; scrollY?: number; percentY?: number; seq: number } | null;
   compactPadding?: boolean;
 }
 type Phase = "connecting" | "loading" | "live" | "error";
 
-const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, onElementSelect, focusedElementContext = null, highlightSelectors, activeHighlightSelector = null, highlightScrollSeq = 0, onScrollPositionChange, syncScrollTarget = null, compactPadding = false }: Props) {
+const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool = null, projectId, websiteUrl, name, width, availableWidth, height, children, pagePath, onNavigate, selectedIssueId, focusRequest, textEdits = [], onTextEdit, onElementSelect, focusedElementContext = null, highlightSelectors, highlightEdits, activeHighlightSelector = null, activeHighlightEditId = null, highlightScrollSeq = 0, onScrollPositionChange, syncScrollTarget = null, compactPadding = false }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const scrollCallbackRef = useRef(onScrollPositionChange);
@@ -59,8 +61,12 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   sharedEdits.current = textEdits;
   const highlightSelectorsRef = useRef(highlightSelectors);
   highlightSelectorsRef.current = highlightSelectors;
+  const highlightEditsRef = useRef(highlightEdits);
+  highlightEditsRef.current = highlightEdits;
   const activeHighlightRef = useRef(activeHighlightSelector);
   activeHighlightRef.current = activeHighlightSelector;
+  const activeHighlightEditIdRef = useRef(activeHighlightEditId);
+  activeHighlightEditIdRef.current = activeHighlightEditId;
   const highlightScrollSeqRef = useRef(highlightScrollSeq);
   highlightScrollSeqRef.current = highlightScrollSeq;
   const [geometry, setGeometry] = useState({ x: 0, y: 0, width, height, viewportWidth: width, viewportHeight: height });
@@ -68,13 +74,17 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   const scrollbarDragStart = useRef<{ startY: number; startScrollY: number } | null>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const currentPath = useRef<string | null>(null);
+  const pagePathRef = useRef(pagePath);
+  pagePathRef.current = pagePath;
+  const frameDocument = useRef<string | null>(null);
+  const navigationFromDocument = useRef<string | null>(null);
   const resumePath = useRef<string | null>(null);
   const recovery = useRef({ startedAt: 0, attempts: 0 });
   const checkSession = useRef<() => void>(() => {});
   const lastFrameMessageAt = useRef(0);
   const unbridgedReloadTimer = useRef<number | null>(null);
   const restartSession = useCallback(() => {
-    resumePath.current = currentPath.current ?? resumePath.current;
+    resumePath.current = resumePath.current ?? currentPath.current;
     setSession(null);
     setPhase("connecting");
     setAttempt(value => value + 1);
@@ -95,40 +105,51 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     recovery.current = { startedAt: 0, attempts: 0 };
   }, [projectId, websiteUrl]);
   const isBrowsing = mode === "browse";
+  const isBrowsingRef = useRef(isBrowsing);
+  isBrowsingRef.current = isBrowsing;
   const canBrowseLinks = isBrowsing || activeTool === null || activeTool === "select";
   const canBrowseLinksRef = useRef(canBrowseLinks);
   canBrowseLinksRef.current = canBrowseLinks;
   const interactiveFrame = isBrowsing || activeTool === null || activeTool === "select" || activeTool === "edit-text" || activeTool === "select-element";
   useEffect(() => {
-    if (!interactiveFrame && frame.current && document.activeElement === frame.current) {
+    if (frame.current && document.activeElement === frame.current) {
       frame.current.blur();
     }
-  }, [interactiveFrame]);
+  }, [interactiveFrame, activeTool, mode]);
   const navigate = useRef(onNavigate);
   navigate.current = onNavigate;
   const send = (type: string, payload: object) => {
     if (session) frame.current?.contentWindow?.postMessage({ protocol: "proofly-preview-v1", sessionId: session.id, nonce: session.nonce, type, ...payload }, session.remote ? "*" : new URL(session.previewUrl).origin);
   };
   useEffect(() => {
+    const initialUrl = session ? new URL(session.previewUrl) : null;
+    const loadedPath = currentPath.current ?? (initialUrl
+      ? normalizeReviewPath(initialUrl.pathname + initialUrl.search + initialUrl.hash)
+      : "/");
     if (
       session &&
-      !isEquivalentReviewPath(pagePath, currentPath.current ?? "/")
+      !(currentPath.current === null && pagePath === "/") &&
+      normalizeReviewPath(pagePath) !== loadedPath &&
+      !isEquivalentReviewPath(pagePath, loadedPath)
     ) {
       currentPath.current = pagePath;
-      setPhase("loading");
-      send("NAVIGATE", { path: pagePath });
+      resumePath.current = pagePath;
+      navigationFromDocument.current = frameDocument.current;
+      // The host owns this navigation. Sending NAVIGATE as well races the
+      // outgoing document against the iframe's new src.
       if (frame.current) {
         frame.current.src = applyResumePath(session, pagePath).previewUrl;
       }
     }
-  }, [pagePath]);
+  }, [pagePath, session]);
   useEffect(() => {
     if (phase !== "loading") return;
     const timer = window.setTimeout(() => {
-      setPhase((prev) => (prev === "loading" ? "live" : prev));
-    }, 8_000);
+      setError("The page did not finish loading. Please try again.");
+      setPhase("error");
+    }, 30_000);
     return () => window.clearTimeout(timer);
-  }, [phase]);
+  }, [phase, pagePath]);
   useEffect(() => {
     if (phase === "live") {
       send("SET_BROWSE_MODE", { enabled: canBrowseLinks });
@@ -158,16 +179,20 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   useEffect(() => {
     if (phase === "live") {
       send("SYNC_TEXT_EDITS", { edits: textEdits });
-      if (highlightSelectors) {
+      if (highlightSelectors || highlightEdits) {
+        const list = highlightEdits ?? [];
+        const selectors = highlightSelectors ?? list.map((e) => e.selector);
         send("HIGHLIGHT_TEXT_EDITS", {
-          enabled: highlightSelectors.length > 0,
-          selectors: highlightSelectors,
+          enabled: selectors.length > 0 || list.length > 0,
+          selectors,
+          edits: list,
           activeSelector: activeHighlightSelector,
+          activeEditId: activeHighlightEditId,
           scrollSeq: highlightScrollSeq,
         });
       }
     }
-  }, [textEdits, highlightSelectors, activeHighlightSelector, highlightScrollSeq, phase, pagePath]);
+  }, [textEdits, highlightSelectors, highlightEdits, activeHighlightSelector, activeHighlightEditId, highlightScrollSeq, phase, pagePath]);
   const prevDims = useRef({ width: geometry.width, height: geometry.height });
   const scrollEventRaf = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -222,9 +247,11 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     lastSyncSeqRef.current = syncScrollTarget.seq;
     const maxY = Math.max(0, geometry.height - height);
     const targetY =
-      maxY > 0
-        ? Math.round(Math.max(0, Math.min(1, syncScrollTarget.ratio)) * maxY)
-        : Math.max(0, syncScrollTarget.scrollY ?? 0);
+      typeof syncScrollTarget.percentY === "number"
+        ? Math.round(Math.max(0, Math.min(maxY, (syncScrollTarget.percentY / 100) * geometry.height - height / 2)))
+        : maxY > 0
+          ? Math.round(Math.max(0, Math.min(1, syncScrollTarget.ratio)) * maxY)
+          : Math.max(0, syncScrollTarget.scrollY ?? 0);
     setGeometry((prev) => (prev.y === targetY ? prev : { ...prev, y: targetY }));
     if (session && phase === "live") {
       send("SCROLL_TO", { y: targetY });
@@ -281,21 +308,26 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
     let disposed = false;
     setError(""); setNotice("");
     currentPath.current = null;
+    frameDocument.current = null;
+    navigationFromDocument.current = null;
+    const resume = () => attempt > 0 ? resumePath.current : (pagePathRef.current !== "/" ? pagePathRef.current : null);
     async function connect() {
       try {
         if (attempt === 0) {
-          const syncCached = consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath.current);
+          const syncCached = consumePrewarmedPreviewSession(projectId, websiteUrl, resume());
           if (syncCached) {
             activeSession = syncCached;
             setSession((prev) => (prev?.id === syncCached.id && prev?.previewUrl === syncCached.previewUrl ? prev : syncCached));
             setPhase("live");
             return;
           }
-          const prewarmed = await consumeOrAwaitPrewarmedSession(projectId, websiteUrl, resumePath.current);
+          // Apply the latest route only after the shared prewarm completes;
+          // the user may change pages while the connection is in flight.
+          const prewarmed = await consumeOrAwaitPrewarmedSession(projectId, websiteUrl);
           if (disposed) return;
           if (prewarmed) {
-            activeSession = prewarmed;
-            setSession(prewarmed);
+            activeSession = applyResumePath(prewarmed, resume());
+            setSession(activeSession);
             setPhase("live");
             return;
           }
@@ -312,7 +344,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         if (disposed) return;
 
         if (created.status === "PREVIEW_AVAILABLE" && created.previewUrl && created.nonce) {
-          const next = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, resumePath.current);
+          const next = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, resume());
           if (disposed) return;
           activeSession = next;
           releasePreviewSession(projectId, websiteUrl, next);
@@ -325,7 +357,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
           const data = await readResponse(await fetch(`${API}/${created.id}`, { signal: controller.signal, cache: "no-store" }));
           if (disposed) return;
           if (data.status === "PREVIEW_AVAILABLE") {
-            const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, resumePath.current);
+            const next = await preparePreviewSession(data, created.id, ancestorOrigins, controller.signal, resume());
             if (disposed) return;
             activeSession = next;
             releasePreviewSession(projectId, websiteUrl, next);
@@ -364,6 +396,8 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
   useEffect(() => {
     if (!session) return;
     let lastSequence = 0;
+    let activeDocument: string | null = null;
+    const retiredDocuments = new Set<string>();
     let pending = false;
     let heardFromFrame = false;
     let connected = false;
@@ -426,9 +460,24 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       if (stopped || event.source !== frame.current?.contentWindow || (event.origin !== origin && event.origin !== previewOrigin && event.origin !== "null") || !message || typeof message !== "object"
           || message.protocol !== "proofly-preview-v1" || message.sessionId !== session!.id || message.nonce !== session!.nonce
           || !Number.isSafeInteger(message.seq) || message.seq < 1 || typeof message.detail !== "string" || message.detail.length > 300) return;
-      // A full page navigation restarts the bridge's per-document counter.
-      if (message.type === "HELLO") {
+      // HELLO can arrive before React installs this listener. Every message
+      // identifies its document so a missed HELLO cannot strand the new page
+      // behind the previous document's sequence counter.
+      const documentId = typeof message.documentId === "string" ? message.documentId : null;
+      if (documentId && retiredDocuments.has(documentId)) return;
+      const newDocument = documentId !== null && documentId !== activeDocument;
+      if (newDocument) {
+        if (activeDocument) retiredDocuments.add(activeDocument);
+        activeDocument = documentId;
+        frameDocument.current = documentId;
+        navigationFromDocument.current = null;
+      }
+      if (newDocument || (!documentId && message.type === "HELLO")) {
         lastSequence = 0;
+      }
+      if (message.seq <= lastSequence) return;
+      lastSequence = message.seq;
+      if (newDocument || message.type === "HELLO") {
         pending = false;
         clearTimeout(timer);
         setPhase("live");
@@ -443,17 +492,19 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
             scrollSeq: focusRequestRef.current,
           });
         }
-        if (highlightSelectorsRef.current) {
+        if (highlightSelectorsRef.current || highlightEditsRef.current) {
+          const list = highlightEditsRef.current ?? [];
+          const selectors = highlightSelectorsRef.current ?? list.map((e) => e.selector);
           send("HIGHLIGHT_TEXT_EDITS", {
-            enabled: highlightSelectorsRef.current.length > 0,
-            selectors: highlightSelectorsRef.current,
+            enabled: selectors.length > 0 || list.length > 0,
+            selectors,
+            edits: list,
             activeSelector: activeHighlightRef.current,
+            activeEditId: activeHighlightEditIdRef.current,
             scrollSeq: highlightScrollSeqRef.current,
           });
         }
       }
-      if (message.seq <= lastSequence) return;
-      lastSequence = message.seq;
       heardFromFrame = true;
       connected = true;
       lastFrameMessageAt.current = Date.now();
@@ -461,7 +512,19 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
         window.clearTimeout(unbridgedReloadTimer.current);
         unbridgedReloadTimer.current = null;
       }
-      if (message.type === "NAVIGATING") { waitForPage(); }
+      // Outgoing pages can still emit late LOADED events while the new page is opening.
+      // They must not restore the outgoing document's old URL.
+      if (activeDocument && navigationFromDocument.current === activeDocument && message.type === "LOADED") return;
+      if (message.type === "NAVIGATING") {
+        navigationFromDocument.current = activeDocument;
+        if (typeof message.pagePath === "string" && message.pagePath.startsWith("/")) {
+          resumePath.current = normalizeReviewPath(message.pagePath);
+        }
+        waitForPage();
+      }
+      if (message.type === "NAVIGATED") {
+        navigationFromDocument.current = null;
+      }
       if (message.type === "ALIVE" || message.type === "NAVIGATED") {
         pending = false;
         clearTimeout(timer);
@@ -482,11 +545,26 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
           const rawPath = message.pagePath;
           if (typeof rawPath === "string" && rawPath.startsWith("/") && rawPath.length <= 8192) {
             const path = normalizeReviewPath(rawPath);
+            resumePath.current = path;
             if (currentPath.current !== path) { currentPath.current = path; navigate.current(path); }
           }
         } catch { /* Ignore malformed navigation metadata. */ }
       }
-      if (message.type === "CANVAS_POINTER_DOWN") frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
+      if (message.type === "CANVAS_POINTER_DOWN") {
+        frame.current?.dispatchEvent(new Event(PREVIEW_CANVAS_POINTER_DOWN, { bubbles: true }));
+        if (!isBrowsingRef.current && activeToolRef.current !== "edit-text") {
+          requestAnimationFrame(() => {
+            if (frame.current && document.activeElement === frame.current) {
+              frame.current.blur();
+            }
+          });
+        }
+      }
+      if (message.type === "TEXT_EDIT_BLURRED") {
+        if (frame.current && document.activeElement === frame.current) {
+          frame.current.blur();
+        }
+      }
       if (message.type === "KEY_EVENT" && typeof message.key === "string" && typeof message.code === "string") {
         window.dispatchEvent(
           new KeyboardEvent(message.eventType === "keyup" ? "keyup" : "keydown", {
@@ -572,11 +650,15 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
             scrollSeq: focusRequestRef.current,
           });
         }
-        if (highlightSelectorsRef.current) {
+        if (highlightSelectorsRef.current || highlightEditsRef.current) {
+          const list = highlightEditsRef.current ?? [];
+          const selectors = highlightSelectorsRef.current ?? list.map((e) => e.selector);
           send("HIGHLIGHT_TEXT_EDITS", {
-            enabled: highlightSelectorsRef.current.length > 0,
-            selectors: highlightSelectorsRef.current,
+            enabled: selectors.length > 0 || list.length > 0,
+            selectors,
+            edits: list,
             activeSelector: activeHighlightRef.current,
+            activeEditId: activeHighlightEditIdRef.current,
             scrollSeq: highlightScrollSeqRef.current,
           });
         }
@@ -676,7 +758,7 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
       </div> : <>
         {session && <ReviewSurface width={width} availableWidth={availableWidth}>
           <iframe ref={frame} src={session.previewUrl} title={name} className="block w-full border-0 bg-white"
-            style={{ height, pointerEvents: interactiveFrame ? "auto" : "none" }}
+            style={{ height, pointerEvents: interactiveFrame && phase !== "loading" ? "auto" : "none" }}
             sandbox={session.remote ? "allow-scripts" : "allow-scripts allow-same-origin"} referrerPolicy="no-referrer"
             onLoad={() => {
               checkSession.current();
@@ -725,8 +807,13 @@ const ProxyPreview = memo(function ProxyPreview({ mode = "inspect", activeTool =
             </div>
           )}
         </ReviewSurface>}
-        {phase !== "live" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-100/95 text-center text-sm text-zinc-600" role="status">
-          <LoaderCircle className="size-7 animate-spin text-indigo-600" /><p>{phase === "connecting" ? "Connecting to website…" : "Loading page assets and scripts…"}</p>
+        {phase === "connecting" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-100/95 text-center text-sm text-zinc-600" role="status">
+          <LoaderCircle className="size-7 animate-spin text-indigo-600" /><p>Connecting to website…</p>
+        </div>}
+        {phase === "loading" && <div className="pointer-events-none absolute inset-x-0 top-0 z-50 flex justify-center p-3" role="status">
+          <div className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2 text-xs text-zinc-700 shadow-sm">
+            <LoaderCircle className="size-4 animate-spin text-indigo-600" /><span>Loading page assets and scripts…</span>
+          </div>
         </div>}
       </>}
     </div>

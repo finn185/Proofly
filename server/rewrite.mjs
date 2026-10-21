@@ -1,16 +1,24 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parse, parseFragment, serialize } from 'parse5';
+import { RewritingStream } from 'parse5-html-rewriting-stream';
 import postcss from 'postcss';
 import valueParser from 'postcss-value-parser';
 import parseSrcset from 'parse-srcset';
 import { init, parse as parseModule } from 'es-module-lexer/minimal';
-import { previewBridge } from './bridge.mjs?v=11';
+import { previewBridge } from './bridge.mjs?v=15';
 import { publicUrl, ProxyError } from './policy.mjs';
 
 const bridgeFilePath = fileURLToPath(new URL('./bridge.mjs', import.meta.url));
 let cachedBridgeSource = previewBridge.toString();
 let cachedBridgeMtime = 0;
+
+export function getBridgeMtime() {
+  try {
+    return fs.statSync(bridgeFilePath).mtimeMs;
+  } catch {
+    return cachedBridgeMtime;
+  }
+}
 
 function getBridgeSource() {
   try {
@@ -29,16 +37,10 @@ function getBridgeSource() {
 
 export const RESOURCE_PREFIX = '/__proofly__/resource/';
 const blocked = 'about:blank#proofly-blocked';
-const attribute = (node, name) => node.attrs?.find((item) => item.name === name)?.value;
 const set = (node, name, value) => {
   const item = node.attrs.find((item) => item.name === name);
   if (item) item.value = value; else node.attrs.push({ name, value });
 };
-function visit(node, callback) {
-  callback(node);
-  for (const child of node.childNodes ?? []) visit(child, callback);
-  if (node.content) visit(node.content, callback);
-}
 
 export function mapUrl(value, base, session, { navigation = false, discover = false } = {}) {
   if (!value || value.startsWith('#') || /^(?:data:|blob:)/i.test(value)) return value;
@@ -86,8 +88,9 @@ export function rewriteCss(source, base, session) {
   } catch { return source; }
 }
 
-export async function rewriteJs(source, base, session) {
-  await init();
+await init();
+
+function rewriteJsSync(source, base, session) {
   try {
     const [imports] = parseModule(source);
     const replacements = [];
@@ -101,66 +104,137 @@ export async function rewriteJs(source, base, session) {
   } catch { return source; }
 }
 
-export async function rewriteHtml(source, documentUrl, session) {
-  const document = parse(source);
+export async function rewriteJs(source, base, session) {
+  return rewriteJsSync(source, base, session);
+}
+
+function rewriteImportMap(source, base, session) {
+  try {
+    const map = JSON.parse(source);
+    if (map.imports) for (const key of Object.keys(map.imports)) map.imports[key] = mapUrl(map.imports[key], base, session, { discover: true });
+    if (map.scopes) map.scopes = Object.fromEntries(Object.entries(map.scopes).map(([key, entries]) => [mapUrl(key, base, session, { discover: true }), Object.fromEntries(Object.entries(entries).map(([specifier, target]) => [specifier, mapUrl(target, base, session, { discover: true })]))]));
+    return JSON.stringify(map).replace(/</g, '\\u003c');
+  } catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Website import map is invalid.'); }
+}
+
+const STRIPPED_ATTRIBUTES = new Set(['integrity', 'crossorigin', 'nonce', 'ping', 'download', 'target', 'srcdoc']);
+const NEUTRALIZED_META = new Set(['content-security-policy', 'refresh', 'set-cookie']);
+
+// Token-level rewriter: output is produced while the input is still arriving,
+// so a page that streams for many seconds starts rendering at its first byte.
+// Pipe decoded (string) HTML through the returned stream.
+export function createHtmlRewriter(documentUrl, session) {
+  const rewriter = new RewritingStream();
   let base = documentUrl;
-  let head;
-  visit(document, (node) => {
-    if (node.tagName === 'head') head = node;
-    if (node.tagName === 'base' && attribute(node, 'href')) {
-      try { base = new URL(attribute(node, 'href'), documentUrl).href; } catch { /* Use document URL. */ }
+  let baseLocked = false;
+  let injected = false;
+  let announced = 0;
+  let skip = null;
+  let capture = null;
+
+  const bridgeScript = () => {
+    injected = true;
+    announced = session.resources.size;
+    const config = JSON.stringify({
+      sessionId: session.id, nonce: session.nonce, appOrigin: session.appOrigin,
+      previewBase: session.previewOrigin, upstreamOrigin: session.origin,
+      documentUrl, resources: Object.fromEntries(session.resources),
+    }).replace(/</g, '\\u003c');
+    // The resource table stays reachable so origins found later in the stream can be added.
+    return `<script>(function(c){try{Object.defineProperty(window,'__prooflyRes',{value:c.resources,configurable:true})}catch(e){}(${getBridgeSource()})(c)})(${config});</script>`;
+  };
+  const announceResources = () => {
+    if (!injected || session.resources.size === announced) return;
+    announced = session.resources.size;
+    const table = JSON.stringify(Object.fromEntries(session.resources)).replace(/</g, '\\u003c');
+    rewriter.emitRaw(`<script>window.__prooflyRes&&Object.assign(window.__prooflyRes,${table});</script>`);
+  };
+  const flushCapture = () => {
+    if (!capture) return;
+    const { kind, buffer } = capture;
+    capture = null;
+    let output = buffer;
+    if (kind === 'css') output = rewriteCss(buffer, base, session);
+    else if (kind === 'js') output = rewriteJsSync(buffer, base, session);
+    else if (kind === 'importmap') output = rewriteImportMap(buffer, base, session);
+    rewriter.emitRaw(output);
+  };
+
+  rewriter.on('startTag', (tag, raw) => {
+    const name = tag.tagName;
+    if (skip) { if (name === skip.tag) skip.depth++; return; }
+    if (!injected && name === 'head') { rewriter.emitRaw(raw); rewriter.emitRaw(bridgeScript()); return; }
+    if (!injected && name !== 'html') rewriter.emitRaw(bridgeScript());
+    const attribute = (key) => tag.attrs.find((item) => item.name === key)?.value;
+    if (name === 'base' || name === 'meta' && NEUTRALIZED_META.has((attribute('http-equiv') ?? '').toLowerCase())) {
+      if (name === 'base' && !baseLocked && attribute('href')) {
+        try { base = new URL(attribute('href'), documentUrl).href; baseLocked = true; } catch { /* Use document URL. */ }
+      }
+      rewriter.emitRaw('<meta>');
+      return;
     }
-  });
-  const scripts = [];
-  visit(document, (node) => {
-    if (!node.tagName) return;
-    if (node.tagName === 'base' || node.tagName === 'meta' && ['content-security-policy', 'refresh', 'set-cookie'].includes((attribute(node, 'http-equiv') ?? '').toLowerCase())) {
-      node.attrs = []; node.tagName = 'meta'; return;
+    if (name === 'iframe' || name === 'object' || name === 'embed') {
+      rewriter.emitRaw('<span></span>');
+      if (name !== 'embed') skip = { tag: name, depth: 1 };
+      return;
     }
+    let changed = false;
     // These policies are replaced by the gateway's constrained preview CSP.
-    node.attrs = node.attrs.filter((item) => !['integrity', 'crossorigin', 'nonce', 'ping', 'download', 'target', 'srcdoc'].includes(item.name));
-    if (node.tagName === 'iframe' || node.tagName === 'object' || node.tagName === 'embed') {
-      node.attrs = []; node.tagName = 'span'; node.childNodes = []; return;
-    }
-    if (node.tagName === 'input' && ['password', 'file'].includes(attribute(node, 'type'))) set(node, 'disabled', '');
-    if (node.tagName === 'form') { set(node, 'action', blocked); set(node, 'onsubmit', 'return false'); }
-    if (node.tagName === 'meta' && attribute(node, 'charset')) set(node, 'charset', 'utf-8');
-    for (const item of node.attrs) {
+    const kept = tag.attrs.filter((item) => !STRIPPED_ATTRIBUTES.has(item.name));
+    if (kept.length !== tag.attrs.length) { tag.attrs = kept; changed = true; }
+    if (name === 'input' && ['password', 'file'].includes(attribute('type'))) { set(tag, 'disabled', ''); changed = true; }
+    if (name === 'form') { set(tag, 'action', blocked); set(tag, 'onsubmit', 'return false'); changed = true; }
+    if (name === 'meta' && attribute('charset')) { set(tag, 'charset', 'utf-8'); changed = true; }
+    for (const item of tag.attrs) {
+      const before = item.value;
       if (['src', 'href', 'poster', 'background', 'xlink:href'].includes(item.name)) {
-        const navigation = node.tagName === 'a' || node.tagName === 'area';
+        const navigation = name === 'a' || name === 'area';
         item.value = mapUrl(item.value, base, session, { navigation, discover: !navigation });
-        if (navigation && item.value === blocked) set(node, 'data-proofly-blocked', '');
+        if (navigation && item.value === blocked) { set(tag, 'data-proofly-blocked', ''); changed = true; }
       } else if (['srcset', 'imagesrcset'].includes(item.name)) {
         item.value = parseSrcset(item.value).map((entry) => `${mapUrl(entry.url, base, session, { discover: true })}${entry.w ? ` ${entry.w}w` : entry.d ? ` ${entry.d}x` : ''}`).join(', ');
       } else if (item.name === 'style') {
         item.value = rewriteValue(item.value, base, session);
       }
+      if (item.value !== before) changed = true;
     }
-    if (node.tagName === 'style') for (const child of node.childNodes ?? []) if (child.nodeName === '#text') child.value = rewriteCss(child.value, base, session);
-    if (node.tagName === 'script' && !attribute(node, 'src')) {
-      const type = attribute(node, 'type') ?? '';
-      if (!type || /^(?:module|text\/javascript|application\/javascript)$/.test(type)) {
-        for (const child of node.childNodes ?? []) if (child.nodeName === '#text') scripts.push(child);
-      } else if (type === 'importmap') {
-        for (const child of node.childNodes ?? []) if (child.nodeName === '#text') {
-          try {
-            const map = JSON.parse(child.value);
-            if (map.imports) for (const key of Object.keys(map.imports)) map.imports[key] = mapUrl(map.imports[key], base, session, { discover: true });
-            if (map.scopes) map.scopes = Object.fromEntries(Object.entries(map.scopes).map(([key, entries]) => [mapUrl(key, base, session, { discover: true }), Object.fromEntries(Object.entries(entries).map(([specifier, target]) => [specifier, mapUrl(target, base, session, { discover: true })]))]));
-            child.value = JSON.stringify(map).replace(/</g, '\\u003c');
-          } catch { throw new ProxyError('REWRITE_UNSUPPORTED', 'Website import map is invalid.'); }
-        }
-      }
+    if (changed) {
+      // Foreign (SVG/XML) attributes arrive split into prefix and local name.
+      tag.attrs = tag.attrs.map((item) => item.prefix ? { ...item, name: `${item.prefix}:${item.name}` } : item);
+      rewriter.emitStartTag(tag);
+    } else rewriter.emitRaw(raw);
+    if (name === 'style') capture = { kind: 'css', end: 'style', buffer: '' };
+    else if (name === 'script' && !attribute('src')) {
+      const type = attribute('type') ?? '';
+      if (!type || /^(?:module|text\/javascript|application\/javascript)$/.test(type)) capture = { kind: 'js', end: 'script', buffer: '' };
+      else if (type === 'importmap') capture = { kind: 'importmap', end: 'script', buffer: '' };
     }
   });
-  for (const child of scripts) child.value = await rewriteJs(child.value, base, session);
-  const config = JSON.stringify({
-    sessionId: session.id, nonce: session.nonce, appOrigin: session.appOrigin,
-    previewBase: session.previewOrigin, upstreamOrigin: session.origin,
-    documentUrl, resources: Object.fromEntries(session.resources),
-  }).replace(/</g, '\\u003c');
-  const bridge = parseFragment(`<script>(${getBridgeSource()})(${config});</script>`).childNodes[0];
-  bridge.parentNode = head;
-  head.childNodes.unshift(bridge);
-  return serialize(document);
+
+  rewriter.on('endTag', (tag, raw) => {
+    if (skip) { if (tag.tagName === skip.tag && --skip.depth === 0) skip = null; return; }
+    if (capture && tag.tagName === capture.end) flushCapture();
+    if (tag.tagName === 'head' || tag.tagName === 'body') announceResources();
+    rewriter.emitRaw(raw);
+  });
+
+  rewriter.on('text', (_token, raw) => {
+    if (skip) return;
+    if (capture) capture.buffer += raw; else rewriter.emitRaw(raw);
+  });
+
+  // A truncated document can end inside a script or style element.
+  const parseEnd = rewriter.onEof.bind(rewriter);
+  rewriter.onEof = (...args) => { parseEnd(...args); flushCapture(); };
+  return rewriter;
+}
+
+export async function rewriteHtml(source, documentUrl, session) {
+  const rewriter = createHtmlRewriter(documentUrl, session);
+  const output = [];
+  rewriter.on('data', (chunk) => output.push(chunk));
+  const done = new Promise((resolve, reject) => { rewriter.once('end', resolve); rewriter.once('error', reject); });
+  rewriter.end(source);
+  await done;
+  return output.join('');
 }

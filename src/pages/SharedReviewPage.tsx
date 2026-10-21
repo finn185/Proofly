@@ -54,6 +54,7 @@ function ReviewLinkResolver({ token }: { token: string }) {
     controller.signal.addEventListener("abort", () => window.clearTimeout(timeout), { once: true });
     try {
       const result = await resolveReviewAccess(token, user, controller.signal);
+      if (result.status === "allowed") void prewarmPreviewSession(result.project.id, result.project.websiteUrl);
       if (!controller.signal.aborted) {
         setAccess((previous) => previous.status === "allowed" && result.status === "allowed" &&
           JSON.stringify(previous.project) === JSON.stringify(result.project) ? previous : result);

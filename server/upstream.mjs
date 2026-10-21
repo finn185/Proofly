@@ -1,4 +1,5 @@
 import https from 'node:https';
+import { Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { publicAddress, publicUrl, ProxyError } from './policy.mjs';
 
@@ -13,9 +14,23 @@ const keepAliveAgent = new https.Agent({
 
 // DNS is validated for every hop, then the TLS connection is pinned to that IP.
 // No incoming cookie, authorization, Origin, Referer or arbitrary headers are forwarded.
-export async function fetchPublic(input, { method = 'GET', allowRedirect = () => false } = {}) {
+export function fetchPublic(input, options = {}) {
+  return requestPublic(input, options, false);
+}
+
+// Resolves as soon as the response headers are known. `result.stream` is a
+// decoded Readable (size-limited) that must be consumed or destroyed; when the
+// platform fell back to fetch(), `result.body` is returned instead. Streaming
+// lets slow server-rendered pages (which hold the connection open for many
+// seconds while they stream) be shown progressively rather than after the last byte.
+export function openPublic(input, options = {}) {
+  return requestPublic(input, options, true);
+}
+
+async function requestPublic(input, { method = 'GET', allowRedirect = () => false, timeoutMs } = {}, wantStream) {
   if (++active > 128) { active--; throw new ProxyError('RATE_LIMITED', 'Gateway is busy. Please try again.', 429); }
-  const signal = AbortSignal.timeout(20_000);
+  const signal = AbortSignal.timeout(timeoutMs ?? (wantStream ? 60_000 : 20_000));
+  let streaming = false;
   try {
     let url = publicUrl(input);
     for (let hop = 0; hop < 6; hop++) {
@@ -86,19 +101,79 @@ export async function fetchPublic(input, { method = 'GET', allowRedirect = () =>
       response.on('data', (chunk) => { wireBytes += chunk.length; if (wireBytes > MAX_BYTES) response.destroy(new Error('size')); });
       if (decoder) response.on('error', (error) => decoder.destroy(error));
       const stream = decoder ? response.pipe(decoder) : response;
-      const chunks = []; let size = 0;
+      const isHtml = /^text\/html\b/i.test(response.headers['content-type'] ?? '');
+      let decodedBytes = 0;
+      let tail = '';
+      let sawLandmark = false;
+      let sawNextFlight = false;
+      let sawSuspenseRC = false;
+      let idleTimer = null;
+      const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+      const limited = new Transform({
+        transform(chunk, _encoding, callback) {
+          clearIdle();
+          decodedBytes += chunk.length;
+          if (decodedBytes > MAX_BYTES) {
+            callback(new ProxyError('RESPONSE_TOO_LARGE', 'Decompressed content exceeds the 12 MB limit.'));
+            return;
+          }
+          if (isHtml) {
+            tail = (tail + chunk.toString('utf8')).slice(-8192);
+            if (!sawLandmark && /<\/(?:footer|main|html)\s*>/i.test(tail)) sawLandmark = true;
+            if (!sawNextFlight && decodedBytes >= 24576 && tail.includes('\\"children\\"')) sawNextFlight = true;
+            if (sawNextFlight && !sawSuspenseRC && tail.includes('<script>$RC("B:')) sawSuspenseRC = true;
+            const finishEarly = () => {
+              idleTimer = null;
+              if (!limited.writableEnded) limited.end();
+              if (!response.destroyed) response.destroy();
+            };
+            if (
+              decodedBytes >= 8192 &&
+              sawLandmark &&
+              sawSuspenseRC &&
+              />\s*$/.test(tail) &&
+              !/<(?:script|style)\b(?![^>]*\/>)[^>]*>(?:(?!<\/(?:script|style)>)[\s\S])*$/i.test(tail)
+            ) {
+              // Streaming SSR sites (e.g. Saleor Storefront) flush the shell + $RC()
+              // hydration scripts within ~1.3s and then hold the HTTP socket silent for
+              // 14s on a dead Suspense boundary before closing with 0 extra bytes.
+              idleTimer = setTimeout(finishEarly, 1000);
+              idleTimer.unref?.();
+            }
+          }
+          callback(null, chunk);
+        },
+        flush(callback) {
+          clearIdle();
+          callback();
+        },
+      });
+      stream.on('error', (error) => { clearIdle(); limited.destroy(error); });
+      stream.pipe(limited);
+      limited.once('close', () => {
+        clearIdle();
+        if (!response.complete) response.destroy();
+        if (decoder) decoder.destroy();
+        if (streaming) active--;
+      });
+      if (wantStream) {
+        streaming = true;
+        return { url, status, headers: response.headers, stream: limited };
+      }
+      const chunks = [];
       try {
-        for await (const chunk of stream) {
-          size += chunk.length;
-          if (size > MAX_BYTES) { response.destroy(); stream.destroy(); throw new ProxyError('RESPONSE_TOO_LARGE', 'Decompressed content exceeds the 12 MB limit.'); }
+        for await (const chunk of limited) {
           chunks.push(chunk);
         }
-      } finally { if (!response.complete) response.destroy(); }
+      } finally {
+        clearIdle();
+        if (!response.complete) response.destroy();
+      }
       return { url, status, headers: response.headers, body: Buffer.concat(chunks) };
     }
     throw new ProxyError('REWRITE_UNSUPPORTED', 'Website redirected too many times.');
   } catch (error) {
     if (signal.aborted) throw new ProxyError('UPSTREAM_TIMEOUT', 'The website took too long to respond. Please try again.', 504);
     throw error;
-  } finally { active--; }
+  } finally { if (!streaming) active--; }
 }

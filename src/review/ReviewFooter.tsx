@@ -50,7 +50,10 @@ const ReviewFooter = memo(function ReviewFooter(props: {
           aria-label="Compare versions"
           aria-pressed={!!props.compareSelection}
           data-active={!!props.compareSelection}
-          onClick={handleToggleCompare}
+          onClick={(e) => {
+            handleToggleCompare();
+            e.currentTarget.blur();
+          }}
         >
           <GitCompareArrows size={16} />
           <span>Compare</span>

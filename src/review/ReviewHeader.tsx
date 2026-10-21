@@ -67,7 +67,10 @@ export function ModeSwitch({
             <button
               type="button"
               aria-pressed={mode === id}
-              onClick={() => onModeChange(id)}
+              onClick={(e) => {
+                onModeChange(id);
+                e.currentTarget.blur();
+              }}
               className={cn("header-mode cursor-pointer", mode === id && "is-active")}
             >
               <Icon size={14} />

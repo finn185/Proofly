@@ -26,6 +26,7 @@ import ProxyPreview from "./ProxyPreview";
 import { CommentLayer } from "./CommentLayer";
 import AnnotationLayer from "./AnnotationLayer";
 import { buildIssueAiPrompt } from "./aiPrompt";
+import { isEquivalentReviewPath, normalizeReviewPath } from "./previewSession";
 import type { DocumentPoint } from "./documentCoordinates";
 import type {
   Annotation,
@@ -199,8 +200,17 @@ interface IssueDiffEntry {
 interface MarkupDiffEntry {
   id: string;
   annotation: Annotation;
+  pagePath?: string;
   linkedIssue?: Issue;
   changeKind: "added" | "removed";
+}
+
+function extractScopePagePath(scope: string): string {
+  const first = scope.indexOf(":");
+  if (first < 0) return "/";
+  const second = scope.indexOf(":", first + 1);
+  if (second < 0) return "/";
+  return normalizeReviewPath(scope.slice(second + 1) || "/");
 }
 
 const NOOP_COMMENT = (_point: DocumentPoint, _area?: IssueArea, _id?: string) => false;
@@ -266,8 +276,8 @@ export default function CompareSplitView({
   const [copiedAiIssueId, setCopiedAiIssueId] = useState<string | null>(null);
 
   // Synchronized scroll targets for Left, Right, and Inspector ProxyPreviews
-  const [leftSyncTarget, setLeftSyncTarget] = useState<{ ratio: number; scrollY?: number; seq: number } | null>(null);
-  const [rightSyncTarget, setRightSyncTarget] = useState<{ ratio: number; scrollY?: number; seq: number } | null>(null);
+  const [leftSyncTarget, setLeftSyncTarget] = useState<{ ratio: number; scrollY?: number; percentY?: number; seq: number } | null>(null);
+  const [rightSyncTarget, setRightSyncTarget] = useState<{ ratio: number; scrollY?: number; percentY?: number; seq: number } | null>(null);
   const syncSeqRef = useRef(1);
 
   const leftPaneRef = useRef<HTMLDivElement>(null);
@@ -307,13 +317,13 @@ export default function CompareSplitView({
 
   const leftIssues = useMemo(() => {
     if (leftId === "before") return [];
-    const onRoute = issues.filter((i) => i.versionId === leftId && (!i.pagePath || i.pagePath === route));
+    const onRoute = issues.filter((i) => i.versionId === leftId && (!i.pagePath || isEquivalentReviewPath(i.pagePath, route)));
     if (onRoute.length > 0) return onRoute;
     return issues.filter((i) => i.versionId === leftId);
   }, [issues, leftId, route]);
 
   const rightIssues = useMemo(() => {
-    const onRoute = issues.filter((i) => i.versionId === rightId && (!i.pagePath || i.pagePath === route));
+    const onRoute = issues.filter((i) => i.versionId === rightId && (!i.pagePath || isEquivalentReviewPath(i.pagePath, route)));
     if (onRoute.length > 0) return onRoute;
     const inVersion = issues.filter((i) => i.versionId === rightId);
     if (inVersion.length > 0) return inVersion;
@@ -322,32 +332,44 @@ export default function CompareSplitView({
 
   const leftAnnotations = useMemo(() => {
     if (leftId === "before") return [];
-    const exact = annotations.filter((a) => a.scope === leftScope);
-    const list = exact.length > 0 ? exact : annotations.filter((a) => a.scope.startsWith(`${projectId}:${leftId}:`));
+    const inVersion = annotations.filter((a) => a.scope.startsWith(`${projectId}:${leftId}:`));
+    const exact = inVersion.filter((a) => isEquivalentReviewPath(extractScopePagePath(a.scope), route));
+    const list = exact.length > 0 ? exact : inVersion;
     return list.map((a) => (a.scope === leftScope ? a : { ...a, scope: leftScope }));
-  }, [annotations, leftId, leftScope, projectId]);
+  }, [annotations, leftId, leftScope, projectId, route]);
 
-  const rightAnnotations = useMemo(() => {
-    const exact = annotations.filter((a) => a.scope === rightScope);
+  const rightAnnotationsWithRoutes = useMemo(() => {
+    const inVersion = annotations.filter((a) => a.scope.startsWith(`${projectId}:${rightId}:`));
+    const exact = inVersion.filter((a) => isEquivalentReviewPath(extractScopePagePath(a.scope), route));
     const list =
       exact.length > 0
         ? exact
-        : annotations.filter((a) => a.scope.startsWith(`${projectId}:${rightId}:`)).length > 0
-          ? annotations.filter((a) => a.scope.startsWith(`${projectId}:${rightId}:`))
+        : inVersion.length > 0
+          ? inVersion
           : annotations.filter((a) => a.scope.startsWith(`${projectId}:`));
-    return list.map((a) => (a.scope === rightScope ? a : { ...a, scope: rightScope }));
-  }, [annotations, rightScope, projectId, rightId]);
+    return list.map((a) => ({
+      originalPagePath: extractScopePagePath(a.scope),
+      annotation: a.scope === rightScope ? a : { ...a, scope: rightScope },
+    }));
+  }, [annotations, rightScope, projectId, rightId, route]);
+
+  const rightAnnotations = useMemo(
+    () => rightAnnotationsWithRoutes.map((item) => item.annotation),
+    [rightAnnotationsWithRoutes]
+  );
 
   const leftTextEdits = useMemo(() => {
     if (leftId === "before") return [];
-    return textEdits.filter((e) => e.version_key === leftId && e.page_path === route);
+    return textEdits.filter((e) => e.version_key === leftId && isEquivalentReviewPath(e.page_path, route));
   }, [textEdits, leftId, route]);
 
   const rightTextEdits = useMemo(() => {
-    const exact = textEdits.filter((e) => e.version_key === rightId && e.page_path === route);
+    const exact = textEdits.filter((e) => e.version_key === rightId && isEquivalentReviewPath(e.page_path, route));
     if (exact.length > 0) return exact;
-    const onRoute = textEdits.filter((e) => e.page_path === route);
-    return onRoute.length > 0 ? onRoute : textEdits;
+    const onRoute = textEdits.filter((e) => isEquivalentReviewPath(e.page_path, route));
+    if (onRoute.length > 0) return onRoute;
+    const inVersion = textEdits.filter((e) => e.version_key === rightId);
+    return inVersion.length > 0 ? inVersion : textEdits;
   }, [textEdits, rightId, route]);
 
   // Compute structured Diffs for Feedback Issues, Visual Markups (standalone + comment-linked areas), and Text Edits
@@ -397,11 +419,13 @@ export default function CompareSplitView({
     const seenIds = new Set<string>();
 
     // 1. Standalone visual markups from AnnotationLayer
-    for (const ann of rightAnnotations) {
+    for (const item of rightAnnotationsWithRoutes) {
+      const ann = item.annotation;
       seenIds.add(ann.id);
       entries.push({
         id: `markup-${ann.id}`,
         annotation: ann,
+        pagePath: item.originalPagePath,
         changeKind: "added",
       });
     }
@@ -416,6 +440,7 @@ export default function CompareSplitView({
       entries.push({
         id: `markup-${syntheticId}`,
         linkedIssue: rIssue,
+        pagePath: rIssue.pagePath ? normalizeReviewPath(rIssue.pagePath) : undefined,
         annotation: {
           id: syntheticId,
           scope: rightScope,
@@ -433,7 +458,7 @@ export default function CompareSplitView({
     }
 
     return entries;
-  }, [rightAnnotations, rightIssues, rightScope]);
+  }, [rightAnnotationsWithRoutes, rightIssues, rightScope]);
 
   const pageTextEdits = rightTextEdits;
   const totalChangesCount = issueDiffs.length + markupDiffs.length + pageTextEdits.length;
@@ -514,9 +539,9 @@ export default function CompareSplitView({
   function scrollToPercentY(yPct: number) {
     const clampedRatio = Math.max(0, Math.min(1, (yPct - 18) / 80));
     const seq = ++syncSeqRef.current;
-    setRightSyncTarget({ ratio: clampedRatio, seq });
+    setRightSyncTarget({ ratio: clampedRatio, percentY: yPct, seq });
     if (mode === "split" && syncScroll) {
-      setLeftSyncTarget({ ratio: clampedRatio, seq });
+      setLeftSyncTarget({ ratio: clampedRatio, percentY: yPct, seq });
     }
   }
 
@@ -534,6 +559,10 @@ export default function CompareSplitView({
   );
 
   function handleSelectIssueDiff(entry: IssueDiffEntry) {
+    if (!showPinsLayer) setShowPinsLayer(true);
+    if (entry.issue.pagePath && !isEquivalentReviewPath(entry.issue.pagePath, route)) {
+      onNavigate(normalizeReviewPath(entry.issue.pagePath));
+    }
     setActiveDiffKey(entry.id);
     setSelectedCompareIssueId(entry.issue.id);
     setSelectedCompareMarkupId(null);
@@ -543,13 +572,22 @@ export default function CompareSplitView({
   }
 
   function handleSelectMarkupDiff(entry: MarkupDiffEntry) {
+    if (!showMarkupsLayer) setShowMarkupsLayer(true);
+    if (entry.pagePath && !isEquivalentReviewPath(entry.pagePath, route)) {
+      onNavigate(normalizeReviewPath(entry.pagePath));
+    }
     setActiveDiffKey(entry.id);
     setSelectedCompareMarkupId(entry.annotation.id);
     setSelectedCompareIssueId(entry.linkedIssue?.id ?? null);
-    scrollToPercentY(entry.annotation.y);
+    setScrollSeq((s) => s + 1);
+    scrollToPercentY(entry.annotation.y + entry.annotation.h / 2);
   }
 
   function handleSelectTextDiff(edit: TextEdit) {
+    if (!showTextHighlights) setShowTextHighlights(true);
+    if (edit.page_path && !isEquivalentReviewPath(edit.page_path, route)) {
+      onNavigate(normalizeReviewPath(edit.page_path));
+    }
     setActiveDiffKey(`text-${edit.id}`);
     setSelectedCompareIssueId(null);
     setSelectedCompareMarkupId(null);
@@ -1211,6 +1249,11 @@ export default function CompareSplitView({
               focusRequest={scrollSeq}
               focusedElementContext={focusedCompareElementContext}
               textEdits={leftTextEdits}
+              highlightSelectors={highlightSelectors}
+              highlightEdits={showTextHighlights ? pageTextEdits : []}
+              activeHighlightSelector={activeTextEdit?.selector || null}
+              activeHighlightEditId={activeTextEdit?.id || null}
+              highlightScrollSeq={scrollSeq}
               width={paneTargetWidth}
               availableWidth={paneAvailWidth}
               height={paneTargetHeight}
@@ -1227,6 +1270,7 @@ export default function CompareSplitView({
                   value={leftAnnotations}
                   onChange={NOOP_CHANGE}
                   selectedIssueId={selectedCompareIssueId}
+                  highlightedId={selectedCompareMarkupId}
                   onSelectionChange={() => {}}
                   onComment={NOOP_COMMENT}
                 />
@@ -1282,7 +1326,9 @@ export default function CompareSplitView({
               focusedElementContext={focusedCompareElementContext}
               textEdits={mode === "proposals" && !previewShowAfter ? leftTextEdits : rightTextEdits}
               highlightSelectors={highlightSelectors}
+              highlightEdits={showTextHighlights ? pageTextEdits : []}
               activeHighlightSelector={activeTextEdit?.selector || null}
+              activeHighlightEditId={activeTextEdit?.id || null}
               highlightScrollSeq={scrollSeq}
               width={paneTargetWidth}
               availableWidth={paneAvailWidth}
@@ -1300,6 +1346,7 @@ export default function CompareSplitView({
                   value={rightAnnotations}
                   onChange={NOOP_CHANGE}
                   selectedIssueId={selectedCompareIssueId}
+                  highlightedId={selectedCompareMarkupId}
                   onSelectionChange={() => {}}
                   onComment={NOOP_COMMENT}
                 />

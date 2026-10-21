@@ -129,9 +129,10 @@ export function isEquivalentReviewPath(
   return canonicalHomepagePath(normA) === canonicalHomepagePath(normB);
 }
 
-const SESSION_BRIDGE_REV = "v11";
+const SESSION_BRIDGE_REV = "v16";
 const activeSessionCache = new Map<string, PreviewSession>();
 const inFlightPrewarm = new Map<string, Promise<PreviewSession | null>>();
+const prewarmFailures = new Map<string, Error>();
 const cacheKey = (projectId: string, websiteUrl: string) => `${projectId}:${websiteUrl}:${SESSION_BRIDGE_REV}`;
 
 export function applyResumePath(session: PreviewSession, resumePath: string | null): PreviewSession {
@@ -180,6 +181,7 @@ export function prewarmPreviewSession(projectId: string, websiteUrl: string): Pr
 
   const activePromise = inFlightPrewarm.get(key);
   if (activePromise) return activePromise;
+  prewarmFailures.delete(key);
 
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 25_000);
@@ -199,7 +201,10 @@ export function prewarmPreviewSession(projectId: string, websiteUrl: string): Pr
           signal: controller.signal,
         })
       );
-      if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) return null;
+      if (typeof created.id !== "string" || !/^[a-f0-9]{40}$/.test(created.id)) throw new Error("Gateway returned an invalid session ID.");
+      if (created.status !== "PROBING" && created.status !== "PREVIEW_AVAILABLE") {
+        throw new Error(created.error?.message ?? "Could not load the website preview.");
+      }
       if (created.status === "PREVIEW_AVAILABLE" && created.previewUrl && created.nonce) {
         const ready = await preparePreviewSession(created, created.id, ancestorOrigins, controller.signal, null);
         activeSessionCache.set(key, ready);
@@ -214,11 +219,18 @@ export function prewarmPreviewSession(projectId: string, websiteUrl: string): Pr
           activeSessionCache.set(key, ready);
           return ready;
         }
-        if (data.status !== "PROBING") return null;
-        await new Promise((resolve) => window.setTimeout(resolve, 80));
+        if (data.status !== "PROBING") throw new Error(data.error?.message ?? "Could not load the website preview.");
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
       }
       return null;
-    } catch {
+    } catch (error) {
+      if (prewarmFailures.size >= 80) {
+        const oldest = prewarmFailures.keys().next().value;
+        if (oldest) prewarmFailures.delete(oldest);
+      }
+      prewarmFailures.set(key, controller.signal.aborted
+        ? new Error("The website took too long to respond. Please try again.")
+        : error instanceof Error ? error : new Error("Could not load the website preview."));
       return null;
     } finally {
       inFlightPrewarm.delete(key);
@@ -253,6 +265,7 @@ export async function consumeOrAwaitPrewarmedSession(
   const immediate = consumePrewarmedPreviewSession(projectId, websiteUrl, resumePath);
   if (immediate) return immediate;
   const ready = await prewarmPreviewSession(projectId, websiteUrl);
-  if (!ready) return null;
+  if (!ready) throw prewarmFailures.get(cacheKey(projectId, websiteUrl))
+    ?? new Error("The website took too long to respond. Please try again.");
   return applyResumePath(ready, resumePath);
 }

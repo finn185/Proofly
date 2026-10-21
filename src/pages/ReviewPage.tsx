@@ -33,7 +33,7 @@ import EdgeTabs from "@/review/EdgeTabs";
 import AnnotationLayer from "@/review/AnnotationLayer";
 import { CommentLayer, type CommentDraft } from "@/review/CommentLayer";
 import ProxyPreview from "@/review/ProxyPreview";
-import { isEquivalentReviewPath, normalizeReviewPath } from "@/review/previewSession";
+import { isEquivalentReviewPath, normalizeReviewPath, prewarmPreviewSession } from "@/review/previewSession";
 import { fitViewport, viewportWidth } from "@/review/viewport";
 import NewProjectModal from "@/components/NewProjectModal";
 import {
@@ -193,6 +193,9 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
       if (targetId) {
         setAccessStatus("loading");
+        // The member list is requested while the project loads; it is reused when the
+        // route id is the project id (a share token needs its own follow-up request).
+        const speculativeMembers = fetchProjectMembersFromSupabase(targetId);
         const found = await fetchProjectById(targetId);
         if (!active) return;
         if (!found) {
@@ -200,7 +203,11 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           return;
         }
 
-        const membersList = await fetchProjectMembersFromSupabase(found.id);
+        // Start connecting to the website while access checks finish.
+        void prewarmPreviewSession(found.id, found.websiteUrl);
+        const membersList = found.id === targetId
+          ? await speculativeMembers
+          : await fetchProjectMembersFromSupabase(found.id);
         if (!active) return;
         setProjectMembers(membersList);
 
@@ -245,6 +252,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
           token: activeProj.token,
         });
 
+        void prewarmPreviewSession(activeProj.id, activeProj.websiteUrl);
         const membersList = await fetchProjectMembersFromSupabase(activeProj.id);
         if (!active) return;
         setProjectMembers(membersList);
@@ -976,14 +984,28 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
     setActivePanel((prev) => (prev === tab ? null : tab));
   }, []);
 
+  const blurToolbarFocus = useCallback(() => {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (
+      activeEl?.tagName === "IFRAME" ||
+      activeEl?.closest(".editing-tools, .markup-popover, .header-modes, .management-rail, .editing-footer, .review-header")
+    ) {
+      activeEl.blur();
+    }
+  }, []);
+
   const handleSelectTool = useCallback((tool: ToolId) => {
+    blurToolbarFocus();
     discardComment();
     if (tool !== "comment" && tool !== "select-element") {
       setRelocatingIssueId(null);
     }
+    setCanvasIssueId(null);
+    setCanvasSelection(null);
+    setHoveredIssueId(null);
     setActiveTool(tool);
     setMode("inspect");
-  }, [discardComment]);
+  }, [blurToolbarFocus, discardComment]);
 
   const dismissComment = useCallback(() => {
     discardComment();
@@ -992,10 +1014,10 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   const closePanel = useCallback(() => {
     setActivePanel(null);
     setHoveredIssueId(null);
-    requestAnimationFrame(() => focusAfterDismiss(document.getElementById(`review-tab-${activePanel}`)));
-  }, [activePanel]);
+    blurToolbarFocus();
+  }, [blurToolbarFocus]);
 
-  useEscapeDismiss(relocatingIssueId !== null, () => { setRelocatingIssueId(null); setActiveTool("select"); }, ESCAPE_PRIORITY.composer);
+  useEscapeDismiss(relocatingIssueId !== null, () => { setRelocatingIssueId(null); setActiveTool("select"); blurToolbarFocus(); }, ESCAPE_PRIORITY.composer);
   useEscapeDismiss(activePanel !== null, closePanel, ESCAPE_PRIORITY.panel);
   useEscapeDismiss(compare !== null, () => setCompare(null), ESCAPE_PRIORITY.compare);
   useEscapeDismiss(canvasSelection === "issue" && canvasIssueId !== null && mode !== "browse", () => { setCanvasIssueId(null); setCanvasSelection(null); setHoveredIssueId(null); }, ESCAPE_PRIORITY.selection);
@@ -1003,14 +1025,18 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
   useEscapeDismiss(isShortcutsOpen, () => setIsShortcutsOpen(false), ESCAPE_PRIORITY.modal);
 
   const handleModeChange = useCallback((m: AppMode) => {
+    blurToolbarFocus();
     discardComment();
     setMode(m);
     if (m === "browse") {
       setRelocatingIssueId(null);
+      setCanvasIssueId(null);
+      setCanvasSelection(null);
+      setHoveredIssueId(null);
       setActiveTool(null);
     }
     if (m === "inspect") setActiveTool((t) => !t || t === "comment" || t === "select-element" ? "select" : t);
-  }, [discardComment]);
+  }, [blurToolbarFocus, discardComment]);
 
   const placeComment = useCallback((point: DocumentPoint, area?: IssueArea, annotationId?: string) => {
     if (!canComment) return false;
@@ -1088,7 +1114,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
 
   const focusedElementContext = useMemo(() => {
     if (visibleCommentDraft?.elementContext) return visibleCommentDraft.elementContext;
-    const targetId = hoveredIssueId || (canvasSelection === "issue" ? canvasIssueId : null) || selectedIssueId;
+    const targetId = hoveredIssueId || (canvasSelection === "issue" ? canvasIssueId : null);
     if (!targetId) return null;
     const issue = issuesForPage.find((item) => item.id === targetId);
     if (!issue) return null;
@@ -1101,7 +1127,7 @@ export default function ReviewPage({ initialProject, clientReview = false }: { i
       } as ElementContext;
     }
     return null;
-  }, [visibleCommentDraft, hoveredIssueId, canvasSelection, canvasIssueId, selectedIssueId, issuesForPage]);
+  }, [visibleCommentDraft, hoveredIssueId, canvasSelection, canvasIssueId, issuesForPage]);
 
   const updateCommentDraft = useCallback((text: string, attachments?: CommentAttachment[]) => {
     setCommentDrafts((previous) => previous[commentScope]

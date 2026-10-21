@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { MousePointer2, Crosshair, Pencil, Square, Circle, Pen, Highlighter, Type, MessageSquare, Check, HelpCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { focusAfterDismiss } from "@/lib/useEscapeDismiss";
 import { Popover, PopoverAnchor, PopoverContent, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/menu";
 import { MARKUP_COLORS, type MarkupToolId, type ToolId } from "@/review/types";
 import FigmaArrowIcon from "./FigmaArrowIcon";
@@ -45,13 +44,35 @@ export default function ToolPalette({
 }: ToolPaletteProps) {
   const [markupOpen, setMarkupOpen] = useState(false);
   const markupButton = useRef<HTMLButtonElement>(null);
+  const isMarkupOpen = markupOpen && activeTool === "markup" && !disabled;
 
-  // Auto-close popover if active tool is switched to another tool
+  // Auto-close popover if active tool is switched to another tool, and clear stale toolbar focus
   useEffect(() => {
     if (activeTool !== "markup") {
       setMarkupOpen(false);
     }
-  }, [activeTool]);
+    const clearFocus = () => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.closest(".editing-tools, .markup-popover")) {
+        activeEl.blur();
+      }
+      if (activeTool !== "markup") {
+        markupButton.current?.blur();
+      }
+    };
+    clearFocus();
+    const raf = requestAnimationFrame(clearFocus);
+    const timer = window.setTimeout(clearFocus, 180);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [activeTool, activeMarkup, isMarkupOpen]);
+
+  // Auto-close popover when markup shape is changed (e.g. via keyboard shortcut R, A, O, P, U)
+  useEffect(() => {
+    setMarkupOpen(false);
+  }, [activeMarkup]);
 
   const activeShape = MARKUP_SHAPES.find((s) => s.id === activeMarkup);
   const CurrentMarkupIcon = activeShape ? activeShape.icon : Pencil;
@@ -70,10 +91,10 @@ export default function ToolPalette({
             className={cn("editing-tool", activeTool === id && "is-active", id === "markup" && "editing-tool-markup")}
             aria-label={id === "markup" ? `Draw (${activeShape?.label || "Markup"})` : label}
             aria-pressed={activeTool === id}
-            aria-expanded={id === "markup" ? markupOpen : undefined}
+            aria-expanded={id === "markup" ? isMarkupOpen : undefined}
             aria-haspopup={id === "markup" ? "dialog" : undefined}
             disabled={disabled}
-            onClick={() => {
+            onClick={(e) => {
               if (id === "markup") {
                 if (activeTool === "markup") {
                   setMarkupOpen((o) => !o);
@@ -85,6 +106,7 @@ export default function ToolPalette({
                 onSelectTool(id);
                 setMarkupOpen(false);
               }
+              e.currentTarget.blur();
             }}
           >
             <ToolIcon
@@ -95,7 +117,10 @@ export default function ToolPalette({
             {id === "markup" && (
               <span
                 className="tool-submenu-dot"
-                style={{ backgroundColor: activeColor }}
+                style={{
+                  backgroundColor: activeColor,
+                  opacity: activeTool === "markup" ? 1 : 0.4,
+                }}
               />
             )}
           </button>
@@ -103,7 +128,7 @@ export default function ToolPalette({
 
         if (id === "markup") {
           return (
-            <Popover key={id} open={markupOpen && !disabled} onOpenChange={setMarkupOpen}>
+            <Popover key={id} open={isMarkupOpen} onOpenChange={setMarkupOpen}>
               <PopoverAnchor asChild>
                 <div className="inline-flex">
                   <Tooltip>
@@ -120,9 +145,13 @@ export default function ToolPalette({
                 sideOffset={12}
                 collisionPadding={12}
                 onOpenAutoFocus={(e) => e.preventDefault()}
-                onCloseAutoFocus={(e) => e.preventDefault()}
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  markupButton.current?.blur();
+                }}
                 onEscapeKeyDown={() => {
-                  requestAnimationFrame(() => focusAfterDismiss(markupButton.current));
+                  setMarkupOpen(false);
+                  requestAnimationFrame(() => markupButton.current?.blur());
                 }}
                 onInteractOutside={(event) => {
                   if ((event.target as Element | null)?.closest(".editing-tool-markup")) event.preventDefault();
@@ -146,9 +175,11 @@ export default function ToolPalette({
                           aria-label={`${name} (${shortcut})`}
                           aria-pressed={shape === activeMarkup}
                           className={cn("markup-option", shape === activeMarkup && "is-active")}
-                          onClick={() => {
+                          onClick={(e) => {
                             onSelectMarkup(shape);
                             setMarkupOpen(false);
+                            e.currentTarget.blur();
+                            markupButton.current?.blur();
                           }}
                         >
                           <Shape size={18} />
@@ -183,7 +214,10 @@ export default function ToolPalette({
                           aria-label={c.label}
                           title={c.label}
                           className={cn("markup-color-swatch", isSelected && "is-selected")}
-                          onClick={() => onSelectColor?.(c.value)}
+                          onClick={(e) => {
+                            onSelectColor?.(c.value);
+                            e.currentTarget.blur();
+                          }}
                         >
                           <span
                             className="markup-color-dot"
@@ -219,7 +253,10 @@ export default function ToolPalette({
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={onOpenShortcuts}
+                onClick={(e) => {
+                  onOpenShortcuts();
+                  e.currentTarget.blur();
+                }}
                 className="editing-tool text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100"
                 aria-label="Keyboard Shortcuts (?)"
               >

@@ -2,9 +2,13 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { constants as zlibConstants, createGzip, gzip as gzipCallback } from 'node:zlib';
+import { promisify } from 'node:util';
 import { publicUrl, ProxyError, safeError } from './policy.mjs';
-import { fetchPublic } from './upstream.mjs?v=11';
-import { RESOURCE_PREFIX, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs?v=11';
+import { fetchPublic, openPublic } from './upstream.mjs?v=16';
+import { RESOURCE_PREFIX, createHtmlRewriter, getBridgeMtime, rewriteCss, rewriteHtml, rewriteJs } from './rewrite.mjs?v=16';
 
 const SESSION_TTL = 20 * 60_000;
 const UPSTREAM_CACHE_TTL = 10 * 60_000;
@@ -15,7 +19,29 @@ const COLLAB_STORE_FILE = path.resolve(process.cwd(), 'node_modules/.cache/proof
 const collabRooms = new Map();
 const upstreamEntryCache = new Map();
 const upstreamResourceCache = new Map();
+const gzip = promisify(gzipCallback);
 let collabSaveTimer = null;
+
+// Compress after rewriting: upstream compression was removed before parsing.
+// Keep HTML private and uncached; only explicitly immutable static assets may
+// be reused by the browser, and never beyond this preview session's lifetime.
+async function sendPreviewBody(request, response, status, headers, body) {
+  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const type = headers['content-type'] ?? '';
+  const acceptsGzip = (request.headers['accept-encoding'] ?? '').split(',').some(part => {
+    const [encoding, ...parameters] = part.trim().split(';');
+    return encoding === 'gzip' && !parameters.some(value => /^\s*q=0(?:\.0*)?\s*$/.test(value));
+  });
+  const compressible = /^(?:text\/|application\/(?:javascript|json|xml|[^;]+\+json)|image\/svg\+xml)/i.test(type);
+  const encoded = request.method !== 'HEAD' && acceptsGzip && compressible && bytes.length >= 1024
+    ? await gzip(bytes, { level: 4 }) : null;
+  response.writeHead(status, {
+    ...headers, vary: 'Accept-Encoding',
+    ...(encoded ? { 'content-encoding': 'gzip' } : {}),
+    ...(request.method !== 'HEAD' ? { 'content-length': (encoded ?? bytes).length } : {}),
+  });
+  response.end(request.method === 'HEAD' ? undefined : (encoded ?? bytes));
+}
 
 async function fetchUpstreamCached(websiteUrl, options) {
   const now = Date.now();
@@ -29,7 +55,16 @@ async function fetchUpstreamCached(websiteUrl, options) {
   const promise = fetchPublic(websiteUrl, options)
     .then((res) => {
       if (res && res.status < 400) {
+        if (upstreamEntryCache.size >= 80) upstreamEntryCache.delete(upstreamEntryCache.keys().next().value);
         upstreamEntryCache.set(websiteUrl, { result: res, expiresAt: Date.now() + UPSTREAM_CACHE_TTL });
+        // Navigation back to the entry (or its canonical redirect) must share
+        // the fetch already performed while opening the project.
+        if (res.status === 200 && res.body.byteLength < 2_500_000) {
+          for (const key of new Set([websiteUrl, res.url.href])) {
+            if (upstreamResourceCache.size >= 400) upstreamResourceCache.delete(upstreamResourceCache.keys().next().value);
+            upstreamResourceCache.set(key, { result: res, expiresAt: Date.now() + UPSTREAM_CACHE_TTL });
+          }
+        }
       } else {
         upstreamEntryCache.delete(websiteUrl);
       }
@@ -74,6 +109,97 @@ async function fetchResourceCached(target, options) {
     });
   upstreamResourceCache.set(target, { promise, expiresAt: now + 30_000 });
   return promise;
+}
+
+const HTML_TYPE = /^(?:text\/html|application\/xhtml\+xml)\b/i;
+const HELD_STREAM_TTL = 30_000;
+const MAX_CACHED_DOCUMENT = 2_500_000;
+
+function freshCached(cache, key) {
+  const cached = cache.get(key);
+  return cached?.result && cached.expiresAt > Date.now() ? cached.result : null;
+}
+
+function hasCachedOrPending(cache, key) {
+  const cached = cache.get(key);
+  return Boolean(cached && (cached.result || cached.promise) && cached.expiresAt > Date.now());
+}
+
+async function collectStream(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+// Streams are opened before anyone is guaranteed to read them; an unhandled
+// 'error' event would otherwise take the whole gateway down.
+function guardStream(opened) {
+  opened.stream?.on('error', () => {});
+  return opened;
+}
+
+function bufferedResult(opened, body) {
+  return { url: opened.url, status: opened.status, headers: opened.headers, body };
+}
+
+// A finished document is kept so navigating back or opening the project again
+// is served without waiting for the website's own (possibly slow) rendering.
+function rememberDocument(opened, body, keys, entryKey) {
+  if (opened.status !== 200 || body.byteLength >= MAX_CACHED_DOCUMENT) return;
+  const result = bufferedResult(opened, body);
+  const expiresAt = Date.now() + UPSTREAM_CACHE_TTL;
+  for (const key of new Set([...keys, opened.url.href])) {
+    if (upstreamResourceCache.size >= 400) upstreamResourceCache.delete(upstreamResourceCache.keys().next().value);
+    upstreamResourceCache.set(key, { result, expiresAt });
+  }
+  if (entryKey) {
+    if (upstreamEntryCache.size >= 80) upstreamEntryCache.delete(upstreamEntryCache.keys().next().value);
+    upstreamEntryCache.set(entryKey, { result, expiresAt });
+  }
+}
+
+// Rewrites and forwards an HTML document while the website is still sending it.
+// Server-rendered pages commonly flush their shell immediately and keep the
+// connection open for seconds while slow data resolves; waiting for the last
+// byte made the preview feel frozen even though the page was already usable.
+async function streamHtmlDocument(request, response, headers, opened, session, { keys, entryKey }) {
+  const charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(opened.headers['content-type'] ?? '')?.[1] ?? 'utf-8';
+  let decoder;
+  try { decoder = new TextDecoder(charset); }
+  catch { opened.stream.destroy(); throw new ProxyError('REWRITE_UNSUPPORTED', 'Website uses an unsupported character encoding.'); }
+  const acceptsGzip = (request.headers['accept-encoding'] ?? '').split(',').some(part => {
+    const [encoding, ...parameters] = part.trim().split(';');
+    return encoding.trim() === 'gzip' && !parameters.some(value => /^\s*q=0(?:\.0*)?\s*$/.test(value));
+  });
+  const kept = [];
+  let keptBytes = 0;
+  async function* decoded() {
+    for await (const chunk of opened.stream) {
+      keptBytes += chunk.length;
+      if (keptBytes < MAX_CACHED_DOCUMENT) kept.push(chunk); else kept.length = 0;
+      const textChunk = decoder.decode(chunk, { stream: true });
+      if (textChunk) yield textChunk;
+    }
+    const tail = decoder.decode();
+    if (tail) yield tail;
+  }
+  response.writeHead(opened.status, {
+    ...headers, 'content-type': 'text/html; charset=utf-8', vary: 'Accept-Encoding', 'x-accel-buffering': 'no',
+    ...(acceptsGzip ? { 'content-encoding': 'gzip' } : {}),
+  });
+  response.flushHeaders?.();
+  const stages = [Readable.from(decoded()), createHtmlRewriter(opened.url.href, session)];
+  // Flush every chunk so rewritten markup reaches the browser immediately.
+  if (acceptsGzip) stages.push(createGzip({ level: 4, flush: zlibConstants.Z_SYNC_FLUSH }));
+  try {
+    await pipeline(...stages, response);
+  } catch (error) {
+    opened.stream.destroy();
+    if (!response.writableEnded) response.destroy();
+    if (error?.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.warn(`[proofly] document stream for ${opened.url.href} ended early: ${error?.message ?? error}`);
+    return;
+  }
+  if (keptBytes < MAX_CACHED_DOCUMENT) rememberDocument(opened, Buffer.concat(kept), keys, entryKey);
 }
 
 function loadCollabStore() {
@@ -242,12 +368,48 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
 
   async function prepare(session) {
     try {
-      const result = await fetchUpstreamCached(session.websiteUrl, { allowRedirect: wwwRedirect });
-      if (result.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website returned HTTP ${result.status}. The page may require login or block automated access.`, 502);
-      if (!/^text\/html\b/i.test(result.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL must point to a public HTML page.');
-      session.origin = result.url.origin;
-      session.entry = result.url.pathname + result.url.search + result.url.hash;
-      session.initialHtml = await rewriteHtml(text(result), result.url.href, session);
+      const cached = freshCached(upstreamEntryCache, session.websiteUrl);
+      if (cached) {
+        if (cached.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website returned HTTP ${cached.status}. The page may require login or block automated access.`, 502);
+        if (!HTML_TYPE.test(cached.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL must point to a public HTML page.');
+        session.origin = cached.url.origin;
+        session.entry = cached.url.pathname + cached.url.search + cached.url.hash;
+        session.initialRawHtml = text(cached);
+        session.initialBaseUrl = cached.url.href;
+        session.initialBridgeMtime = getBridgeMtime();
+        session.initialHtml = await rewriteHtml(session.initialRawHtml, session.initialBaseUrl, session);
+      } else {
+        // Only the headers are awaited here. The body keeps streaming and is
+        // rewritten as the browser requests the document.
+        const opened = guardStream(await openPublic(session.websiteUrl, { allowRedirect: wwwRedirect }));
+        try {
+          if (opened.status >= 400) throw new ProxyError('UPSTREAM_ERROR', `Website returned HTTP ${opened.status}. The page may require login or block automated access.`, 502);
+          if (!/^text\/html\b/i.test(opened.headers['content-type'] ?? '')) throw new ProxyError('UNSUPPORTED_CAPABILITY', 'URL must point to a public HTML page.');
+          session.origin = opened.url.origin;
+          session.entry = opened.url.pathname + opened.url.search + opened.url.hash;
+          if (opened.stream) {
+            const hold = { opened, timer: setTimeout(() => {
+              if (session.entryStream !== hold) return;
+              session.entryStream = null;
+              // Nobody opened the page in time (for example a pre-warmed session).
+              // Finish the download into the cache so the later visit is still instant.
+              void collectStream(opened.stream)
+                .then((body) => rememberDocument(opened, body, [opened.url.origin + opened.url.pathname + opened.url.search], session.websiteUrl))
+                .catch(() => opened.stream.destroy());
+            }, HELD_STREAM_TTL) };
+            hold.timer.unref?.();
+            session.entryStream = hold;
+          } else {
+            session.initialRawHtml = text(opened);
+            session.initialBaseUrl = opened.url.href;
+            session.initialBridgeMtime = getBridgeMtime();
+            session.initialHtml = await rewriteHtml(session.initialRawHtml, session.initialBaseUrl, session);
+          }
+        } catch (error) {
+          opened.stream?.destroy();
+          throw error;
+        }
+      }
       // This is preview availability, not the product's full review READY contract.
       session.status = 'PREVIEW_AVAILABLE';
     } catch (error) {
@@ -264,17 +426,24 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
   setTimeout(() => {
     const demoOrigin = 'https://storefront.saleor.io';
     void fetchUpstreamCached(`${demoOrigin}/`, { allowRedirect: wwwRedirect }).catch(() => {});
-    for (const route of [
-      '/en/default/products',
-      '/en/default/categories/apparel',
-      '/en/default/categories/accessories',
-      '/en/default/categories/groceries',
-      '/en/default/categories/shirts',
-      '/en/default/categories/t-shirts',
-      '/en/default/products/blue-plimsolls',
-      '/en/default/products/dash-force',
-    ]) {
-      void fetchResourceCached(demoOrigin + route, { method: 'GET', allowRedirect: (next) => next.origin === demoOrigin }).catch(() => {});
+    for (const prefix of ['/en/default', '/default-channel']) {
+      for (const route of [
+        '',
+        '/products',
+        '/categories/apparel',
+        '/categories/accessories',
+        '/categories/groceries',
+        '/categories/shirts',
+        '/categories/t-shirts',
+        '/categories/polo-shirts',
+        '/categories/hoodies',
+        '/categories/gift-cards',
+        '/categories/audiobooks',
+        '/products/blue-plimsolls',
+        '/products/dash-force',
+      ]) {
+        void fetchResourceCached(demoOrigin + prefix + route, { method: 'GET', allowRedirect: (next) => next.origin === demoOrigin }).catch(() => {});
+      }
     }
     void fetchUpstreamCached('https://example.com/', { allowRedirect: wwwRedirect }).catch(() => {});
   }, 50).unref?.();
@@ -302,7 +471,7 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       response.writeHead(204, {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET, HEAD, OPTIONS',
-        'access-control-allow-headers': 'Content-Type, x-proofly-probe, Accept, Range',
+        'access-control-allow-headers': 'Content-Type, x-proofly-probe, x-proofly-prefetch, Accept, Range',
         'access-control-max-age': '86400',
         'cache-control': 'no-store',
       });
@@ -362,17 +531,77 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       };
       if (request.headers['x-proofly-prefetch'] === '1') {
         void fetchResourceCached(target, { method: 'GET', allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) }).catch(() => {});
-        response.writeHead(204, securityHeaders);
-        response.end();
+        response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
+        response.end('<!doctype html><html></html>');
+        return;
+      }
+      if (!resource && request.method === 'GET' && request.headers['x-proofly-probe'] !== '1'
+        && path + url.search === session.entry.split('#')[0] && session.entryStream) {
+        // First load of the entry page: forward the stream opened while the session was prepared.
+        const hold = session.entryStream;
+        session.entryStream = null;
+        clearTimeout(hold.timer);
+        await streamHtmlDocument(request, response, securityHeaders, hold.opened, session, { keys: [target], entryKey: session.websiteUrl });
         return;
       }
       if (!resource && path + url.search === session.entry.split('#')[0] && session.initialHtml) {
+        const currentBridgeMtime = getBridgeMtime();
+        if (session.initialRawHtml && session.initialBaseUrl && session.initialBridgeMtime !== currentBridgeMtime) {
+          session.initialBridgeMtime = currentBridgeMtime;
+          session.initialHtml = await rewriteHtml(session.initialRawHtml, session.initialBaseUrl, session);
+        }
         const initialHtml = session.initialHtml;
-        response.writeHead(200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' });
-        response.end(request.method === 'HEAD' ? undefined : initialHtml);
+        await sendPreviewBody(request, response, 200, { ...securityHeaders, 'content-type': 'text/html; charset=utf-8' }, initialHtml);
         return;
       }
-      const result = await fetchResourceCached(target, { method: request.method, allowRedirect: (next) => next.origin === session.origin || session.resources.has(next.origin) });
+      const allowRedirect = (next) => next.origin === session.origin || session.resources.has(next.origin);
+      const documentRequest = request.method === 'GET' && !resource
+        && (/\btext\/html\b/i.test(request.headers.accept ?? '') || ['document', 'iframe'].includes(request.headers['sec-fetch-dest']));
+      let result;
+      if (documentRequest && session.redirectStreams?.has(target)) {
+        const hold = session.redirectStreams.get(target);
+        session.redirectStreams.delete(target);
+        clearTimeout(hold.timer);
+        await streamHtmlDocument(request, response, securityHeaders, hold.opened, session, { keys: [ ...hold.keys, target ] });
+        return;
+      }
+      if (documentRequest && !freshCached(upstreamResourceCache, target)) {
+        const opened = guardStream(await openPublic(target, { allowRedirect }));
+        if (opened.stream && opened.url.href === target && HTML_TYPE.test(opened.headers['content-type'] ?? '')) {
+          await streamHtmlDocument(request, response, securityHeaders, opened, session, { keys: [target] });
+          return;
+        }
+        if (opened.stream && opened.url.href !== target && opened.url.origin === session.origin && HTML_TYPE.test(opened.headers['content-type'] ?? '')) {
+          session.redirectStreams ??= new Map();
+          const finalHref = opened.url.href;
+          const existing = session.redirectStreams.get(finalHref);
+          if (existing) { clearTimeout(existing.timer); existing.opened.stream?.destroy(); }
+          const timer = setTimeout(() => {
+            const cur = session.redirectStreams?.get(finalHref);
+            if (!cur || cur.opened !== opened) return;
+            session.redirectStreams.delete(finalHref);
+            void collectStream(opened.stream)
+              .then((body) => rememberDocument(opened, body, [target, finalHref]))
+              .catch(() => opened.stream.destroy());
+          }, 10_000);
+          timer.unref?.();
+          session.redirectStreams.set(finalHref, { opened, keys: [target, finalHref], timer });
+          response.writeHead(302, { ...securityHeaders, location: session.previewOrigin + opened.url.pathname + opened.url.search });
+          response.end();
+          return;
+        }
+        let body = opened.body;
+        if (opened.stream) {
+          if (opened.url.href === target) body = await collectStream(opened.stream);
+          else opened.stream.destroy();
+        }
+        result = bufferedResult(opened, body ?? Buffer.alloc(0));
+        if (result.status === 200 && result.body.byteLength < MAX_CACHED_DOCUMENT && result.url.href === target) {
+          upstreamResourceCache.set(target, { result, expiresAt: Date.now() + UPSTREAM_CACHE_TTL });
+        }
+      } else {
+        result = await fetchResourceCached(target, { method: request.method, allowRedirect });
+      }
       if (result.url.href !== target) {
         response.writeHead(302, { ...securityHeaders, location: result.url.origin === session.origin
           ? session.previewOrigin + result.url.pathname + result.url.search
@@ -395,8 +624,20 @@ export async function createGateway({ publicOrigin, listenLocally = true } = {})
       } else if (!/^(?:image\/|font\/|audio\/|video\/|text\/(?:plain|x-component|xml|vtt|csv)\b|application\/(?:json|[^;]+\+json|xml|[^;]+\+xml|octet-stream|wasm|vnd\.ms-fontobject|x-font-))/i.test(type)) {
         throw new ProxyError('UNSUPPORTED_CAPABILITY', 'This resource type is not supported in preview.');
       }
-      response.writeHead(result.status, { ...securityHeaders, 'content-type': type });
-      response.end(request.method === 'HEAD' ? undefined : body);
+      const staticAsset = /^(?:text\/css|(?:text|application)\/(?:javascript|ecmascript)|image\/|font\/|application\/(?:wasm|vnd\.ms-fontobject|x-font-))/i.test(type);
+      const upstreamCacheControl = result.headers['cache-control'] ?? '';
+      const immutable = /(?:^|,)\s*immutable\b/i.test(upstreamCacheControl);
+      // The preview URL embeds the session id, so reuse is bounded to this session
+      // and a page navigation no longer re-downloads every stylesheet, script and image.
+      const reusable = staticAsset && result.status === 200
+        && !/(?:^|,)\s*(?:no-store|no-cache|private)\b/i.test(upstreamCacheControl);
+      const declaredMaxAge = /(?:^|,)\s*max-age=(\d+)/i.exec(upstreamCacheControl)?.[1];
+      const maxAge = reusable ? Math.max(0, Math.min(600, Math.floor((session.expiresAt - Date.now()) / 1000),
+        declaredMaxAge === undefined ? 300 : Number(declaredMaxAge))) : 0;
+      await sendPreviewBody(request, response, result.status, {
+        ...securityHeaders, 'content-type': type,
+        ...(maxAge > 0 ? { 'cache-control': `private, max-age=${maxAge}${immutable ? ', immutable' : ''}` } : {}),
+      }, body);
     } finally { session.active--; }
   }
 

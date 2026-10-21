@@ -160,6 +160,9 @@ export const CommentLayer = memo(function CommentLayer({
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     if (!placing || event.button !== 0) return;
     if (event.target !== event.currentTarget) return;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      document.activeElement.blur();
+    }
 
     selectionBounds.current = containerRef.current!.getBoundingClientRect();
     selectionPointer.current = event.pointerId;
@@ -335,7 +338,7 @@ export const CommentLayer = memo(function CommentLayer({
     abortItemDrag();
     window.addEventListener("blur", abortItemDrag);
     return () => { window.removeEventListener("blur", abortItemDrag); itemDragCleanup.current?.(); };
-  }, [pagePath, displayScale]);
+  }, [pagePath, displayScale, Boolean(saveMoveIssue)]);
 
   useEscapeDismiss(true, () => {
     if (!dragOrigin.current && !itemDragCleanup.current) return false;

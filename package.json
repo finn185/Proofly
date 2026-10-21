@@ -23,6 +23,8 @@
     "lucide-react": "^0.475.0",
     "parse-srcset": "^1.0.2",
     "parse5": "^8.0.1",
+    "parse5-html-rewriting-stream": "^8.0.1",
+    "parse5-sax-parser": "^8.0.0",
     "postcss": "^8.5.30",
     "postcss-value-parser": "^4.2.0",
     "react": "^18.3.1",

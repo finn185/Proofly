@@ -35,7 +35,10 @@ const EdgeTabs = memo(function EdgeTabs({
                 aria-label={`${label} (${shortcut})`}
                 aria-controls={active === id ? `review-panel-${id}` : undefined}
                 aria-expanded={active === id}
-                onClick={() => onSelect(id)}
+                onClick={(e) => {
+                  onSelect(id);
+                  e.currentTarget.blur();
+                }}
                 className={cn("rail-button", active === id && "is-active")}
               >
                 <Icon size={22} strokeWidth={1.8} />
@@ -51,7 +54,10 @@ const EdgeTabs = memo(function EdgeTabs({
           <button
             type="button"
             className="rail-button rail-toggle"
-            onClick={onToggle}
+            onClick={(e) => {
+              onToggle();
+              e.currentTarget.blur();
+            }}
             aria-label={collapsed ? "Expand sidebar (\\)" : "Collapse sidebar (\\)"}
             aria-expanded={!collapsed}
           >
