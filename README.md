@@ -13,7 +13,7 @@ Website ngoài demo đã mở các công cụ/panel ở mức UI/UX, với lớp
 
 **Chạy trên Bolt:** sau khi cập nhật source, chạy `npm install`, dừng tiến trình Vite cũ rồi chạy lại `npm run dev`. Gateway cần khởi động lại để nhận thay đổi trong `server/`; hot reload giao diện không đủ. Bản xem trước khai báo cả origin ứng dụng lẫn các iframe cha của Bolt để trình duyệt cho phép nhúng. `dist/` là đầu ra build, không lưu trong source; chạy `npm run build` để tạo lại. Bolt Publish chỉ phục vụ file tĩnh vẫn cần một backend gateway riêng.
 
-**Chạy bản online có gateway:** Backend gateway chạy trên Railway (`Dockerfile` hoặc `npm start`), frontend chạy trên Cloudflare Pages (với biến `VITE_GATEWAY_URL` trỏ về Railway). Xem [hướng dẫn triển khai từng bước](docs/HOST_NODE.md).
+**Chạy bản online:** Triển khai full-stack (cả frontend & backend gateway) trực tiếp trên Railway thông qua `Dockerfile`. Xem [hướng dẫn triển khai từng bước](docs/HOST_NODE.md).
 
 ## Một luồng trải nghiệm duy nhất
 

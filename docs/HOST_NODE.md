@@ -1,8 +1,8 @@
-# Triển khai Proofly: Railway (Backend) & Cloudflare Pages (Frontend)
+# Triển khai Proofly trên Railway (Full-stack Frontend & Backend)
 
-Tài liệu này hướng dẫn chạy Proofly ở môi trường Local cũng như triển khai lên web với mô hình:
-- **Backend (Gateway Proxy)**: Chạy trên [Railway](https://railway.app/)
-- **Frontend (SPA React Vite)**: Chạy trên [Cloudflare Pages](https://pages.cloudflare.com/)
+Proofly hỗ trợ triển khai hoàn toàn trên **Railway** dưới dạng một container full-stack duy nhất phục vụ:
+- **Frontend (SPA React Vite)**: Được build tối ưu hóa và phục vụ trực tiếp từ `dist/` (hỗ trợ SPA routing, asset caching bất biến, và security headers).
+- **Backend Gateway & Collab API**: Xử lý trực tiếp các endpoint `/api/*` và reverse proxy gateway `/__proofly__/s/:id/` trên cùng origin, tránh hoàn toàn vấn đề CORS hay lệch phiên bản giữa FE & BE.
 
 ---
 
@@ -18,61 +18,39 @@ npm install
 npm run dev
 ```
 
-Không cần bất kỳ cấu hình môi trường nào khi chạy local!
-
 ---
 
-## 2. Triển khai Backend lên Railway
+## 2. Triển khai trọn gói lên Railway (Frontend + Backend)
 
-Backend chạy Node.js proxy gateway nhận các request `/api/preview-sessions` và `/__proofly__/s/:id/`.
+Toàn bộ ứng dụng được đóng gói qua multi-stage `Dockerfile`:
+- **Stage 1 (builder)**: Chạy `npm run build` để biên dịch React SPA sang thư mục `dist/`.
+- **Stage 2 (runner)**: Cài đặt production dependencies và khởi chạy `node server/index.mjs` với `dist/` đi kèm (chế độ `"fullstack"`).
 
 ### Các bước:
-1. Đăng nhập [Railway](https://railway.app/) bằng tài khoản GitHub.
-2. Chọn **New Project → Deploy from GitHub repo** và chọn repository **Proofly**.
-3. Railway tự động nhận diện `Dockerfile` hoặc `package.json` và cấu hình theo `railway.json`.
-4. Trong phần **Settings → Networking**:
-   - Nhấn **Generate Domain** để nhận domain công khai (ví dụ: `https://proofly-production.up.railway.app`).
-5. Cấu hình biến môi trường (tab **Variables**):
-   - `PORT`: Mặc định Railway tự cấp (hoặc `3000`).
+1. Đăng nhập [Railway](https://railway.com/) bằng tài khoản GitHub.
+2. Chọn **New Project → Deploy from GitHub repo** và chọn repository **Proofly** (hoặc liên kết với service Proofly hiện có).
+3. Railway tự động nhận diện `Dockerfile` và build full-stack container.
+4. Cấu hình biến môi trường (tab **Variables** trên Railway):
    - `NODE_ENV`: `production`
-   - `PROOFLY_PUBLIC_ORIGIN`: (Tùy chọn) Domain HTTPS của Railway, ví dụ `https://proofly-production.up.railway.app`. Nếu không điền, server sẽ tự động nhận diện từ `RAILWAY_PUBLIC_DOMAIN`.
-   - `PROOFLY_ALLOWED_ORIGINS`: (Tùy chọn) Domain frontend Cloudflare Pages của bạn, ví dụ `https://proofly.pages.dev` (hoặc để mặc định, hệ thống tự động cho phép mọi domain `*.pages.dev` và HTTPS hợp lệ).
+   - `VITE_SUPABASE_URL`: URL dự án Supabase của bạn.
+   - `VITE_SUPABASE_ANON_KEY`: Anon key của Supabase.
+   - `PORT`: (Mặc định Railway tự cấp cổng, không cần gõ).
+5. Trong phần **Settings → Networking**:
+   - Nhấn **Generate Domain** để nhận domain công khai (ví dụ: `https://proofly-production.up.railway.app`).
 6. Kiểm tra health check:
    Mở `https://<your-railway-app>.up.railway.app/healthz` trong trình duyệt. Phải trả về:
    ```json
-   {"ok":true,"gateway":"proofly-preview-v1"}
+   {"ok":true,"gateway":"proofly-preview-v1","mode":"fullstack"}
    ```
+7. Mở `https://<your-railway-app>.up.railway.app/` để truy cập trực tiếp giao diện ứng dụng Proofly.
 
 ---
 
-## 3. Triển khai Frontend lên Cloudflare Pages
+## 3. Tùy chọn tách rời Frontend (Cloudflare Pages) & Backend (Railway)
 
-Frontend là ứng dụng React SPA Vite tĩnh, được phân phối toàn cầu qua mạng CDN của Cloudflare Pages.
-
-### Các bước:
-1. Đăng nhập [Cloudflare Dashboard](https://dash.cloudflare.com/) → Vào mục **Workers & Pages**.
-2. Chọn **Create application → Pages → Connect to Git**.
-3. Chọn repository **Proofly** và cấu hình build:
-   - **Framework preset**: `Vite` (hoặc `None`)
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-   - **Node.js version**: `22` (thêm biến môi trường `NODE_VERSION=22` nếu cần)
-4. Cấu hình biến môi trường trong phần **Environment variables**:
-   - `VITE_GATEWAY_URL`: URL backend Railway ở bước trên, ví dụ `https://proofly-production.up.railway.app` (không có dấu `/` ở cuối).
-5. Nhấn **Save and Deploy**.
-6. Cloudflare Pages sẽ build và tạo domain (ví dụ `https://proofly.pages.dev`).
-   - Tệp `public/_redirects` (`/* /index.html 200`) đã được cấu hình sẵn để hỗ trợ SPA deep linking khi reload trang.
-
----
-
-## 4. Chạy full-stack trên 1 server Node (Tùy chọn)
-
-Nếu muốn chạy cả frontend và gateway trên cùng 1 server Node hoặc Docker container:
-
-```bash
-npm ci
-npm run build
-npm start
-```
-
-Server sẽ phục vụ cả các file tĩnh từ thư mục `dist/` và xử lý gateway proxy tại cổng cấu hình (`PORT=3000`).
+Nếu muốn tách riêng frontend tĩnh lên CDN Cloudflare Pages:
+1. Triển khai backend lên Railway theo hướng dẫn ở trên.
+2. Đăng nhập Cloudflare Dashboard → Workers & Pages → Connect to Git repo Proofly.
+3. Build command: `npm run build`, Output directory: `dist`.
+4. Biến môi trường trên Cloudflare Pages:
+   - `VITE_GATEWAY_URL`: Domain của Railway Backend (ví dụ `https://proofly-production.up.railway.app`).

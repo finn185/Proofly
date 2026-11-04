@@ -10,14 +10,13 @@ const DEFAULT_PROD_GATEWAY_URL = "https://proofly-production-8434.up.railway.app
 
 function resolveGatewayUrl(): string {
   const configured = (import.meta.env.VITE_GATEWAY_URL || "").trim().replace(/\/$/, "");
-  if (
-    import.meta.env.DEV &&
-    typeof window !== "undefined" &&
-    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
-  ) {
+  if (configured) {
+    return configured;
+  }
+  if (typeof window !== "undefined") {
     return "";
   }
-  return configured || (import.meta.env.PROD ? DEFAULT_PROD_GATEWAY_URL : "");
+  return import.meta.env.PROD ? DEFAULT_PROD_GATEWAY_URL : "";
 }
 
 export const GATEWAY_URL = resolveGatewayUrl();

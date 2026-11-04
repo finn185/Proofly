@@ -94,7 +94,7 @@ async function serveApp(request, response) {
     info = await stat(file).catch(() => null);
   }
   if (!info?.isFile()) {
-    if (!path.extname(pathname) && /\btext\/html\b/i.test(request.headers.accept ?? '')) {
+    if (!path.extname(pathname) && (/\btext\/html\b/i.test(request.headers.accept ?? '') || request.headers.accept === '*/*' || !request.headers.accept)) {
       file = path.join(dist, 'index.html');
       info = await stat(file);
     } else { sendJson(response, 404, { error: 'NOT_FOUND' }); return; }
